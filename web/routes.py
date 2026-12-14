@@ -27,6 +27,9 @@ ALLOWED_REPORT_FILENAMES = {
     "Memory_Analysis_Master_Report.json",
     "Master_Forensic_Report.json",
     "Execution_Artifacts_Report.json",
+    "Binary_Analysis_Report.json",
+    "Document_Script_Analysis_Report.json",
+    "File_Intake_Manifest.json",
 }
 
 
@@ -36,6 +39,8 @@ def register_routes(app):
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
     investigation_thread = [None]
+    upload_gates = {}  # staging_dir -> threading.Event, see /api/investigation/start
+    UPLOAD_GATE_TIMEOUT_SECONDS = 900
 
     def resolve_staging_dir(folder_name):
         """Safely resolve a staging folder name to an absolute path guaranteed
@@ -1181,6 +1186,17 @@ def register_routes(app):
         bridge.active_investigation_id = staging_dir
         bridge.log_event("MASTER", f"Starting investigation scope {scope} on staging: {staging_dir}", level="INFO")
 
+        # The dashboard creates the investigation FIRST and uploads attached
+        # files/dumps AFTERWARDS (it needs the staging_dir this call returns).
+        # Without a gate, a SKIP-drive run would start File/Memory analysis
+        # before the uploads land and analyse an empty folder. The client sets
+        # wait_for_uploads and calls /api/investigation/uploads-complete when
+        # it is done; the timeout guarantees a crashed browser can't wedge it.
+        upload_gate = None
+        if data.get("wait_for_uploads"):
+            upload_gate = threading.Event()
+            upload_gates[staging_dir] = upload_gate
+
         def run_wrapper():
             try:
                 # Phase 1: Run collector if a drive or a custom folder was specified
@@ -1205,6 +1221,12 @@ def register_routes(app):
 
                 # Phase 2: AI Agent Swarm Analysis
                 bridge.pipeline_status = "RUNNING"
+                if upload_gate is not None:
+                    bridge.log_event("MASTER", "Waiting for attached file uploads to finish before analysis...", level="INFO")
+                    if not upload_gate.wait(timeout=UPLOAD_GATE_TIMEOUT_SECONDS):
+                        bridge.log_event("MASTER", "Upload confirmation not received in time -- starting analysis with whatever was uploaded.", level="WARN")
+                    upload_gates.pop(staging_dir, None)
+                bridge.pipeline_status = "RUNNING"
                 _run_agent_swarm(staging_dir, scope)
             except subprocess.TimeoutExpired:
                 bridge.pipeline_status = "ERROR"
@@ -1222,6 +1244,17 @@ def register_routes(app):
             "staging_dir": staging_dir,
             "scope": scope
         })
+
+    @app.route("/api/investigation/uploads-complete", methods=["POST"])
+    def uploads_complete():
+        """Releases the upload gate created by /api/investigation/start
+        (wait_for_uploads=true) so Phase 2 analysis can begin."""
+        data = request.json or {}
+        gate = upload_gates.get((data.get("staging_dir") or "").strip())
+        if gate is None:
+            return jsonify({"success": False, "error": "No investigation is waiting for uploads"}), 404
+        gate.set()
+        return jsonify({"success": True})
 
     @app.route("/api/investigation/stop-collecting", methods=["POST"])
     def stop_collecting():

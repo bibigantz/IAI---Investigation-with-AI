@@ -61,7 +61,10 @@ def build():
     shutil.rmtree(BUILD_TMP, ignore_errors=True)
 
     # 2. Forensic parser binaries.
-    shutil.copytree(os.path.join(PROJECT_ROOT, "tools"), os.path.join(KIT_DIR, "tools"))
+    # Analysis-only tools (capa, FLOSS, YARA rule pack) are used by the File Analysis
+    # agents on the analyst workstation, never by the collector -- keep them out of the kit.
+    shutil.copytree(os.path.join(PROJECT_ROOT, "tools"), os.path.join(KIT_DIR, "tools"),
+                    ignore=shutil.ignore_patterns("capa.exe", "floss.exe", "yara_rules", "README.md"))
 
     # 3. Artifact path config.
     shutil.copy2(os.path.join(PROJECT_ROOT, "collector_paths.json"), KIT_DIR)

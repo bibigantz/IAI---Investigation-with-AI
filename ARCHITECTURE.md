@@ -1,6 +1,6 @@
 # IAI — Investigate with AI: System Architecture
 
-A single-process Flask application that runs a two-phase Windows DFIR pipeline: **Phase 1 — Evidence Collection** (a script that copies and parses forensic artifacts from a target drive into a timestamped staging folder) and **Phase 2 — AI Agent Swarm Analysis** (a tree of ~25 agents — all but two are LLM-backed, see §6.4 — that read that staging folder and produce findings, gated by a Human-In-The-Loop approval step per agent). A vanilla-JS dashboard visualizes the agent tree as a live SVG DAG and lets an analyst approve/revise findings in real time.
+A single-process Flask application that runs a two-phase Windows DFIR pipeline: **Phase 1 — Evidence Collection** (a script that copies and parses forensic artifacts from a target drive into a timestamped staging folder) and **Phase 2 — AI Agent Swarm Analysis** (a tree of ~33 agents — a mix of LLM-backed and pure-automation agents, see §6.4–§6.5 — that read that staging folder and produce findings, gated by a Human-In-The-Loop approval step per agent). A vanilla-JS dashboard visualizes the agent tree as a live SVG DAG and lets an analyst approve/revise findings in real time.
 
 There is no database and no message queue. All live state lives in one process-wide Python singleton (`bridge.hitl_bridge.bridge`); persistence is just files written under `investigation_staging_<timestamp>/`.
 
@@ -109,14 +109,17 @@ collectors/                  Phase 1: evidence acquisition (runs as a subprocess
 └── file_extractor.py          Standalone CLI hashing/copy utility (NOT wired into the app)
 
 agents/                      Phase 2: the AI swarm
-├── orchestrators/             Master + 3 "father" agents + 2 sub-masters (no LLM calls of their own)
+├── orchestrators/             Master + 3 "father" agents + 4 sub-masters (no LLM calls of their own)
 ├── windows_forensics/         6 leaf agents (Prefetch, Amcache, Shimcache, EVTX/Sysmon, Registry, Timeline)
 ├── malware_paths/             7 leaf agents (Temp, Downloads, ProgramData, Tasks, Services, Drivers, Autoruns)
-├── file_analysis/             3 sub-modules: PeStudio_Static_Triage_Analyzer (pure automation),
-                                   Ghidra_Reverse_Engineering_Agent (automation+LLM, incl. string
-                                   extraction/decode -- absorbed the old separate Strings agent),
-                                   Dynamic_Sandbox_Correlator (hybrid, Cuckoo v3 MCP);
-                                   mcp_client.py (shared Ghidra/CAPA/Cuckoo MCP automation)
+├── file_analysis/             11 leaf agents under File_Analysis_Father_Agent (see §6.5):
+                                   File_Intake_Classifier, YARA_Signature_Scanner, File_Verdict_Correlator
+                                   (direct); PeStudio_Static_Triage_Analyzer, CAPA_Capability_Mapper,
+                                   Ghidra_Reverse_Engineering_Agent (Binary sub-master);
+                                   Office_Macro_Analyzer, PDF_Document_Analyzer,
+                                   Script_Deobfuscation_Analyzer, LNK_Container_Analyzer (Docs & Scripts
+                                   sub-master); file_common.py (shared typing/hashing/IOC/ATT&CK rules),
+                                   mcp_client.py (shared Ghidra/CAPA MCP automation)
 └── memory_analysis/            4 sub-modules: Malfind_Correlator (pure automation),
                                    MalFind_Injected_Code_Analyzer (hybrid + handoff),
                                    PsTree_Process_Mapper (automation+LLM),
@@ -192,7 +195,7 @@ This is the nervous system connecting the HTTP layer, the background thread, and
 
 **State held (all in-memory, lost on process restart):**
 - `execution_mode` (SUPERVISED default / AUTOMATIC), `pipeline_status` (IDLE/RUNNING/PAUSED/COMPLETED/ERROR), `is_paused` + `pause_event`
-- `nodes` — a **hardcoded 27-node DAG** mirroring the fixed agent hierarchy (`_init_topology_nodes()`); each node has `{id, label, type, state, parent, role}`
+- `nodes` — a **hardcoded 36-node DAG** mirroring the fixed agent hierarchy (`_init_topology_nodes()`); each node has `{id, label, type, state, parent, role}`
 - `pending_approvals: Dict[agent_name, {event, loop, raw_data, ai_analysis, decision, ...}]`
 - `agent_states: Dict[agent_name, AgentResponse.dict()]` — latest result per agent, for dashboard display
 - `prompt_overrides: Dict[agent_name, str]` — see §10, this is display-only
@@ -257,8 +260,13 @@ MasterAnalystAgent
 │   ├── CommonMalwarePathsMaster      → TempFolder, DownloadsFolder, ProgramData,
 │   │                                    ScheduledTasks, Services, Drivers, Autoruns
 │   └── (direct) EVTX/Sysmon, Registry Miner, Timeline Anomaly Detector
-├── FileAnalysisMaster                → Static Triage & Capability Mapper, Reverse Engineering
-│                                         & String Analyzer, Dynamic Sandbox Correlator
+├── FileAnalysisMaster
+│   ├── (direct, Stage 0) File Intake Classifier
+│   ├── BinaryAnalysisSubMaster       → PE/ELF Static Triage, CAPA Capability Mapper,
+│   │                                    Reverse Engineering & String Analyzer (gated)
+│   ├── DocumentScriptSubMaster       → Office Macro, PDF, Script Deobfuscator, LNK & Container
+│   ├── (direct) YARA Signature Scanner
+│   └── (direct, final) File Verdict Correlator
 └── MemoryAnalysisMaster              → Malfind_Correlator, Injected Code Analyzer,
                                           Process & Thread Mapper, Network Socket Correlator
 ```
@@ -303,16 +311,106 @@ Stage 2 (asyncio.gather, all three concurrent):
 ```
 `return_exceptions=True` on the `gather()` — one sub-module crashing produces an `"status": "ERROR"` entry in the compiled report instead of taking the other two down with it, since they don't share mutable state. This is one of only two places in the whole agent tree that run independent leaves concurrently (the other is `FileAnalysisMaster`, §6.5; see §10's "no concurrency" gap, now scoped to "everywhere except these two") — safe specifically because none of these three ever mutate shared state outside their own `bridge.pending_approvals[agent_name]`/`bridge.agent_states[agent_name]` slot. The compiled `Memory_Analysis_Master_Report.json` is a real `MemoryAnalysisReport` pydantic model (`core/models.py`): `process_tree` (`ProcessTreeFinding`, automation anomalies + LLM anomalies re-parsed back out of `anomalies_found[].filepath` and merged), `malfind_correlations` (the full ranked list from Stage 1), `injected_regions` (`InjectedMemoryRegion`, confirmed vs. false-positive per candidate), `socket_correlation` (`SocketCorrelation`), and `handoffs_to_malware_analysis` (every `MalwareHandoffPayload` that was actually staged).
 
-### 6.5 File / Malware Analysis (`agents/file_analysis/`, `agents/orchestrators/file_analysis_master.py`)
+### 6.5 File / Malware Analysis (`agents/file_analysis/`, `agents/orchestrators/file_analysis_master.py`, `binary_analysis_master.py`, `document_script_master.py`)
 
-MCP (Model Context Protocol) automation lives behind one shared module, `agents/file_analysis/mcp_client.py`, mirroring `volatility_runner.py`'s shape exactly: `call_tool(server, tool_name, arguments)` talks the real MCP wire protocol (via the official `mcp` SDK, over stdio or SSE depending on `MCPServerSpec.transport`) and returns parsed data, or `{}` with a `bridge.log_event(..., level="WARN")` on any failure (server not installed/running, tool error, timeout, malformed response) — never raises into a sub-module. Three servers, each resolved from env vars at import time (`GHIDRA_MCP_*`, `CAPA_MCP_*`, `CUCKOO_MCP_*` — command/args for stdio, or `*_URL` for SSE): `mcp_client.GHIDRA_MCP`, `mcp_client.CAPA_MCP`, `mcp_client.CUCKOO_MCP` (defaults to SSE transport, since sandboxes are normally a standing network service rather than a per-call subprocess). The backend is swappable (`set_backend()`) for tests exactly like the Volatility layer.
+Shaped like the Windows Forensics Father: direct children plus two sub-masters. Pure-automation stages do the expensive, deterministic work. The LLM is only called where interpretation adds something: decompiled code, macro and script intent, and PDF JavaScript.
 
-Three sub-modules, matching the brief's count exactly (the old separate `Strings_Analyzer` node/agent no longer exists — its logic was absorbed into the Reverse Engineering module below):
-- **`PeStudio_Static_Triage_Analyzer`** (`pestudio_analysis.py`, pure automation, **zero LLM tokens**, routed through `run_automated_with_hitl()`) — reuses this project's existing hand-rolled PE parser unchanged (header/section/import/export walk, per-section Shannon entropy, packer-section-name and RWX-section detection, suspicious-API-category table), adds a lightweight ELF header + `.dynsym`/`.dynstr` parser (`_parse_elf()`) for the `.elf`/`.so` case, computes `imphash` directly from the already-walked PE import table (no `pefile` dependency), an ELF-analog `typehash` (md5 of the sorted deduplicated imported-symbol-name list), and an `ssdeep` fuzzy hash that degrades to `None` if the `ssdeep` package/native `libfuzzy` isn't available. Calls `CAPA_MCP`'s `analyze_capabilities` tool per binary and maps its response into `MitreMapping` records. Every binary becomes one fully-typed `StaticAnalysisReport` (`core/models.py`); indicators and CAPA capabilities both feed `anomalies_found` directly — there is no LLM step anywhere in this module.
-- **`Ghidra_Reverse_Engineering_Agent`** (`reverse_engineering.py`, automation → LLM) — calls `GHIDRA_MCP`'s `analyze_binary` tool for headless auto-analysis + per-function decompiled pseudocode, then filters to functions worth an LLM's attention (`_is_high_priority()`: cyclomatic complexity ≥ 8 **and** not a compiler-generated/CRT-init name via a regex allowlist) before spending any LLM call — the same cost-bounding philosophy as the memory module's Malfind_Correlator → Injected Code Analyzer hand-off. Also runs the (now-consolidated) string extraction/categorization pass, plus two automated decode routines the plain `strings`-style categorizer alone can't produce: `find_xor_encoded_strings()` brute-forces all 256 single-byte XOR keys over a bounded window of the raw binary and keeps only decodes that both look like clean text (padding-run trimming via `_trim_padding_runs()`, since XORing a run of repeated padding bytes with a printable-range key is itself printable and would otherwise bridge straight into a real string) and match a recognizable marker (URL / IP / command-path / **config-blob**, the last being a `KEY=VALUE`-shaped heuristic tuned specifically for decoded C2 configuration strings); `decode_base64_candidates()` does the equivalent for base64-shaped strings the categorizer already isolated. The LLM call's system prompt (`REVERSE_ENGINEERING_SYSTEM_PROMPT`) instructs it to echo back each function's `name@address` verbatim as `anomalies_found[].filepath` (same join-key pattern as the memory module), from which crypto-algorithm and suggested-rename are extracted via light regex on `justification` into typed `DecompiledFunctionFinding` records.
-- **`Dynamic_Sandbox_Correlator`** (`dynamic_sandbox.py`, hybrid) — calls `CUCKOO_MCP`'s `submit_and_wait` tool (a single blocking-until-complete tool call, not a submit/poll pair — simplest contract for an MCP tool designed for automation), normalizes the behavioral report into `BehavioralIOC`/`NetworkArtifact` records, then — the module's actual "missing feature" — `correlate_static_and_dynamic()` deterministically cross-references the Static Triage module's CAPA capability list against what was actually observed: an injection capability is corroborated only if a process in the tree is flagged `injected`/`is_hollow` into a sensitive target name; a network capability only if any network artifact exists; a persistence capability only if a Run-key-shaped registry write exists. **An uncorroborated capability is reported, not dropped** — "CAPA claimed X but nothing at runtime did X" is itself a finding (sandbox evasion, unmet dependency, or a static false positive), never silently ignored. `detect_anti_analysis()` flags sandbox-evasion signature names and a near-zero-duration-with-no-network heuristic; `compute_risk_score()` is a fixed point table (corroborated capability +30, anti-analysis signal +20 ×min(2), unencrypted HTTP/TCP traffic +25, injection corroborated +25, persistence observed +15) → threshold severity, same auditable-score philosophy as `malfind_correlator.py`. The LLM call only runs on top of this table — explaining *why* an uncorroborated entry might not have fired, and flagging anomalies (sleep loops, cleartext C2, VM-artifact checks) the deterministic rules don't cover.
+```
+File_Analysis_Father_Agent
+├── File_Intake_Classifier              Stage 0, blocking, pure automation
+├── Binary_Analysis_SubMaster           Stage 1 ┐
+│   ├── PeStudio_Static_Triage_Analyzer   pure automation            │
+│   ├── CAPA_Capability_Mapper            pure automation            │  the three Stage-1
+│   └── Ghidra_Reverse_Engineering_Agent  automation → LLM, gated    │  branches run
+├── Document_Script_SubMaster           Stage 1 │  concurrently
+│   ├── Office_Macro_Analyzer             hybrid                     │  (asyncio.gather,
+│   ├── PDF_Document_Analyzer             hybrid                     │  return_exceptions)
+│   ├── Script_Deobfuscation_Analyzer     hybrid                     │
+│   └── LNK_Container_Analyzer            pure automation            │
+├── YARA_Signature_Scanner              Stage 1 ┘ pure automation
+└── File_Verdict_Correlator             Stage 2, blocking, pure automation
+```
 
-**`FileAnalysisMaster.execute_investigation()`**'s conditional gate is the literal brief example: Stage 1 (Static Triage, blocking, always runs) decides everything downstream. If every triaged binary comes back `Clean` (no indicators, no CAPA capabilities), Reverse Engineering **and** Dynamic Sandbox are both skipped outright (`reverse_engineering_skipped_reason`/`dynamic_skipped_reason` explain why) — there's nothing worth reverse engineering or, far more importantly, worth the expense/risk of detonating. Otherwise Stage 2 runs both remaining sub-modules **concurrently** via `asyncio.gather(..., return_exceptions=True)`: Reverse Engineering and Dynamic Sandbox Correlator are independent of each other by construction — the sandbox correlator takes its `static_capabilities` argument from Stage 1's CAPA list directly, not from Reverse Engineering's output — so there's no dependency forcing them to serialize. The sandboxed target is the single highest-severity triaged binary (`status` rank, tie-broken by CAPA capability count), not every file the collector staged — this pipeline detonates the primary suspicious artifact, matching the brief's "isolated suspicious artifacts" framing. The compiled `File_Analysis_Master_Report.json` is a typed `MalwareAnalysisReport`: `static` (`StaticAnalysisReport`), `reverse_engineering` (`ReverseEngineeringModel`, `None` when skipped), `dynamic` (`DynamicAnalysisReport`, `None` when skipped), plus the usual aggregated `total_anomalies_flagged`/`critical_findings`/`detailed_agent_reports`.
+**Stage 0: the routing contract.** `File_Intake_Classifier` (`file_intake.py`) is the only place that walks the staging folder. It skips artifact-only categories (`file_common.NON_FILE_ANALYSIS_CATEGORIES`: hives, EVTX, prefetch, memory dumps…), identifies every file by **magic bytes, never extension**, and routes it to one of these families:
+- PE / ELF
+- OLE2 / OOXML / RTF / OneNote
+- PDF
+- script (language sniffed from content)
+- LNK / archive / disk image
+
+For each file it also:
+- hashes it (md5/sha1/sha256, plus ssdeep/TLSH when available) and de-duplicates by sha256;
+- records provenance: original path from `hash_manifest.csv`, the handoff source from `handoffs.json`, and Mark-of-the-Web (the `Zone.Identifier` ADS is read directly when possible, else the collector's ADS listing is used);
+- flags filename deception: RTLO, double extension, whitespace padding, extension/content mismatch (T1036.002/.007/.008);
+- safely extracts ZIP members (including the `infected` password convention) and ISO9660/Joliet members into `ExtractedContainers/raw/`. Extraction is zip-slip and zip-bomb guarded, and nested containers are followed to depth 2.
+
+The result is `File_Intake_Manifest.json`/`.csv` (a typed `FileIntakeManifest`). Every other child reads its slice through `file_common.targets_for()`. When a child runs standalone it builds the manifest itself (`ensure_intake_manifest()`).
+
+**Stage 1, Binary sub-master (sequential inside, each stage feeds the next):**
+- **`PeStudio_Static_Triage_Analyzer`** (`pestudio_analysis.py`, zero LLM). The original hand-rolled PE/ELF parser, plus:
+  - entry-point section analysis;
+  - API-*combination* rules (remote-injection triad, hollowing, keylogger). Single sensitive imports stay Low;
+  - minimal-import/dynamic-resolution detection;
+  - Rich header decode, hash and checksum validation (catches forged headers);
+  - overlay analysis (Authenticode blob excluded);
+  - TLS callbacks;
+  - resource walk (embedded PE, high-entropy blobs) and VERSIONINFO (OriginalFilename vs on-disk name, renamed dual-use tools, system-binary names in the wrong place);
+  - .NET / driver / ASLR / DEP flags;
+  - bounded Authenticode checks via PowerShell (`BaseHITLAgent._check_digital_signature`).
+
+  `pefile` is used only to cross-check, when installed. Status is score-based (≥15 points Suspicious, any Critical or ≥60 Critical), so a normal binary with a few Low notes stays Clean. Pre-existing fixes in this pass: A/W-suffixed imports (`CreateProcessW`) now match the API table, and `.pdata`/`.tls`/`.00cfg` are no longer treated as packer or rare sections.
+- **`CAPA_Capability_Mapper`** (`capability_mapper.py`, zero LLM). Tries three backends per binary, most suspicious first:
+  1. the local `capa -j` CLI (`CAPA_PATH` / PATH / `tools/capa.exe`; `CAPA_RULES`, `CAPA_SIGNATURES`, `CAPA_TIMEOUT`);
+  2. the CAPA MCP `analyze_capabilities` tool (only if configured);
+  3. a built-in import → ATT&CK heuristic (`source="import-heuristic"`, confidence Low).
+
+  capa's result document is parsed as `rules[*].meta["att&ck"]` with `[address, match]` pairs; the older dict/string shapes are also accepted.
+- **Gate.** A binary goes to RE only if any of these is true: Static Triage didn't clear it, rule-based capa capabilities exist, it was handed off by another father, or its extension mismatches its content. Gated binaries are ranked and capped at 5. If none pass, RE records a no-pause SKIPPED result with `reverse_engineering_skipped_reason`.
+- **`Ghidra_Reverse_Engineering_Agent`** (`reverse_engineering.py`, automation → LLM via `run_hybrid_with_hitl`). Inputs:
+  - Ghidra MCP `analyze_binary`, only when configured (`mcp_client.is_configured()`), filtered to high-complexity non-CRT functions;
+  - optional FLOSS (`floss -j`: stack/tight/decoded strings);
+  - the built-in string pass: curated IOC/behaviour strings, single-byte XOR brute force (now `bytes.translate`-based, and it skips plaintext that is already readable) and base64 decoding;
+  - the static and CAPA context.
+
+  Without Ghidra the LLM still produces a file-level "Assessed Intent" from strings and imports. The `name@address` join-key and the approval-gated Ghidra rename write-back are unchanged.
+
+**Stage 1, Docs & Scripts sub-master (four analyzers concurrently).** They read disjoint slices; one with no files returns SKIPPED without pausing:
+- **`Office_Macro_Analyzer`**:
+  - oletools when installed: olevba extract/analyze/reveal, XLM detection, mraptor, msodde, rtfobj;
+  - always-on built-ins: OOXML `TargetMode="External"` relationships (template injection T1221, `ms-msdt:`/MHTML Follina/CVE-2021-40444 patterns, UNC NTLM leaks), vbaProject/macrosheets/embeddings, RTF `\objupdate`, Equation Editor and OLE Package objects, OneNote embedded payloads, and BIFF8 macro-sheet detection when oletools is absent.
+- **`PDF_Document_Analyzer`** (stdlib only): a pdfid-style keyword census after `#xx` name de-escaping (the escaped-name count is itself reported), FlateDecode/ObjStm inflation, and extraction of JavaScript, `/Launch`, URIs and embedded files. Exploit-associated Acrobat JS APIs and single-page link lures are flagged.
+- **`Script_Deobfuscation_Analyzer`**: bounded iterative layer peeling, each layer recorded as a `DeobfuscationLayer`:
+  - `-EncodedCommand`;
+  - `FromBase64String`/`atob`, plus gzip/deflate;
+  - the `-f` format operator;
+  - `[char]` / `fromCharCode` / `Chr()`;
+  - concatenation collapse, `StrReverse`, backticks, carets, `\x`/`\u`;
+  - Script Encoder and `%VAR:~n,m%` (detected only).
+
+  Then the shared ATT&CK keyword table runs over the original text and every layer.
+- **`LNK_Container_Analyzer`** (zero LLM):
+  - its own [MS-SHLLINK] parser: target, arguments, icon, show-command, and the TrackerDataBlock MachineID (a builder-machine pivot);
+  - LNK behaviours: LOLBin target, oversized or whitespace-padded arguments (ZDI-CAN-25373), document icon on an executable, UNC target, and deobfuscation of the argument string;
+  - container lure patterns: disk image with executables (MOTW bypass, T1553.005), the LNK + payload layout, hidden members, an encrypted archive holding executables.
+
+**`YARA_Signature_Scanner`** (Stage 1, direct). Scans every routed file with the Management-page DB rules (`core/yara_engine.py`) plus an optional offline rule-pack folder (`YARA_RULES_DIR`, compiled once with signature-base-style externals). A broken rule file is skipped and reported rather than breaking the set.
+
+**Stage 2: `File_Verdict_Correlator`** (direct, zero LLM). Attributes every child's anomalies to a file: by relative path, then the RE function→file map, then original-path/filename fallback. It then scores each file with a fixed table:
+- Critical 40 / High 20 / Medium 8 / Low 2 per unique (agent, anomaly_type), capped at 60 per agent;
+- +10 for a cross-agent handoff;
+- containers inherit half of their worst member's score.
+
+A score ≥60 is Critical and ≥20 is Suspicious. The output is one `FileVerdict` per file with every scoring reason listed, ATT&CK roll-up, per-file IOCs, imphash/Rich-hash `similar_files` clusters, an aggregated IOC set, and `File_Analysis_IOCs.csv`.
+
+**Shared building blocks.** `file_common.py` holds magic typing, hashing, IOC extraction, `BEHAVIOR_RULES` (one ATT&CK-mapped keyword table used by the macro, script, PDF-JS and LNK analyzers) and the ISO9660 reader. `BaseHITLAgent.run_hybrid_with_hitl()` calls the LLM on top of a deterministic result and merges the two with `merge_analyses()`: deterministic anomalies can never be dropped by the LLM, and LLM additions are prefixed `AI:`. On REVISE only the LLM half is regenerated. `BaseHITLAgent.submit_skipped()` records a Clean/SKIPPED result without a HITL pause.
+
+**Report.** `File_Analysis_Master_Report.json` is a typed `MalwareAnalysisReport` containing:
+- the intake summary, `target_file` (the highest-scoring file), `static_reports` for **every** binary (the old report kept only the first), `capabilities_by_file`, `reverse_engineering`;
+- office/pdf/script/shortcut/container reports, `file_verdicts`, `aggregated_iocs`, `overall_verdict`, `sub_agent_errors`.
+
+Sub-masters also write `Binary_Analysis_Report.json` and `Document_Script_Analysis_Report.json`. Every child response appears exactly once in `detailed_agent_reports` (intake, YARA and verdict directly; the rest inside their sub-master's report), so `core.handoff.iter_anomalies()` never double-counts in the executive report.
+
+**Removed:** `Dynamic_Sandbox_Correlator` / Cuckoo MCP. Dynamic detonation is out of scope for this project (`Agents_List_and_Assignments.md`), and the corresponding models (`DynamicAnalysisReport`, `BehavioralIOC`, `NetworkArtifact`, `StaticDynamicCorrelation`) were removed with it.
 
 ### 6.6 Cross-agent handoff & the top-level Master Analyst (`master_analyst.py`, `core/handoff.py`)
 

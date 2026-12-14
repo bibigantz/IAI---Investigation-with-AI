@@ -12,8 +12,8 @@ This is a map: every file in the repository, what it's for, and what it connects
 Flask application entry point. Creates the `Flask` app, ensures `uploads/` exists (a leftover — see `web/routes.py`'s upload handling, which doesn't actually use this folder), calls `web.routes.register_routes(app)`, and (only when run directly) starts the dev server on `0.0.0.0:5000` with `debug=True`.
 **Imports**: `web.routes`. **Used by**: run directly (`python app.py`); also what `field_kit/run_kit.py`'s frozen-path pattern was modeled after, though that file doesn't import this one.
 
-### `requirements.txt`
-Pinned minimum versions: `flask`, `werkzeug`, `openai` (used as a Gemini-compatible client, not against OpenAI), `pydantic`, `python-evtx`, `python-registry`, `volatility3` (Memory Analysis), `mcp` (File Analysis). Forensic parser *binaries* (PECmd etc.) are not pip packages — they live in `tools/`.
+### `requirements.txt` / `requirements-file-analysis.txt`
+Pinned minimum versions: `flask`, `werkzeug`, `openai` (used as a Gemini-compatible client, not against OpenAI), `pydantic`, `python-evtx`, `python-registry`, `volatility3` (Memory Analysis), `mcp` (File Analysis). Forensic parser *binaries* (PECmd etc.) are not pip packages — they live in `tools/`. `requirements-file-analysis.txt` lists the **optional** File Analysis extras (`pefile`, `oletools`, `ppdeep`, `py-tlsh`) — every agent degrades to a built-in fallback without them; capa/FLOSS are expected as standalone binaries in `tools/` (or `CAPA_PATH`/`FLOSS_PATH`), and an offline YARA rule pack via `YARA_RULES_DIR`.
 
 ### `collector_paths.json`
 Phase 1 config: 17 categories of Windows artifact glob patterns (e.g. `"Prefetch": ["Windows\\Prefetch\\*.pf"]`), read by `collectors/collector.py`. Malformed/unknown categories are skipped with a warning, never fatal.
@@ -49,13 +49,15 @@ Every Pydantic schema in the system — the data contract every agent's LLM outp
 - Generic: `FileMetadataRecord`, `ForensicAnomaly`, `AgentAnalysisReport` (the schema injected into every LLM system prompt), `AgentResponse` (what an agent hands to the dashboard), `HumanFeedback`.
 - Windows Forensics: `RegistryPersistenceEntry`, `CorrelatedSecurityEvent`, `TimelineEvent`, `TimestompingCandidate`, `ExecutionArtifact`.
 - Memory Analysis (§6.4): `ProcessAnomaly`, `ProcessTreeFinding`, `MalwareHandoffPayload`, `InjectedMemoryRegion`, `NetworkConnection`, `SocketAnomaly`, `SocketCorrelation`, `MalfindCorrelation`, `MemoryAnalysisReport`.
-- File / Malware Analysis (§6.5): `FileHashSet`, `MitreMapping`, `StaticAnalysisReport`, `DecodedStringArtifact`, `DecompiledFunctionFinding`, `ReverseEngineeringModel`, `NetworkArtifact`, `BehavioralIOC`, `StaticDynamicCorrelation`, `DynamicAnalysisReport`, `MalwareAnalysisReport`.
+- File / Malware Analysis (§6.5): `FileHashSet`, `MitreMapping`, `FileIntakeRecord`, `FileIntakeManifest`, `StaticAnalysisReport`, `DecodedStringArtifact`, `DecompiledFunctionFinding`, `ReverseEngineeringModel`, `ExtractedIOCSet`, `BehaviorIndicator`, `OfficeDocumentReport`, `PdfDocumentReport`, `DeobfuscationLayer`, `ScriptAnalysisReport`, `ShortcutAnalysisReport`, `ContainerAnalysisReport`, `FileVerdict`, `MalwareAnalysisReport` (the sandbox-only `NetworkArtifact`/`BehavioralIOC`/`StaticDynamicCorrelation`/`DynamicAnalysisReport` were removed with the Dynamic Sandbox agent).
 **Imports**: nothing project-internal. **Used by**: every file under `agents/`, `core/base_agent.py`, `core/handoff.py`, `web/routes.py` (indirectly, via `.dict()` output).
 
 ### `core/base_agent.py`
-`BaseHITLAgent` — the class every one of the ~25 agents subclasses. Provides: the `AsyncOpenAI` client, built from `core/llm_config.py:get_active_llm_config()` (the admin-editable, DB-backed LLM Provider Configuration — see `core/llm_config.py`'s entry below and `ARCHITECTURE.md` §3.2), the forensic safe-file-reading gate (`_inventory_raw_file`, `_looks_like_binary` — executables/known-binary-artifacts are *never* opened as text), `parse_category_artifacts()`/`build_malware_path_payload()`/`build_file_metadata_records()` (the common ways a leaf agent turns a staging category into an LLM payload), `execute_llm_analysis()`, and the two HITL loops every leaf agent ends its `process_task()` with:
+`BaseHITLAgent` — the class every one of the ~33 agents subclasses. Provides: the `AsyncOpenAI` client, built from `core/llm_config.py:get_active_llm_config()` (the admin-editable, DB-backed LLM Provider Configuration — see `core/llm_config.py`'s entry below and `ARCHITECTURE.md` §3.2), the forensic safe-file-reading gate (`_inventory_raw_file`, `_looks_like_binary` — executables/known-binary-artifacts are *never* opened as text), `parse_category_artifacts()`/`build_malware_path_payload()`/`build_file_metadata_records()` (the common ways a leaf agent turns a staging category into an LLM payload), `execute_llm_analysis()`, and the two HITL loops every leaf agent ends its `process_task()` with:
 - `run_with_hitl(parsed_tool_data)` — calls the LLM, then submits for approval; on REVISE, replays the whole conversation with the analyst's correction folded in and re-calls the LLM.
 - `run_automated_with_hitl(parsed_tool_data, deterministic_analysis)` — **never** calls the LLM; submits an already-computed `AgentAnalysisReport`-shaped dict directly for approval. Used by the pure-automation modules in Memory/File Analysis. A REVISE here just logs the analyst's feedback as an annotation (there's no LLM to hand it to) and re-submits the same result.
+- `run_hybrid_with_hitl(parsed_tool_data, deterministic_analysis, llm_payload)` — deterministic result + one LLM call, fused by `merge_analyses()` (deterministic anomalies are never dropped; LLM additions are prefixed `AI:`); on REVISE only the LLM half is regenerated. Used by the File Analysis RE/Office/PDF/Script agents.
+- `submit_skipped(reason)` — records a Clean/`SKIPPED` result on the dashboard with **no** HITL pause, for an agent with nothing to analyze in this run.
 **Imports**: `core.models`, `core.utils`, and (lazily, inside try/except, so this file never hard-depends on Flask being up) `bridge.hitl_bridge`. **Used by**: every leaf agent file under `agents/`.
 
 ### `core/utils.py`
@@ -103,7 +105,7 @@ Shared helpers used by the Findings and IOCs pages — e.g. `classify_ioc_type()
 ## `bridge/` — the state hub
 
 ### `bridge/hitl_bridge.py`
-`WebHITLBridge` (instantiated once as the module-level `bridge` singleton) — the nervous system connecting the HTTP layer, the background investigation thread, and the async agent swarm. Holds: `execution_mode`, `pipeline_status`, `is_paused`/`pause_event`, the 27-node topology `nodes` dict (`_init_topology_nodes()`), `pending_approvals` (live `asyncio.Event`/loop refs — see the cross-thread handshake in `ARCHITECTURE.md` §4), `agent_states` (latest `AgentResponse` per agent), `prompt_overrides` (display-only, not actually read by any agent — see `ARCHITECTURE.md` §10), and `logs` (a 2000-entry ring buffer).
+`WebHITLBridge` (instantiated once as the module-level `bridge` singleton) — the nervous system connecting the HTTP layer, the background investigation thread, and the async agent swarm. Holds: `execution_mode`, `pipeline_status`, `is_paused`/`pause_event`, the 36-node topology `nodes` dict (`_init_topology_nodes()`), `pending_approvals` (live `asyncio.Event`/loop refs — see the cross-thread handshake in `ARCHITECTURE.md` §4), `agent_states` (latest `AgentResponse` per agent), `prompt_overrides` (display-only, not actually read by any agent — see `ARCHITECTURE.md` §10), and `logs` (a 2000-entry ring buffer).
 
 Key methods: `register_hitl_pause()`/`submit_hitl_decision()` (the approve/revise handshake), `update_node_state()`, `log_event()`, `get_topology()`, `get_all_findings()`, `get_existing_investigations()`, `get_available_drives()`, `set_pause_state()`, and the per-investigation persistence trio `reset_state()`/`save_snapshot()`/`load_snapshot()` (writes/reads `<staging_dir>/dashboard_state.json` so switching investigations doesn't bleed state — see `ARCHITECTURE.md` §4).
 **Imports**: nothing project-internal. **Used by**: `web/routes.py` (every route), `core/base_agent.py` (every agent, via `send_to_dashboard_and_wait`/`wait_if_paused`), `core/handoff.py`, and most orchestrators (for logging).
@@ -158,8 +160,27 @@ A small standalone hashing/copy CLI utility. **Dead code** — not called anywhe
 **Imports**: `core.models`, `core.utils`, `agents.memory_analysis.{volatility_runner, malfind, malfind_correlator, network, pstree}`. **Used by**: `master_analyst.py`.
 
 ### `agents/orchestrators/file_analysis_master.py`
-`FileAnalysisMaster` — the other concurrent exception (`ARCHITECTURE.md` §6.5). Stage 1: Static Triage (blocking, pure automation). Conditional gate: if every triaged binary is Clean, Reverse Engineering *and* Dynamic Sandbox are both skipped (`reverse_engineering_skipped_reason`/`dynamic_skipped_reason` explain why). Otherwise Stage 2 runs both concurrently — Dynamic Sandbox takes its `static_capabilities` argument from Stage 1 directly, not from Reverse Engineering, so there's no dependency forcing serialization. Sandboxes only the single highest-severity triaged binary. Compiles a typed `MalwareAnalysisReport` and writes `File_Analysis_Master_Report.json`.
-**Imports**: `core.models`, `core.utils`, `agents.file_analysis.{dynamic_sandbox, pestudio_analysis, reverse_engineering}`. **Used by**: `master_analyst.py`.
+`FileAnalysisMaster` (`File_Analysis_Father_Agent`), another concurrent orchestrator (`ARCHITECTURE.md` §6.5). Stages:
+- **Stage 0**: `File_Intake_Classifier` → `File_Intake_Manifest.json`.
+- **Stage 1**: `asyncio.gather(..., return_exceptions=True)` over three branches: `BinaryAnalysisSubMaster`, `DocumentScriptSubMaster` and `YARA_Signature_Scanner`.
+- **Stage 2**: `File_Verdict_Correlator` fuses every child's results.
+
+It compiles a typed `MalwareAnalysisReport` and writes `File_Analysis_Master_Report.json`. Each child response appears exactly once in `detailed_agent_reports`, so `iter_anomalies()` doesn't double-count.
+**Imports**: `core.models`, `core.utils`, `agents.file_analysis.{file_common, file_intake, yara_scanner, file_verdict_correlator}`, `binary_analysis_master`, `document_script_master`. **Used by**: `master_analyst.py`.
+
+### `agents/orchestrators/binary_analysis_master.py`
+`BinaryAnalysisSubMaster` (`Binary_Analysis_SubMaster`). Runs in sequence:
+1. PE/ELF Static Triage;
+2. CAPA Capability Mapper;
+3. the `_gate()`: a binary passes if it isn't Clean, has rule-based capabilities, was handed off, or has an extension mismatch;
+4. Reverse Engineering on the ranked gated set, or a SKIPPED result with `reverse_engineering_skipped_reason`.
+
+Every stage is try/except'd. Writes `Binary_Analysis_Report.json` and returns `(report, context)`, where `context` carries the typed `static_reports`/`capabilities`. Also defines the `_mark()`/`_log()` bridge helpers used by the other two File Analysis orchestrators.
+**Imports**: `core.models`, `agents.file_analysis.{pestudio_analysis, capability_mapper, reverse_engineering}`. **Used by**: `file_analysis_master.py`, `document_script_master.py` (`_mark`).
+
+### `agents/orchestrators/document_script_master.py`
+`DocumentScriptSubMaster` (`Document_Script_SubMaster`). Runs Office / PDF / Script / LNK & Container concurrently (`asyncio.gather(..., return_exceptions=True)`), each on its own manifest slice. Writes `Document_Script_Analysis_Report.json`.
+**Imports**: `core.models`, `agents.file_analysis.{file_common, office_analysis, pdf_analysis, script_analysis, lnk_container_analysis}`, `binary_analysis_master` (`_mark`). **Used by**: `file_analysis_master.py`.
 
 ---
 
@@ -234,23 +255,106 @@ The shared Volatility3 automation layer every sub-module calls into — never ca
 
 ## `agents/file_analysis/` — File / Malware Analysis Father Agent's children
 
-See `ARCHITECTURE.md` §6.5 for the full design rationale.
+See `ARCHITECTURE.md` §6.5 for the design rationale. This section is the file-level map.
+
+Every child's `process_task()` takes an optional `targets` list: its slice of the File Intake Classifier's manifest, passed in by the orchestrators. If `targets` is omitted (standalone `python -m agents.file_analysis.<module>`), the child builds or loads the manifest itself through `file_common.ensure_intake_manifest()`. Every child that finds no matching files returns `BaseHITLAgent.submit_skipped()` immediately, with no HITL pause.
+
+### `agents/file_analysis/file_common.py`
+A shared, non-agent module: the File Analysis equivalent of `execution_artifacts_common.py`. Contents:
+- `identify_file_type()`: magic-byte typing into families `pe/elf/office_ole/office_ooxml/rtf/pdf/onenote/script/lnk/archive/disk_image/other`, plus routing (`route_for_family()`);
+- `name_deception_indicators()`: RTLO, double extension, padding, extension/content mismatch;
+- `compute_hashes()`: md5/sha1/sha256 plus optional ssdeep (or `ppdeep`) and TLSH;
+- `shannon_entropy()`, string extractors, `read_text_any_encoding()` (BOM / UTF-16LE sniffing);
+- `extract_iocs()`/`merge_iocs()` → `ExtractedIOCSet`;
+- `BEHAVIOR_RULES`/`scan_behaviors()`: one ATT&CK-mapped keyword table shared by the macro, script, PDF-JS and LNK analyzers;
+- `Iso9660Reader` (ISO9660 + Joliet);
+- `load_intake_manifest()`/`ensure_intake_manifest()`/`targets_for()`, `make_anomaly()`, `describe()` (the provenance suffix on justifications).
+
+**Imports**: `core.models` (lazily `file_intake`). **Used by**: every module below.
 
 ### `agents/file_analysis/mcp_client.py`
-The shared MCP (Model Context Protocol) automation layer — the File Analysis equivalent of `volatility_runner.py`. `MCPServerSpec.from_env()` resolves each of `GHIDRA_MCP`/`CAPA_MCP`/`CUCKOO_MCP` from env vars (command/args for stdio, or a `*_URL` for SSE). `call_tool(server, tool_name, arguments)` talks the real MCP wire protocol via the official `mcp` SDK (lazily imported so every dependent module still imports fine without `pip install mcp`), degrading to `{}` + a logged warning on any failure. Backend swappable via `set_backend()`.
-**Imports**: nothing project-internal (lazily imports `bridge.hitl_bridge`). **Used by**: `pestudio_analysis.py`, `reverse_engineering.py`, `dynamic_sandbox.py`.
+The shared MCP automation layer. `GHIDRA_MCP`/`CAPA_MCP` are resolved from env vars (the Cuckoo spec was removed with the sandbox agent). `call_tool()` degrades to `{}` plus a WARN. `is_configured(spec)` tells callers whether a call is worth attempting at all (env var set, or the default command on PATH). Backend swappable via `set_backend()`.
+**Imports**: nothing project-internal (lazily `bridge.hitl_bridge`). **Used by**: `capability_mapper.py`, `reverse_engineering.py`.
+
+### `agents/file_analysis/file_intake.py`
+`FileIntakeClassifierAgent` (`File_Intake_Classifier`). Pure automation, Stage 0. `build_intake_manifest(staging_root)` is a pure function that:
+- walks every non-artifact category's `raw/`;
+- types, hashes and de-duplicates each file;
+- adds provenance (`hash_manifest.csv`, `handoffs.json`, Zone.Identifier ADS / the collector's ADS listing);
+- extracts ZIP/ISO members into `ExtractedContainers/raw/` (guarded against zip-slip, zip bombs and excessive depth).
+
+`write_manifest()` writes `File_Intake_Manifest.json` + `.csv`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`. **Used by**: `file_analysis_master.py`, `file_common.ensure_intake_manifest()`.
 
 ### `agents/file_analysis/pestudio_analysis.py`
-`StaticTriageAndCapabilityMapperAgent` (`PeStudio_Static_Triage_Analyzer`) — pure automation, zero LLM tokens. Contains the project's hand-rolled PE parser (`_parse_pe`, PE header/section/import/export walk, per-section Shannon entropy, packer-name/RWX-section detection, suspicious-API-category table) plus a lightweight ELF parser (`_parse_elf`, header + `.dynsym`/`.dynstr` walk). Computes `imphash` (from the PE import table, no `pefile` dependency), ELF `typehash`, and (best-effort) `ssdeep`. Calls `CAPA_MCP` per binary for `MitreMapping`s. Every binary becomes one `StaticAnalysisReport`; routed through `run_automated_with_hitl()`.
-**Imports**: `core.base_agent`, `core.models` (`FileHashSet`/`MitreMapping`/`StaticAnalysisReport`), `core.utils`, `mcp_client`. **Used by**: `file_analysis_master.py`.
+`PEStaticTriageAgent` (`PeStudio_Static_Triage_Analyzer`; `StaticTriageAndCapabilityMapperAgent` kept as an alias). Pure automation. It keeps the hand-rolled PE/ELF parser and adds:
+- `parse_rich_header()` (decode + checksum validation);
+- `_overlay()`, `_tls_callbacks()`, `_walk_resources()`, `_version_info()`;
+- `_extended_pe_indicators()` (entry point, import shape, masquerading, ASLR/DEP, checksum);
+- `_signature_indicators()`.
+
+`build_static_report(record, signature_checker)` is the pure per-file entry point. CAPA and YARA no longer live here. The result is stashed as `ai_analysis["_static_reports"]`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `agents.windows_forensics.execution_artifacts_common` (`KNOWN_SYSTEM_BINARIES`), `file_common`. **Used by**: `binary_analysis_master.py`.
+
+### `agents/file_analysis/capability_mapper.py`
+`CapabilityMapperAgent` (`CAPA_Capability_Mapper`). Pure automation. Backends, in order:
+1. `find_capa_cli()`/`run_capa_cli()` (local `capa -j`);
+2. `capa_via_mcp()`;
+3. `heuristic_capabilities()` (suspicious-import categories → ATT&CK).
+
+`parse_capa_result()` handles the capa result-document format (`"att&ck"` alias, `[address, match]` pairs) as well as older shapes. Results are stashed as `ai_analysis["_capabilities_by_file"]`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`, `mcp_client`. **Used by**: `binary_analysis_master.py`.
 
 ### `agents/file_analysis/reverse_engineering.py`
-`ReverseEngineeringAndStringAnalyzerAgent` (`Ghidra_Reverse_Engineering_Agent`) — automation → LLM. Calls `GHIDRA_MCP`'s `analyze_binary` for headless decompilation, filters to functions worth an LLM call (`_is_high_priority()`: complexity ≥ 8 and not a compiler-generated/CRT-init name). Also runs string extraction/categorization (absorbed from the now-deleted `strings_analysis.py`) plus two automated decode routines a plain `strings` pass can't produce: `find_xor_encoded_strings()` (brute-forces all 256 single-byte XOR keys over a bounded window, with padding-run trimming so repeated-byte padding doesn't bridge into a real decoded string) and `decode_base64_candidates()` (including a `config-blob` classification for `KEY=VALUE`-shaped decoded C2 configs). The LLM's system prompt instructs it to echo back each function's `name@address` as its `anomalies_found[].filepath` join-key.
-**Imports**: `core.base_agent`, `core.models` (`DecodedStringArtifact`/`DecompiledFunctionFinding`), `core.utils`, `mcp_client`. **Used by**: `file_analysis_master.py`.
+`ReverseEngineeringAndStringAnalyzerAgent` (`Ghidra_Reverse_Engineering_Agent`). Automation → LLM (`run_hybrid_with_hitl`), only on gated binaries. Inputs:
+- Ghidra MCP `analyze_binary`, if configured (`_is_high_priority()` filter);
+- FLOSS, if installed (`find_floss_cli()`/`run_floss()`/`floss_to_artifacts()`);
+- `analyze_binary_strings()`: `find_xor_encoded_strings()`, `decode_base64_candidates()`, curated strings, IOCs.
 
-### `agents/file_analysis/dynamic_sandbox.py`
-`DynamicSandboxCorrelatorAgent` (`Dynamic_Sandbox_Correlator`) — hybrid. Calls `CUCKOO_MCP`'s `submit_and_wait` tool, normalizes the behavioral report into `BehavioralIOC`/`NetworkArtifact` records, then `correlate_static_and_dynamic()` (pure function) deterministically cross-references the Static Triage module's CAPA capabilities against what actually happened at runtime — reporting an *uncorroborated* capability as a finding in its own right, never silently dropping it. `compute_risk_score()` is a fixed point table → severity. The LLM call only explains gaps and flags anomalies the deterministic rules don't cover.
-**Imports**: `core.base_agent`, `core.models` (`BehavioralIOC`/`MitreMapping`/`NetworkArtifact`/`StaticDynamicCorrelation`), `core.utils`, `mcp_client`. **Used by**: `file_analysis_master.py`.
+Stashes `_function_findings`, `_re_models`, `_iocs_by_file`, and `_file_key_map` (`name@address` → file). After approval, renames are written back to Ghidra.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`, `mcp_client`. **Used by**: `binary_analysis_master.py`.
+
+### `agents/file_analysis/yara_scanner.py`
+`YaraSignatureScannerAgent` (`YARA_Signature_Scanner`). Pure automation, a direct child of the father. Uses the DB rules (`core.yara_engine`, imported lazily so a missing `yara-python` only skips this agent) plus the optional `YARA_RULES_DIR` rule pack (`_compile_rules_dir()`, cached, bad files skipped). Severity comes from the rule meta `severity`/`score`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`, lazily `core.yara_engine`. **Used by**: `file_analysis_master.py`.
+
+### `agents/file_analysis/office_analysis.py`
+`OfficeMacroAnalyzerAgent` (`Office_Macro_Analyzer`). Hybrid. `analyze_document(record, use_oletools)` is a pure function that combines:
+- the oletools layer: `_run_olevba`, `_run_msodde`, `_run_rtfobj`;
+- built-in checks: `_ooxml_checks` (external rels, DDE), `_rtf_checks`, `_onenote_checks`, `_ole_fallback`.
+
+The LLM is called only when a document carries macro source, DDE, external links or a Critical behaviour. Stashes `_office_reports` and `_iocs_by_file`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`. **Used by**: `document_script_master.py`.
+
+### `agents/file_analysis/pdf_analysis.py`
+`PdfDocumentAnalyzerAgent` (`PDF_Document_Analyzer`). Hybrid, stdlib only. `analyze_pdf(record)` does:
+- the pdfid keyword census with `#xx` de-escaping;
+- FlateDecode/ObjStm inflation;
+- extraction of JS, `/Launch`, URIs and embedded files;
+- `_score()`.
+
+The LLM is called only when JavaScript or `/Launch` is present. Stashes `_pdf_reports` and `_iocs_by_file`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`. **Used by**: `document_script_master.py`.
+
+### `agents/file_analysis/script_analysis.py`
+`ScriptDeobfuscationAnalyzerAgent` (`Script_Deobfuscation_Analyzer`). Hybrid. `deobfuscate(text)` is a pure, reusable function that peels layers iteratively: EncodedCommand, FromBase64String+gzip/deflate, `-f` format, char codes, concatenation, StrReverse, backticks, carets, JS escapes. Also contains `obfuscation_score()` and `analyze_script(record)`. Stashes `_script_reports` and `_iocs_by_file`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`. **Used by**: `document_script_master.py`, `lnk_container_analysis.py` (`deobfuscate()` on LNK arguments).
+
+### `agents/file_analysis/lnk_container_analysis.py`
+`LnkContainerAnalyzerAgent` (`LNK_Container_Analyzer`). Pure automation. `parse_lnk()` is a standalone [MS-SHLLINK] parser (LinkInfo, StringData, TrackerDataBlock MachineID, EnvironmentVariableDataBlock). `analyze_lnk()` and `analyze_container()` hold the LNK and container lure heuristics. Stashes `_shortcut_reports` and `_container_reports`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`, `script_analysis`. **Used by**: `document_script_master.py`.
+
+### `agents/file_analysis/file_verdict_correlator.py`
+`FileVerdictCorrelatorAgent` (`File_Verdict_Correlator`). Pure automation, the final stage. `correlate(manifest, agent_results, static_reports, capabilities)` is a pure function that:
+- resolves anomalies to files and scores them with a fixed point table (per-agent cap, handoff bonus);
+- propagates scores from container members to their container;
+- clusters files by imphash/Rich hash.
+
+`write_ioc_csv()` writes `File_Analysis_IOCs.csv`. Stashes `_file_verdicts` and `_aggregated_iocs`.
+**Imports**: `core.base_agent`, `core.models`, `core.utils`, `file_common`. **Used by**: `file_analysis_master.py`.
+
+### `agents/file_analysis/dynamic_sandbox.py` — removed
+The Cuckoo-based Dynamic Sandbox Correlator was removed. Dynamic detonation is out of scope (`Agents_List_and_Assignments.md`).
 
 ---
 
@@ -328,11 +432,14 @@ The kit's own end-user instructions (copied verbatim into the built kit) — req
 
 `AmcacheParser.exe`, `AppCompatCacheParser.exe`, `EvtxECmd.exe`, `JLECmd.exe`, `LECmd.exe`, `MFTECmd.exe`, `PECmd.exe`, `RBCmd.exe` (Eric Zimmerman's tools), `autorunsc.exe` (Sysinternals), `rip.exe` (RegRipper). Invoked only by `collectors/collector.py` via `subprocess.run`/`Popen` — never imported, never called by any agent directly. Copied verbatim into the field kit by `build_field_kit.py`.
 
+File Analysis tools (analyst workstation only, **excluded** from the field kit): `capa.exe` (v10.0.0, `CAPA_Capability_Mapper`), `floss.exe` (v3.2.0, `Ghidra_Reverse_Engineering_Agent`), and `yara_rules/` (YARA Forge core pack, `YARA_Signature_Scanner`). Versions, source URLs, SHA-256 and licences are in `tools/README.md`.
+
 ---
 
 ## Quick "where do I add X" index
 
 - **A new Windows Forensics leaf agent**: add to `agents/windows_forensics/` or `agents/malware_paths/`, wire it into the relevant orchestrator's `self.sub_agents`/`self.direct_agents` list, add a topology node in `bridge/hitl_bridge.py:_init_topology_nodes()`, add an `{x,y}` position in `static/js/app.js`'s `renderTopologyCanvas()`.
+- **A new File / Malware Analysis analyzer** (e.g. a new file format): add the magic-byte rule + family/route in `file_common.identify_file_type()`/`_ROUTE_BY_FAMILY`, write the agent in `agents/file_analysis/` taking a `targets` list (and `submit_skipped()` when empty), wire it into the relevant sub-master (`binary_analysis_master.py` or `document_script_master.py`), stash any per-file IOCs as `ai_analysis["_iocs_by_file"]` so `File_Verdict_Correlator` picks them up, then add the topology node + `{x,y}` position as below.
 - **A new deterministic (non-LLM) agent**: subclass `BaseHITLAgent`, end `process_task()` with `run_automated_with_hitl(parsed_tool_data, deterministic_analysis)` instead of `run_with_hitl()` — see `malfind_correlator.py` or `pestudio_analysis.py` for the pattern.
 - **A new cross-agent handoff trigger**: don't touch individual leaf agents — extend `core/handoff.py`'s eligibility rules (`_HANDOFF_ELIGIBLE_EXTENSIONS`, `_WINDOWS_PATH_RE`) instead; it's already called generically after every father agent.
 - **A new dashboard page**: add a template extending `base.html`, a route in `web/routes.py`, a nav link in `base.html`, and (if it should be gated on "no investigation selected" — most pages should, `iocs.html` is the one exception) the `#no-investigation-banner`/`#page-body` pair `fetchStatus()` already knows how to toggle.

@@ -1,62 +1,67 @@
-import os
-import re
-import json
-import struct
-import math
-import hashlib
+"""
+PE/ELF Static Triage -- Pure Automation (zero LLM tokens).
+
+Child of the Binary Analysis Sub-Master. Consumes the File Intake
+Classifier's `binary` route (PE/ELF identified by magic bytes, deduplicated)
+and produces one fully-typed StaticAnalysisReport per binary. It is "PeStudio
+in code": the same questions an analyst answers in the first five minutes
+with PeStudio / Detect-It-Easy / pefile, answered deterministically:
+
+  * Hashes: md5/sha1/sha256, ssdeep/TLSH (optional), imphash (from our own
+    import-table walk -- no pefile dependency), Rich-header hash, ELF typehash
+  * Sections: per-section entropy, packer section names, RWX sections
+  * Entry point: which section, writable EP, EP in last section, EP outside
+    any section (classic packer/loader tells)
+  * Imports: suspicious-API categories, the full remote-injection triad,
+    minimal-import-table + dynamic resolution (packed/loader)
+  * Rich header: decoded toolchain entries + checksum validation (a forged
+    Rich header -- the Olympic Destroyer false-flag trick -- fails it)
+  * Overlay: size/entropy/embedded PE or archive after the last section,
+    excluding the Authenticode blob
+  * TLS callbacks (code that runs before the entry point -- anti-debug)
+  * Resources: embedded PE / high-entropy blobs; VERSIONINFO strings
+    (OriginalFilename vs on-disk name, "Microsoft" claims vs. signature)
+  * .NET (CLR header), native drivers, ASLR/DEP flags
+  * Authenticode status via PowerShell Get-AuthenticodeSignature (bounded)
+
+Capability mapping (CAPA) and YARA are separate agents now
+(capability_mapper.py, yara_scanner.py) so each can fail/skip independently.
+
+pefile is used opportunistically (if installed) only to cross-check the
+imphash/Rich hash and validate the optional-header checksum; every check
+above works without it.
+"""
 import asyncio
+import hashlib
+import math
+import struct
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.base_agent import BaseHITLAgent
-from core.models import FileHashSet, MitreMapping, StaticAnalysisReport
+from core.models import FileHashSet, FileIntakeRecord, StaticAnalysisReport
 from core.utils import locate_staging_directory
-from core import yara_engine
-from . import mcp_client
+from agents.windows_forensics.execution_artifacts_common import KNOWN_SYSTEM_BINARIES
+from . import file_common as fc
 
+AGENT_NAME = "PeStudio_Static_Triage_Analyzer"
+MAX_BINARIES = 60
+MAX_SIGNATURE_CHECKS = 25
 
-_YARA_MAX_FILE_SIZE = 50_000_000
-_YARA_MAX_FILES = 200
-
-
-def _yara_scan_staging_root(staging_root: Path) -> List[Dict[str, Any]]:
-    """Runs every active YARA rule (managed from the Management page) against
-    every raw evidence file under staging_root -- not just PE/ELF binaries,
-    since YARA rules commonly target scripts/text payloads too. Independent
-    of the PE/ELF parsing path above so a bad YARA rule can never affect
-    binary triage."""
-    anomalies = []
-    scanned = 0
-    for category_dir in staging_root.iterdir():
-        if not category_dir.is_dir() or scanned >= _YARA_MAX_FILES:
-            continue
-        raw_dir = category_dir / "raw"
-        if not raw_dir.exists():
-            continue
-        for root, _, files in os.walk(raw_dir):
-            for fname in files:
-                if scanned >= _YARA_MAX_FILES:
-                    break
-                fpath = Path(root) / fname
-                try:
-                    if fpath.stat().st_size > _YARA_MAX_FILE_SIZE:
-                        continue
-                except OSError:
-                    continue
-                scanned += 1
-                for match in yara_engine.scan_file(str(fpath)):
-                    severity = match["meta"].get("severity", "High")
-                    anomalies.append({
-                        "filepath": str(fpath.relative_to(staging_root)),
-                        "anomaly_type": f"YARA Match: {match['rule_name']}",
-                        "severity": severity if severity in ("Critical", "High", "Medium", "Low") else "High",
-                        "justification": match["meta"].get("description", f"Matched YARA rule '{match['rule_name']}'"
-                                          f"{' (' + ', '.join(match['tags']) + ')' if match['tags'] else ''}."),
-                        "recommended_action": "Review the matched rule's intent and escalate for manual analysis.",
-                    })
-    return anomalies
-
+_DATA_DIRECTORY_NAMES = [
+    "export", "import", "resource", "exception", "security", "basereloc", "debug", "architecture",
+    "globalptr", "tls", "load_config", "bound_import", "iat", "delay_import", "clr", "reserved",
+]
+_SUBSYSTEMS = {1: "Native (driver)", 2: "Windows GUI", 3: "Windows CUI", 9: "Windows CE GUI", 10: "EFI application",
+               11: "EFI boot driver", 12: "EFI runtime driver", 14: "Xbox", 16: "Boot application"}
+_MACHINES = {0x14C: "x86", 0x8664: "x64", 0x1C0: "ARM", 0xAA64: "ARM64", 0x200: "IA64"}
+_DUAL_USE_ORIGINAL_NAMES = {
+    "psexec.exe", "psexesvc.exe", "procdump.exe", "procdump64.exe", "mimikatz.exe", "nc.exe", "ncat.exe",
+    "rclone.exe", "plink.exe", "adfind.exe", "7za.exe", "anydesk.exe", "nircmd.exe", "advanced_ip_scanner.exe",
+    "netscan.exe", "megasync.exe", "ngrok.exe", "chisel.exe", "wmiexec.exe", "rubeus.exe", "sharphound.exe",
+}
 
 _SUSPICIOUS_API_CATEGORIES = {
     "process_injection": [
@@ -123,16 +128,16 @@ _SUSPICIOUS_SECTION_NAMES = {
     "UPX0", "UPX1", "UPX2", ".upx", ".packed",
     ".aspack", ".adata", ".MPR1", ".MPR2",
     ".petext", ".nsp0", ".nsp1", ".nsp2",
-    ".pec0", ".pec1", ".pec2", ".pdata",
+    ".pec0", ".pec1", ".pec2",
     ".boot", ".themida", ".vmp0", ".vmp1", ".vmp2",
     ".enigma", ".confused", ".ccg",
 }
 
 _RARE_SECTION_NAMES = {
-    ".00cfg", ".explik", ".txt", ".data2", ".mackt",
+    ".explik", ".txt", ".data2", ".mackt",
     ".ops", ".orpc", ".PEGABO0", ".PEGABO1", ".PEGABO2",
     ".prtext", ".rtext", ".s1", ".s2", ".s7",
-    ".tsr", ".texti", ".tls", ".udata", ".vmp",
+    ".tsr", ".texti", ".udata", ".vmp",
     ".winap", ".y0", ".y1", ".y2", ".y3", ".y4",
     ".y5", ".y6", ".y7", ".y8", ".y9",
 }
@@ -203,15 +208,20 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
         return None
     magic = _read_u16(data, oh_offset)
     result["pe_type"] = "PE32" if magic == 0x10B else "PE32+" if magic == 0x20B else "UNKNOWN"
+    result["pe_offset"] = pe_offset
+    if oh_offset + 72 <= len(data):
+        result["address_of_entry_point"] = _read_u32(data, oh_offset + 16)
+        result["image_base"] = _read_u32(data, oh_offset + 28) if magic == 0x10B else _read_u64(data, oh_offset + 24)
+        result["checksum"] = _read_u32(data, oh_offset + 64)
+        result["subsystem"] = _read_u16(data, oh_offset + 68)
+        result["dll_characteristics"] = _read_u16(data, oh_offset + 70)
     dd_offset = oh_offset + (96 if magic == 0x10B else 112)
     result["data_directories"] = {}
-    if dd_offset + 8 * 16 <= len(data):
-        export_rva = _read_u32(data, dd_offset + 0)
-        export_size = _read_u32(data, dd_offset + 4)
-        import_rva = _read_u32(data, dd_offset + 8)
-        import_size = _read_u32(data, dd_offset + 12)
-        result["data_directories"]["export"] = {"rva": export_rva, "size": export_size}
-        result["data_directories"]["import"] = {"rva": import_rva, "size": import_size}
+    for idx, dd_name in enumerate(_DATA_DIRECTORY_NAMES):
+        off = dd_offset + idx * 8
+        if off + 8 > len(data) or off + 8 > oh_offset + opt_header_size:
+            break
+        result["data_directories"][dd_name] = {"rva": _read_u32(data, off), "size": _read_u32(data, off + 4)}
     sec_table_offset = oh_offset + opt_header_size
     sections = []
     for i in range(num_sections):
@@ -332,12 +342,28 @@ def _analyze_timestamp(timestamp: int) -> Dict:
     except Exception:
         return {"suspicious": False, "reason": "Could not parse timestamp"}
 
+def _base_api(name: str) -> str:
+    """'kernel32.CreateProcessW' -> 'createprocess'. Strips the ANSI/Wide
+    suffix only when it is a real suffix (CamelCase 'A'/'W' after a
+    lowercase letter), so 'GetForegroundWindow' keeps its trailing 'w'."""
+    api = name.split(".")[-1]
+    if len(api) > 2 and api[-1] in "AW" and api[-2].islower():
+        api = api[:-1]
+    return api.lower()
+
+
+_API_CATEGORY_INDEX: Dict[str, List[str]] = {}
+for _cat, _apis in _SUSPICIOUS_API_CATEGORIES.items():
+    for _api in _apis:
+        _API_CATEGORY_INDEX.setdefault(_base_api(_api), [])
+        if _cat not in _API_CATEGORY_INDEX[_base_api(_api)]:
+            _API_CATEGORY_INDEX[_base_api(_api)].append(_cat)
+
+
 def _categorize_api(api_name: str) -> List[str]:
-    categories = []
-    for category, apis in _SUSPICIOUS_API_CATEGORIES.items():
-        if any(susp_api.lower() == api_name.lower() for susp_api in apis):
-            categories.append(category)
-    return categories
+    # Matches CreateProcess, CreateProcessA and CreateProcessW alike (the old
+    # exact-name comparison silently missed every A/W-suffixed import).
+    return list(_API_CATEGORY_INDEX.get(_base_api(api_name), []))
 
 def _analyze_sections(sections: List[Dict]) -> List[Dict]:
     findings = []
@@ -356,7 +382,10 @@ def _analyze_sections(sections: List[Dict]) -> List[Dict]:
             findings.append({"section": name, "type": "writable_executable_section", "severity": "High",
                              "detail": f"Section '{name}' is both writable and executable (flags: 0x{chars:08X})."})
         entropy = sec.get("entropy", 0)
-        if entropy > 7.5:
+        if name.lower() == ".rsrc" and entropy > 7.0:
+            findings.append({"section": name, "type": "compressed_resources", "severity": "Low",
+                             "detail": f"Resource section entropy {entropy:.2f} (often just compressed icons/images)."})
+        elif entropy > 7.5:
             findings.append({"section": name, "type": "high_entropy_section", "severity": "High",
                              "detail": f"Section '{name}' has entropy {entropy:.2f} (packed/encrypted)."})
         elif entropy > 7.0:
@@ -414,20 +443,37 @@ def _generate_indicators(pe_data: Dict, section_findings: List[Dict], import_ana
     for f in section_findings:
         add_indicator(f["type"], f["severity"], f["detail"])
 
-    if import_analysis["total_suspicious_apis"] >= 10:
-        add_indicator("heavy_suspicious_imports", "High",
-                       f"Binary imports {import_analysis['total_suspicious_apis']} suspicious API calls.")
+    # Generic API counts are weak evidence (plenty of legitimate software
+    # imports CreateProcess/RegSetValueEx/GetProcAddress), so they stay Low/
+    # Medium; only specific high-signal API *combinations* rate High.
+    by_cat = import_analysis["suspicious_by_category"]
+    injection = {_base_api(a) for a in by_cat.get("process_injection", [])}
+    if {"virtualallocex", "writeprocessmemory"} <= injection and injection & {
+            "createremotethread", "ntcreatethreadex", "queueuserapc", "setthreadcontext", "rtlcreateuserthread"}:
+        add_indicator("process_injection_api_set", "High",
+                      "Imports the remote-injection triad (allocate + write + execute in another process) -- T1055.")
+    if {"ntunmapviewofsection", "setthreadcontext", "resumethread"} <= injection:
+        add_indicator("process_hollowing_api_set", "High",
+                      "Imports NtUnmapViewOfSection + SetThreadContext + ResumeThread -- process hollowing pattern (T1055.012).")
+    keylog = {_base_api(a) for a in by_cat.get("keylogging_capture", [])}
+    if ("getasynckeystate" in keylog or any("setwindowshookex" in a.lower() for a in by_cat.get("injection_support", []))) and \
+            keylog & {"getforegroundwindow", "getwindowtext"}:
+        add_indicator("keylogger_api_set", "Medium",
+                      "Key-state/hook APIs combined with foreground-window title capture -- keylogger pattern (T1056.001).")
+    high_signal = [c for c in ("process_injection", "keylogging_capture", "anti_debug_evasion", "injection_support") if c in by_cat]
+    if import_analysis["total_suspicious_apis"] >= 15 and len(high_signal) >= 2:
+        add_indicator("heavy_suspicious_imports", "Low",
+                      f"Binary imports {import_analysis['total_suspicious_apis']} suspicious APIs across high-signal categories: {', '.join(high_signal)}.")
     elif import_analysis["total_suspicious_apis"] > 0:
-        cats = list(import_analysis["suspicious_by_category"].keys())
-        add_indicator("suspicious_imports", "Medium",
-                       f"Binary imports {import_analysis['total_suspicious_apis']} suspicious APIs in: {', '.join(cats)}.")
+        add_indicator("suspicious_imports", "Low",
+                      f"Binary imports {import_analysis['total_suspicious_apis']} sensitive APIs in: {', '.join(by_cat.keys())}.")
 
     notable = import_analysis.get("notable_dlls", {})
     if notable.get("has_ws2_32") and notable.get("has_winhttp"):
-        add_indicator("network_capable", "Medium",
+        add_indicator("network_capable", "Low",
                        "Binary imports both socket (ws2_32) and HTTP (winhttp/WinINet) libraries.")
     if notable.get("has_crypt32"):
-        add_indicator("crypto_capable", "Medium",
+        add_indicator("crypto_capable", "Low",
                        "Binary imports cryptography libraries (crypt32/BCrypt).")
 
     rwx_sections = [f for f in section_findings if f["type"] == "writable_executable_section"]
@@ -443,7 +489,7 @@ def _generate_indicators(pe_data: Dict, section_findings: List[Dict], import_ana
     ts = pe_data.get("time_date_stamp", 0)
     ts_analysis = _analyze_timestamp(ts)
     if ts_analysis.get("suspicious"):
-        add_indicator("suspicious_timestamp", "Medium", ts_analysis["reason"])
+        add_indicator("suspicious_timestamp", "Low", ts_analysis["reason"] + " (reproducible builds use hashed timestamps -- weak signal on its own)")
 
     return indicators
 
@@ -604,222 +650,486 @@ def _analyze_elf_indicators(elf_data: Dict) -> List[Dict]:
     return indicators
 
 
-async def _capa_capabilities_for_file(fpath: Path) -> List[MitreMapping]:
-    """CAPA MCP call for one binary -- mapped defensively since the exact
-    response schema is server-dependent; every field is optional except the
-    capability name itself."""
-    response = await mcp_client.call_tool(mcp_client.CAPA_MCP, "analyze_capabilities", {"path": str(fpath)})
-    capabilities = response.get("capabilities", []) if isinstance(response, dict) else []
-    mappings = []
-    for cap in capabilities:
-        if not isinstance(cap, dict):
+
+# ---------------------------------------------------------------------------
+# Extended PE checks (added on top of the original parser above)
+# ---------------------------------------------------------------------------
+
+def _rol32(value: int, shift: int) -> int:
+    shift &= 31
+    value &= 0xFFFFFFFF
+    return ((value << shift) | (value >> (32 - shift))) & 0xFFFFFFFF
+
+
+def parse_rich_header(data: bytes, pe_offset: int) -> Optional[Dict[str, Any]]:
+    """Decodes the undocumented MSVC 'Rich' header between the DOS stub and
+    the PE header: XOR key, (product id, build, count) toolchain entries,
+    md5 of the decoded block (same input pefile's get_rich_header_hash()
+    uses), and whether the stored checksum (the XOR key) matches the one
+    recomputed from the DOS header + entries. A mismatch means the header
+    was edited/transplanted -- e.g. the Olympic Destroyer false flag."""
+    region = data[:pe_offset]
+    rich_at = region.find(b"Rich", 0x80)
+    if rich_at == -1 or rich_at + 8 > len(region):
+        return None
+    key = struct.unpack_from("<I", region, rich_at + 4)[0]
+    dans_at = None
+    for off in range(rich_at - 4, 0x3F, -4):
+        if struct.unpack_from("<I", region, off)[0] ^ key == 0x536E6144:  # 'DanS'
+            dans_at = off
+            break
+    if dans_at is None:
+        return None
+    clear = bytearray()
+    for off in range(dans_at, rich_at, 4):
+        clear += struct.pack("<I", struct.unpack_from("<I", region, off)[0] ^ key)
+    entries = []
+    for i in range(16, len(clear) - 7, 8):
+        comp_id, count = struct.unpack_from("<II", clear, i)
+        entries.append({"product_id": comp_id >> 16, "build": comp_id & 0xFFFF, "count": count})
+    checksum = dans_at
+    for i in range(dans_at):
+        if 0x3C <= i < 0x40:
             continue
-        name = cap.get("rule") or cap.get("name") or cap.get("capability")
-        if not name:
-            continue
-        attack = cap.get("attack") or {}
-        mappings.append(MitreMapping(
-            capability=name,
-            technique_id=cap.get("technique_id") or attack.get("id"),
-            technique_name=cap.get("technique_name") or attack.get("technique"),
-            tactic=cap.get("tactic") or attack.get("tactic"),
-            confidence=cap.get("confidence", "Medium"),
-            matched_addresses=[str(a) for a in (cap.get("matches") or cap.get("addresses") or [])],
-        ))
-    return mappings
+        checksum = (checksum + _rol32(data[i], i)) & 0xFFFFFFFF
+    for e in entries:
+        comp_id = (e["product_id"] << 16) | e["build"]
+        checksum = (checksum + _rol32(comp_id, e["count"])) & 0xFFFFFFFF
+    return {
+        "xor_key": f"0x{key:08x}",
+        "entries": entries[:40],
+        "entry_count": len(entries),
+        "checksum_valid": checksum == key,
+        "hash": hashlib.md5(bytes(clear)).hexdigest(),
+    }
 
 
-def _indicators_to_severity_status(indicators: List[Dict], capa_capabilities: List[MitreMapping]) -> str:
-    if any(i.get("severity") == "Critical" for i in indicators):
-        return "Critical"
-    if any(i.get("severity") in ("High", "Critical") for i in indicators) or len(capa_capabilities) >= 3:
-        return "Suspicious" if not any(i.get("severity") == "Critical" for i in indicators) else "Critical"
-    if indicators or capa_capabilities:
-        return "Suspicious"
-    return "Clean"
+def _section_for_rva(rva: int, sections: List[Dict]) -> Optional[Dict]:
+    for sec in sections:
+        size = max(sec["virtual_size"], sec["size_of_raw_data"])
+        if sec["virtual_address"] <= rva < sec["virtual_address"] + size:
+            return sec
+    return None
 
 
-async def _build_static_triage_reports(staging_root: Path) -> List[Tuple[StaticAnalysisReport, Path]]:
-    """Pure automation. Walks every category's raw/ for PE/ELF candidates and
-    returns one fully-typed StaticAnalysisReport per binary (plus its path,
-    for the Father Agent's conditional dynamic-analysis gate)."""
-    binary_extensions = {".exe", ".dll", ".sys", ".scr", ".com", ".msi", ".cpl", ".ocx", ".drv", ".elf", ".so", ".bin"}
-    max_file_size = 50_000_000
-    max_binaries = 20
-    reports: List[Tuple[StaticAnalysisReport, Path]] = []
-    scanned = 0
+def _overlay(data: bytes, pe: Dict) -> Dict[str, Any]:
+    sections = pe.get("sections", [])
+    end = max((s["pointer_to_raw_data"] + s["size_of_raw_data"] for s in sections if s["size_of_raw_data"]), default=0)
+    if not end or end >= len(data):
+        return {"size": 0}
+    sec_dir = pe["data_directories"].get("security", {})
+    cert_off, cert_size = sec_dir.get("rva", 0), sec_dir.get("size", 0)  # security dir 'rva' is a FILE offset
+    if cert_size and cert_off >= end:
+        blob = data[end:cert_off] + data[cert_off + cert_size:]
+    else:
+        blob = data[end:]
+    blob_stripped = blob.rstrip(b"\x00")
+    if not blob_stripped:
+        return {"size": 0, "certificate_only": bool(cert_size)}
+    kind = None
+    if blob_stripped.startswith(b"MZ"):
+        kind = "embedded PE"
+    elif blob_stripped.startswith(b"PK\x03\x04"):
+        kind = "ZIP archive (SFX installer?)"
+    elif blob_stripped.startswith((b"7z\xbc\xaf", b"Rar!")):
+        kind = "7z/RAR archive (SFX installer?)"
+    elif b"Nullsoft" in blob_stripped[:64] or b"Inno Setup" in blob_stripped[:64]:
+        kind = "installer payload"
+    return {"size": len(blob_stripped), "offset": end, "entropy": fc.shannon_entropy(blob_stripped[:2_000_000]), "kind": kind}
 
-    for category_dir in staging_root.iterdir():
-        if not category_dir.is_dir() or scanned >= max_binaries:
-            continue
-        raw_dir = category_dir / "raw"
-        if not raw_dir.exists():
-            continue
-        for root, _, files in os.walk(raw_dir):
-            for fname in files:
-                if scanned >= max_binaries:
-                    break
-                fpath = Path(root) / fname
-                if fpath.suffix.lower() not in binary_extensions:
+
+def _tls_callbacks(data: bytes, pe: Dict) -> int:
+    tls = pe["data_directories"].get("tls", {})
+    if not tls.get("rva"):
+        return 0
+    off = _rva_to_offset(tls["rva"], pe["sections"])
+    is64 = pe.get("pe_type") == "PE32+"
+    if off is None or off + (32 if is64 else 16) > len(data):
+        return 0
+    callbacks_va = _read_u64(data, off + 24) if is64 else _read_u32(data, off + 12)
+    if not callbacks_va:
+        return 0
+    cb_off = _rva_to_offset(callbacks_va - pe.get("image_base", 0), pe["sections"])
+    if cb_off is None:
+        return 1  # pointer set but unresolvable -- still worth reporting
+    count, step = 0, (8 if is64 else 4)
+    while count < 32 and cb_off + step <= len(data):
+        ptr = _read_u64(data, cb_off) if is64 else _read_u32(data, cb_off)
+        if not ptr:
+            break
+        count += 1
+        cb_off += step
+    return count
+
+
+def _walk_resources(data: bytes, pe: Dict, max_leaves: int = 400) -> List[Dict[str, Any]]:
+    res = pe["data_directories"].get("resource", {})
+    if not res.get("rva"):
+        return []
+    base = _rva_to_offset(res["rva"], pe["sections"])
+    if base is None:
+        return []
+    leaves: List[Dict[str, Any]] = []
+    visited = set()
+
+    def walk(dir_off: int, level: int, type_id: int):
+        if level > 2 or dir_off in visited or dir_off + 16 > len(data) or len(leaves) >= max_leaves:
+            return
+        visited.add(dir_off)
+        count = _read_u16(data, dir_off + 12) + _read_u16(data, dir_off + 14)
+        for i in range(min(count, 256)):
+            entry = dir_off + 16 + i * 8
+            if entry + 8 > len(data):
+                return
+            name_or_id, target = _read_u32(data, entry), _read_u32(data, entry + 4)
+            tid = type_id if level else (-1 if name_or_id & 0x80000000 else name_or_id)
+            if target & 0x80000000:
+                walk(base + (target & 0x7FFFFFFF), level + 1, tid)
+            else:
+                leaf = base + target
+                if leaf + 8 > len(data):
                     continue
-                try:
-                    if fpath.stat().st_size > max_file_size:
-                        continue
-                    with open(fpath, "rb") as f:
-                        data = f.read()
-                except Exception:
-                    continue
+                data_rva, size = _read_u32(data, leaf), _read_u32(data, leaf + 4)
+                off = _rva_to_offset(data_rva, pe["sections"])
+                if off is not None and size:
+                    leaves.append({"type_id": tid, "size": size, "offset": off})
 
-                pe_data = _parse_pe(data)
-                elf_data = None if pe_data else _parse_elf(data)
-                if pe_data is None and elf_data is None:
-                    continue
-                scanned += 1
-
-                capa_capabilities = await _capa_capabilities_for_file(fpath)
-
-                if pe_data is not None:
-                    section_findings = _analyze_sections(pe_data.get("sections", []))
-                    import_analysis = _analyze_imports(pe_data.get("imports", []))
-                    indicators = _generate_indicators(pe_data, section_findings, import_analysis)
-                    section_entropies = {s["name"]: s["entropy"] for s in pe_data.get("sections", [])}
-                    hashes = FileHashSet(
-                        **{k: v for k, v in self_calc_hashes(fpath).items() if k in ("md5", "sha256")},
-                        ssdeep=compute_ssdeep(fpath),
-                        imphash=compute_imphash(pe_data.get("imports", [])),
-                    )
-                    report = StaticAnalysisReport(
-                        filepath=str(fpath.relative_to(staging_root)),
-                        file_type="PE",
-                        hashes=hashes,
-                        overall_entropy=round(sum(section_entropies.values()) / len(section_entropies), 4) if section_entropies else 0.0,
-                        section_entropies=section_entropies,
-                        packing_suspected=any(i["type"] in ("high_entropy_section", "known_packer_section") for i in indicators),
-                        suspicious_imports=import_analysis.get("suspicious_by_category", {}),
-                        capa_capabilities=capa_capabilities,
-                        indicators=indicators,
-                        status=_indicators_to_severity_status(indicators, capa_capabilities),
-                        summary=(
-                            f"PE binary, {len(indicators)} deterministic indicator(s), "
-                            f"{len(capa_capabilities)} CAPA capability match(es)."
-                        ),
-                    )
-                else:
-                    indicators = _analyze_elf_indicators(elf_data)
-                    section_entropies = {s["name"]: s["entropy"] for s in elf_data.get("sections", [])}
-                    hashes = FileHashSet(
-                        **{k: v for k, v in self_calc_hashes(fpath).items() if k in ("md5", "sha256")},
-                        ssdeep=compute_ssdeep(fpath),
-                        typehash=compute_typehash(elf_data.get("imported_symbols", [])),
-                    )
-                    report = StaticAnalysisReport(
-                        filepath=str(fpath.relative_to(staging_root)),
-                        file_type="ELF",
-                        hashes=hashes,
-                        overall_entropy=round(sum(section_entropies.values()) / len(section_entropies), 4) if section_entropies else 0.0,
-                        section_entropies=section_entropies,
-                        packing_suspected=any(i["type"] == "high_entropy_section" for i in indicators),
-                        suspicious_imports={},
-                        capa_capabilities=capa_capabilities,
-                        indicators=indicators,
-                        status=_indicators_to_severity_status(indicators, capa_capabilities),
-                        summary=(
-                            f"ELF binary, {len(indicators)} deterministic indicator(s), "
-                            f"{len(capa_capabilities)} CAPA capability match(es)."
-                        ),
-                    )
-                reports.append((report, fpath))
-            if scanned >= max_binaries:
-                break
-    return reports
+    walk(base, 0, -1)
+    return leaves
 
 
-def self_calc_hashes(fpath: Path) -> Dict[str, str]:
-    """md5+sha256 only -- kept separate from BaseHITLAgent._calculate_file_hashes
-    so this module's pure functions stay agent-instance-independent and unit-
-    testable without constructing a BaseHITLAgent (which builds an LLM client)."""
-    hasher_md5 = hashlib.md5()
-    hasher_sha256 = hashlib.sha256()
+_VERSION_KEYS = ("CompanyName", "FileDescription", "OriginalFilename", "InternalName", "ProductName", "FileVersion", "LegalCopyright")
+
+
+def _version_info(data: bytes, leaves: List[Dict]) -> Dict[str, str]:
+    leaf = next((l for l in leaves if l["type_id"] == 16), None)  # RT_VERSION
+    if not leaf:
+        return {}
+    blob = data[leaf["offset"]:leaf["offset"] + min(leaf["size"], 64 * 1024)]
+    tokens = [t.strip() for t in blob.decode("utf-16le", errors="ignore").split("\x00")]
+    tokens = [t for t in tokens if t]
+    info = {}
+    for i, tok in enumerate(tokens[:-1]):
+        if tok in _VERSION_KEYS and tok not in info:
+            nxt = tokens[i + 1]
+            if nxt not in _VERSION_KEYS:
+                info[tok] = nxt[:200]
+    return info
+
+
+def _pefile_crosscheck(fpath: Path) -> Dict[str, Any]:
     try:
-        with open(fpath, "rb") as f:
-            for chunk in iter(lambda: f.read(65536), b""):
-                hasher_md5.update(chunk)
-                hasher_sha256.update(chunk)
-        return {"md5": hasher_md5.hexdigest(), "sha256": hasher_sha256.hexdigest()}
+        import pefile  # type: ignore
+    except Exception:
+        return {}
+    try:
+        pe = pefile.PE(str(fpath), fast_load=False)
+        out = {"imphash": pe.get_imphash() or None}
+        try:
+            out["rich_header_hash"] = pe.get_rich_header_hash() or None
+        except Exception:
+            pass
+        stored = pe.OPTIONAL_HEADER.CheckSum
+        if stored:
+            out["checksum_valid"] = pe.verify_checksum()
+        pe.close()
+        return out
     except Exception:
         return {}
 
 
-class StaticTriageAndCapabilityMapperAgent(BaseHITLAgent):
+def _extended_pe_indicators(fpath: Path, data: bytes, pe: Dict, import_analysis: Dict,
+                            record: FileIntakeRecord) -> Tuple[List[Dict], Dict[str, Any], Optional[str]]:
+    """Returns (indicators, pe_metadata, rich_hash)."""
+    ind: List[Dict] = []
+
+    def add(t, sev, detail):
+        ind.append({"type": t, "severity": sev, "detail": detail})
+
+    sections = pe.get("sections", [])
+    dd = pe.get("data_directories", {})
+    is_dll = bool(pe.get("characteristics", 0) & 0x2000)
+    subsystem = pe.get("subsystem", 0)
+    is_driver = subsystem == 1
+    is_dotnet = bool(dd.get("clr", {}).get("size"))
+    dll_char = pe.get("dll_characteristics", 0)
+
+    # Entry point
+    ep = pe.get("address_of_entry_point", 0)
+    ep_section = _section_for_rva(ep, sections) if ep else None
+    if ep and ep_section is None:
+        add("entry_point_outside_sections", "High", f"Entry point 0x{ep:x} lies outside every section -- loader/packer trick.")
+    elif ep_section is not None:
+        chars = ep_section.get("characteristics", 0)
+        if chars & _IMAGE_SCN_MEM_WRITE:
+            add("writable_entry_point_section", "High", f"Entry point is in writable section '{ep_section['name']}' (self-modifying/unpacking stub).")
+        if len(sections) > 1 and ep_section is sections[-1]:
+            add("entry_point_in_last_section", "Medium", f"Entry point is in the last section '{ep_section['name']}' -- typical of appended packer stubs.")
+        if ep_section["name"].lower() not in (".text", "code", ".code", "init", ".textbss", "page", ".itext") and not is_dotnet:
+            add("unusual_entry_point_section", "Low", f"Entry point section '{ep_section['name']}' is not a standard code section.")
+    elif not ep and not is_dll and not is_driver:
+        add("zero_entry_point", "Medium", "EXE with AddressOfEntryPoint = 0.")
+
+    # Import-table shape
+    import_count = import_analysis.get("import_count", 0)
+    dyn = {a.split(".")[-1].lower() for a in import_analysis.get("suspicious_by_category", {}).get("dynamic_resolution", [])}
+    if not is_dotnet and import_count <= 10 and dyn & {"getprocaddress", "loadlibrarya", "loadlibraryw", "ldrgetprocedureaddress"}:
+        add("minimal_import_table", "Medium", f"Only {import_count} imports, including dynamic API resolution -- packed or a loader resolving its real imports at runtime (T1027.007).")
+    if not is_dotnet and import_count == 0 and not is_driver:
+        add("no_imports", "Medium", "No import table at all -- APIs resolved manually (shellcode-style) or the binary is packed.")
+
+    # Rich header
+    rich = parse_rich_header(data, pe.get("pe_offset", 0))
+    if rich and not rich["checksum_valid"]:
+        add("rich_header_checksum_mismatch", "Medium", "Rich header checksum does not match its contents -- the header was edited or transplanted (false-flag tooling).")
+
+    # Overlay
+    overlay = _overlay(data, pe)
+    if overlay.get("size", 0) > 1024:
+        if overlay.get("kind") == "embedded PE":
+            add("overlay_embedded_pe", "High", f"{overlay['size']} byte overlay begins with an MZ header -- dropper carrying a second binary (T1027.009).")
+        elif overlay.get("kind"):
+            add("overlay_archive", "Low", f"{overlay['size']} byte overlay: {overlay['kind']}.")
+        elif overlay.get("entropy", 0) > 7.2 and overlay["size"] > 4096:
+            add("high_entropy_overlay", "Medium", f"{overlay['size']} byte overlay with entropy {overlay['entropy']:.2f} -- encrypted payload or config appended after the image.")
+
+    # TLS
+    tls_count = _tls_callbacks(data, pe)
+    if tls_count:
+        add("tls_callbacks", "Medium", f"{tls_count} TLS callback(s) run before the entry point -- frequently used for anti-debugging (T1622).")
+
+    # Resources
+    leaves = _walk_resources(data, pe)
+    embedded = [l for l in leaves if data[l["offset"]:l["offset"] + 2] == b"MZ"]
+    if embedded:
+        add("resource_embedded_pe", "High", f"{len(embedded)} resource(s) contain an MZ/PE image -- embedded payload (T1027.009).")
+    blobs = [l for l in leaves if l["size"] > 50_000 and l["type_id"] not in (3, 14, 16, 24)
+             and fc.shannon_entropy(data[l["offset"]:l["offset"] + min(l["size"], 1_000_000)]) > 7.6]
+    if blobs:
+        add("high_entropy_resource", "Medium", f"{len(blobs)} large high-entropy resource blob(s) -- possible encrypted stage-2.")
+    version = _version_info(data, leaves)
+
+    # Version-info masquerading
+    orig = (version.get("OriginalFilename") or "").lower().removesuffix(".mui")
+    disk_name = record.filename.lower()
+    if orig and orig != disk_name and Path(orig).stem != Path(disk_name).stem:
+        if orig in _DUAL_USE_ORIGINAL_NAMES:
+            add("renamed_dual_use_tool", "High", f"VERSIONINFO OriginalFilename '{orig}' (known dual-use/attacker tool) renamed on disk to '{record.filename}' (T1036.003).")
+        elif disk_name in KNOWN_SYSTEM_BINARIES:
+            add("system_binary_name_mismatch", "High", f"Named '{record.filename}' (a Windows system binary) but VERSIONINFO says '{orig}' (T1036.005).")
+        else:
+            add("original_filename_mismatch", "Low", f"VERSIONINFO OriginalFilename '{orig}' differs from on-disk name '{record.filename}'.")
+    if disk_name in KNOWN_SYSTEM_BINARIES and record.original_path:
+        lowered = record.original_path.lower()
+        if not any(d in lowered for d in KNOWN_SYSTEM_BINARIES[disk_name]):
+            add("system_binary_wrong_location", "High", f"'{record.filename}' is a Windows system binary name found outside its expected directory ({record.original_path}).")
+
+    # Mitigations / format notes
+    if not is_dotnet and not is_driver:
+        if not dll_char & 0x40:
+            add("no_aslr", "Low", "DYNAMIC_BASE (ASLR) not set.")
+        if not dll_char & 0x100:
+            add("no_dep", "Low", "NX_COMPAT (DEP) not set.")
+
+    pefile_info = _pefile_crosscheck(fpath)
+    if pefile_info.get("checksum_valid") is False:
+        add("invalid_pe_checksum", "Medium" if is_driver else "Low",
+            "Optional-header checksum is set but wrong" + (" -- Windows refuses to load drivers with a bad checksum unless patched/test-signed." if is_driver else "."))
+
+    ts = pe.get("time_date_stamp", 0)
+    compile_time = None
+    if ts and ts != 0xFFFFFFFF:
+        try:
+            compile_time = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            pass
+
+    metadata = {
+        "machine": _MACHINES.get(pe.get("machine"), hex(pe.get("machine", 0))),
+        "pe_type": pe.get("pe_type"),
+        "compile_time_utc": compile_time,
+        "subsystem": _SUBSYSTEMS.get(subsystem, str(subsystem)),
+        "is_dll": is_dll, "is_driver": is_driver, "is_dotnet": is_dotnet,
+        "entry_point": {"rva": hex(ep), "section": ep_section["name"] if ep_section else None},
+        "aslr": bool(dll_char & 0x40), "dep": bool(dll_char & 0x100),
+        "tls_callbacks": tls_count,
+        "overlay": overlay,
+        "rich_header": {k: v for k, v in (rich or {}).items() if k != "entries"} if rich else None,
+        "rich_toolchain_sample": (rich or {}).get("entries", [])[:10],
+        "has_authenticode_blob": bool(dd.get("security", {}).get("size")),
+        "version_info": version,
+        "resource_count": len(leaves),
+        "import_dlls": import_analysis.get("dlls", [])[:40],
+        "import_count": import_count,
+    }
+    rich_hash = pefile_info.get("rich_header_hash") or (rich or {}).get("hash")
+    return ind, metadata, rich_hash
+
+
+def _signature_indicators(sig: Dict[str, Optional[str]], metadata: Dict[str, Any]) -> List[Dict]:
+    ind = []
+    status = sig.get("signature_status")
+    company = (metadata.get("version_info") or {}).get("CompanyName", "")
+    if status == "Signed-Invalid":
+        ind.append({"type": "invalid_signature", "severity": "High",
+                    "detail": "Authenticode signature present but INVALID (hash mismatch / untrusted chain) -- tampered or forged (T1036.001)."})
+    if metadata.get("is_driver") and status in ("Unsigned", "Signed-Invalid"):
+        ind.append({"type": "unsigned_kernel_driver", "severity": "High",
+                    "detail": "Kernel driver without a valid signature -- rootkit or test-signed/BYOVD loader (T1014)."})
+    if "microsoft" in company.lower() and status in ("Unsigned", "Signed-Invalid"):
+        ind.append({"type": "fake_microsoft_metadata", "severity": "High",
+                    "detail": f"VERSIONINFO claims CompanyName '{company}' but the file is not validly signed (T1036)."})
+    return ind
+
+
+def _score_status(indicators: List[Dict]) -> str:
+    if any(i.get("severity") == "Critical" for i in indicators):
+        return "Critical"
+    score = sum(fc.SEVERITY_POINTS.get(i.get("severity"), 0) for i in indicators)
+    if score >= 60:
+        return "Critical"
+    if score >= 15:
+        return "Suspicious"
+    return "Clean"
+
+
+def build_static_report(record: FileIntakeRecord, signature_checker: Optional[Callable[[Path], Dict]] = None) -> Optional[StaticAnalysisReport]:
+    """Pure automation for one intake record. Returns None if the file isn't
+    actually parseable as PE/ELF (corrupt header etc.)."""
+    fpath = Path(record.staged_path)
+    data = fc.read_target_bytes(record)
+    if not data:
+        return None
+    try:
+        pe_data = _parse_pe(data) if record.type_family == "pe" else None
+        elf_data = _parse_elf(data) if pe_data is None and record.type_family == "elf" else None
+    except (struct.error, IndexError, ValueError) as e:
+        return StaticAnalysisReport(
+            filepath=record.relative_path, file_type="Unknown", hashes=record.hashes, status="Suspicious",
+            indicators=[{"type": "malformed_headers", "severity": "Medium", "detail": f"Header parsing failed ({e}) -- deliberately malformed to break analysis tools?"}],
+            summary="Malformed PE/ELF headers.",
+        )
+    if pe_data is None and elf_data is None:
+        return None
+
+    hashes = record.hashes.copy()
+    if pe_data is not None:
+        try:
+            section_findings = _analyze_sections(pe_data.get("sections", []))
+            import_analysis = _analyze_imports(pe_data.get("imports", []))
+            indicators = _generate_indicators(pe_data, section_findings, import_analysis)
+            extra, metadata, rich_hash = _extended_pe_indicators(fpath, data, pe_data, import_analysis, record)
+        except (struct.error, IndexError, ValueError) as e:
+            section_findings, import_analysis, extra, rich_hash = [], {"suspicious_by_category": {}}, [], None
+            indicators = [{"type": "malformed_headers", "severity": "Medium", "detail": f"Partial parse failure: {e}"}]
+            metadata = {}
+        indicators.extend(extra)
+        if signature_checker is not None:
+            sig = signature_checker(fpath)
+            metadata["signature"] = sig
+            indicators.extend(_signature_indicators(sig, metadata))
+        hashes.imphash = compute_imphash(pe_data.get("imports", []))
+        hashes.rich_header_hash = rich_hash
+        section_entropies = {s["name"]: s["entropy"] for s in pe_data.get("sections", [])}
+        file_type = "PE"
+        suspicious_imports = import_analysis.get("suspicious_by_category", {})
+        packing = any(i["type"] in ("high_entropy_section", "known_packer_section", "packing_detected", "minimal_import_table") for i in indicators)
+    else:
+        indicators = _analyze_elf_indicators(elf_data)
+        metadata = {"elf_class": elf_data.get("elf_class"), "machine": elf_data.get("machine"),
+                    "elf_type": elf_data.get("elf_type"), "imported_symbols_sample": elf_data.get("imported_symbols", [])[:60]}
+        hashes.typehash = compute_typehash(elf_data.get("imported_symbols", []))
+        section_entropies = {s["name"]: s["entropy"] for s in elf_data.get("sections", [])}
+        file_type = "ELF"
+        suspicious_imports = {}
+        packing = any(i["type"] == "high_entropy_section" for i in indicators)
+
+    status = _score_status(indicators)
+    return StaticAnalysisReport(
+        filepath=record.relative_path,
+        file_type=file_type,
+        hashes=hashes,
+        overall_entropy=record.entropy,
+        section_entropies=section_entropies,
+        packing_suspected=packing,
+        suspicious_imports=suspicious_imports,
+        pe_metadata=metadata,
+        indicators=indicators,
+        status=status,
+        summary=f"{file_type} ({record.detected_type}), {len(indicators)} deterministic indicator(s), status {status}.",
+    )
+
+
+class PEStaticTriageAgent(BaseHITLAgent):
     """Pure automation -- never calls execute_llm_analysis(). See
     run_automated_with_hitl() in core/base_agent.py."""
 
     def __init__(self):
         super().__init__(
-            agent_name="PeStudio_Static_Triage_Analyzer",
-            system_prompt=(
-                "Deterministic automation agent -- this system prompt is unused. "
-                "See agents/file_analysis/pestudio_analysis.py."
-            ),
+            agent_name=AGENT_NAME,
+            system_prompt="Deterministic automation agent -- this system prompt is unused. See agents/file_analysis/pestudio_analysis.py.",
             include_event_context=False,
         )
 
-    async def process_task(self, staging_root: Path):
-        reports = await _build_static_triage_reports(staging_root)
+    async def process_task(self, staging_root: Path, targets: Optional[List[FileIntakeRecord]] = None):
+        staging_root = Path(staging_root)
+        if targets is None:
+            targets = fc.targets_for(fc.ensure_intake_manifest(staging_root), route="binary")
+        targets = targets[:MAX_BINARIES]
+        if not targets:
+            response = await self.submit_skipped("No PE/ELF binaries were routed by the File Intake Classifier.")
+            response.ai_analysis["_static_reports"] = []
+            return response
 
-        anomalies_found = []
-        for report, _fpath in reports:
+        checks_left = [MAX_SIGNATURE_CHECKS]
+
+        def checker(path: Path) -> Dict:
+            if checks_left[0] <= 0:
+                return {"signature_status": "NotChecked", "signature_subject": None}
+            checks_left[0] -= 1
+            return self._check_digital_signature(path)
+
+        results: List[Tuple[StaticAnalysisReport, FileIntakeRecord]] = []
+        for record in targets:
+            report = await asyncio.to_thread(build_static_report, record, checker if record.type_family == "pe" else None)
+            if report is not None:
+                results.append((report, record))
+
+        anomalies = []
+        for report, record in results:
             for indicator in report.indicators:
-                anomalies_found.append({
-                    "filepath": report.filepath,
-                    "anomaly_type": indicator.get("type", "Static Indicator"),
-                    "severity": indicator.get("severity", "Medium"),
-                    "justification": indicator.get("detail", ""),
-                    "recommended_action": "Escalate to Reverse Engineering & String Analyzer",
-                })
-            for cap in report.capa_capabilities:
-                anomalies_found.append({
-                    "filepath": report.filepath,
-                    "anomaly_type": f"CAPA: {cap.capability}",
-                    "severity": cap.confidence,
-                    "justification": f"MITRE {cap.technique_id or '?'} ({cap.technique_name or cap.tactic or 'uncategorized'})",
-                    "recommended_action": "Correlate against dynamic sandbox behavior",
-                })
+                if indicator.get("severity") == "Low" and report.status == "Clean":
+                    continue  # informational noise on an otherwise clean binary
+                anomalies.append(fc.make_anomaly(
+                    report.filepath, indicator.get("type", "Static Indicator"), indicator.get("severity", "Medium"),
+                    indicator.get("detail", "") + fc.describe(record),
+                    "Escalated to CAPA capability mapping and Reverse Engineering automatically when not Clean.",
+                ))
 
-        yara_anomalies = _yara_scan_staging_root(staging_root)
-        anomalies_found.extend(yara_anomalies)
-
-        status = "Clean"
-        if any(r.status == "Critical" for r, _ in reports) or any(a["severity"] == "Critical" for a in yara_anomalies):
-            status = "Critical"
-        elif any(r.status == "Suspicious" for r, _ in reports) or yara_anomalies:
-            status = "Suspicious"
-
-        deterministic_analysis = {
+        status = fc.max_status(*(r.status for r, _ in results)) if results else "Clean"
+        counts = {s: sum(1 for r, _ in results if r.status == s) for s in ("Critical", "Suspicious", "Clean")}
+        deterministic = {
             "agent_name": self.agent_name,
             "status": status,
-            "anomalies_found": anomalies_found,
-            "summary": f"{len(reports)} binar{'y' if len(reports) == 1 else 'ies'} triaged (PE/ELF), "
-                       f"{len(yara_anomalies)} YARA rule match(es).",
+            "anomalies_found": anomalies,
+            "summary": (f"{len(results)} binar{'y' if len(results) == 1 else 'ies'} triaged: "
+                        f"{counts['Critical']} Critical, {counts['Suspicious']} Suspicious, {counts['Clean']} Clean."),
         }
-        parsed_tool_data = {
-            "staging_root": str(staging_root),
-            "reports": [r.dict() for r, _ in reports],
-        }
-        response = await self.run_automated_with_hitl(
-            parsed_tool_data=parsed_tool_data,
-            deterministic_analysis=deterministic_analysis,
-        )
-        # Stashed for the Father Agent's conditional dynamic-analysis gate --
-        # see file_analysis_master.py -- without re-triaging from scratch.
+        parsed = {"staging_root": str(staging_root), "reports": [r.dict() for r, _ in results]}
+        response = await self.run_automated_with_hitl(parsed_tool_data=parsed, deterministic_analysis=deterministic)
+        # Stashed for the Binary Analysis Sub-Master's gate / capability
+        # mapper / RE prioritisation -- no re-triage downstream.
         response.ai_analysis["_static_reports"] = [
-            {"report": r.dict(), "filepath": str(fpath)} for r, fpath in reports
+            {"report": r.dict(), "relative_path": rec.relative_path, "filepath": rec.staged_path} for r, rec in results
         ]
         return response
 
 
+# Backwards-compatible alias (pre-restructure class name).
+StaticTriageAndCapabilityMapperAgent = PEStaticTriageAgent
+
+
 if __name__ == "__main__":
     explicit_path = sys.argv[1] if len(sys.argv) > 1 else None
-    staging_root = locate_staging_directory(explicit_path=explicit_path)
-    agent = StaticTriageAndCapabilityMapperAgent()
-    asyncio.run(agent.process_task(staging_root))
+    root = locate_staging_directory(explicit_path=explicit_path)
+    asyncio.run(PEStaticTriageAgent().process_task(root))

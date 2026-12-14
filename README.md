@@ -1,6 +1,6 @@
 # IAI — Investigate with AI
 
-A Windows DFIR (Digital Forensics & Incident Response) platform that pairs a real evidence-acquisition engine with a tree of ~25 AI agents that triage Windows artifacts, suspicious binaries, and memory dumps — with a human analyst approving or revising every finding before it's final.
+A Windows DFIR (Digital Forensics & Incident Response) platform that pairs a real evidence-acquisition engine with a tree of ~33 AI and automation agents that triage Windows artifacts, suspicious files (binaries, documents, scripts, shortcuts, archives), and memory dumps — with a human analyst approving or revising every finding before it's final.
 
 It runs as a single local web app (Flask + a plain-JavaScript dashboard). Point it at a drive, pick a scope, and it collects evidence, hands it through three specialized agent domains (Windows Forensics, File/Malware Analysis, Memory Analysis), and produces a final downloadable report — while you watch the agent tree light up live and approve or push back on every step.
 
@@ -29,7 +29,7 @@ Master_Executive_Intelligence_Report.json  (downloadable from the dashboard)
 ```
 
 - **Windows Forensics**: Prefetch/Amcache/Shimcache execution evidence, EVTX/Sysmon correlation, registry persistence, timeline anomalies, and the classic malware-drop locations (Temp, Downloads, AppData, ProgramData, Scheduled Tasks, Services, Drivers, Autoruns).
-- **File / Malware Analysis**: static PE/ELF triage (hashes, entropy, imports, CAPA capability mapping) → Ghidra-assisted reverse engineering with automatic XOR/base64 string decoding → optional sandbox detonation (Cuckoo) that cross-checks what a file *claimed* it could do against what it *actually did* at runtime.
+- **File / Malware Analysis**: a File Intake Classifier types every file by magic bytes, hashes and de-duplicates it, traces its origin (original path, Mark-of-the-Web, cross-agent handoff), and unpacks ZIP/ISO lures. Two sub-masters then analyse it. **Binary**: PE/ELF static triage (imports, entropy, Rich header, overlay, TLS, resources, signature), then CAPA→MITRE ATT&CK, then gated Ghidra/FLOSS-assisted reverse engineering with XOR/base64 string decoding. **Docs & Scripts**: Office macros, DDE and template injection; PDF JavaScript and /Launch; PowerShell/JS/VBS/HTA/BAT deobfuscation; LNK and ISO/ZIP lure analysis. A YARA scanner covers every file. A File Verdict Correlator then gives each file one scored, explained verdict and exports all IOCs to CSV.
 - **Memory Analysis**: Volatility3-driven process tree reconstruction, a deterministic code-injection correlator, and network socket correlation against a live memory image.
 - **Cross-agent handoff**: if a Windows Forensics or Memory Analysis agent flags a file that was never actually collected (e.g. a registry-referenced binary), it gets copied into the File Analysis pipeline's intake folder automatically, so the *same* investigation run analyzes it — not just a re-run.
 - **Human-In-The-Loop**: every agent's finding pauses the pipeline until you click Approve or Revise (with feedback, which re-runs that agent's LLM step with your correction folded in). Flip to AUTOMATIC mode to let findings self-approve instead.
@@ -43,7 +43,7 @@ Master_Executive_Intelligence_Report.json  (downloadable from the dashboard)
 - An **LLM endpoint every agent calls via an OpenAI-compatible API** — this platform is designed to run fully offline, with **[Open WebUI](https://docs.openwebui.com/)** as the supported local AI provider (Open WebUI itself commonly sits in front of Ollama or another local backend, and exposes an OpenAI-compatible API of its own). There's nothing to set via an env var or before first boot: sign in, go to **System Management → AI & Agent Orchestration → LLM Provider Configuration**, and point it at your Open WebUI instance's URL + an API key generated there (Settings → Account → API Keys). Use that page's **Test Connection** button to verify before relying on it. A cloud provider (OpenAI, etc.) works the same way if you're not running offline — just paste its real base URL/key instead.
 - Optional, only if you want the corresponding analysis to actually run instead of gracefully reporting "not available":
   - **Volatility3** (`pip install volatility3`, already in `requirements.txt`) + the `vol` CLI on `PATH` — needed for Memory Analysis to parse a real memory image.
-  - **Ghidra MCP / CAPA MCP / Cuckoo v3 MCP** servers — needed for File Analysis's Reverse Engineering and Dynamic Sandbox steps to do more than report "server not reachable." See [Configuring the File Analysis MCP servers](#configuring-the-file-analysis-mcp-servers) below.
+  - **capa / FLOSS standalone binaries, oletools/pefile, an offline YARA rule pack, Ghidra/CAPA MCP servers**: each one deepens a File Analysis step, and every step has a built-in fallback without it. See [Optional File Analysis tooling](#optional-file-analysis-tooling-all-offline-friendly) below.
 
 Everything else (the forensic parser binaries — PECmd, AmcacheParser, AppCompatCacheParser, MFTECmd, EvtxECmd, JLECmd, LECmd, RBCmd, RegRipper, Sysinternals Autoruns) is already bundled under `tools/`.
 
@@ -111,17 +111,27 @@ This produces `dist/IAI_Collection_Kit/` (and a `.zip`) containing `run_kit.exe`
 
 See `field_kit/README.txt` for the exact walkthrough, and `field_kit/rebuild_kit.bat` to rebuild after any change to `collectors/collector.py`.
 
-## Configuring the File Analysis MCP servers
+## Optional File Analysis tooling (all offline-friendly)
 
-Reverse Engineering and Dynamic Sandbox talk to Ghidra/CAPA/Cuckoo over the Model Context Protocol (`pip install mcp`, already in `requirements.txt`). Point each at your actual server via environment variables (all optional — a missing server just makes that step report "not reachable" instead of crashing):
+Every File Analysis agent runs with no extra setup, using built-in parsers. Each item below is optional and adds depth when it's present. Anything missing is skipped quietly. It never crashes the run, and the agent's summary says which fallback it used.
+
+| What | How to enable | Used by |
+|---|---|---|
+| `pefile`, `oletools`, `ppdeep`, `py-tlsh` | `pip install -r requirements-file-analysis.txt` | PE checksum/Rich-hash cross-check, VBA source extraction + deobfuscation, ssdeep/TLSH fuzzy hashes |
+| capa v10.0.0 (standalone) | **bundled** as `tools/capa.exe`; override with `CAPA_PATH` (optional `CAPA_RULES`, `CAPA_SIGNATURES`, `CAPA_TIMEOUT`) | CAPA Capability Mapper. Without it, coarse import→ATT&CK heuristics are used |
+| FLOSS v3.2.0 (standalone) | **bundled** as `tools/floss.exe`; override with `FLOSS_PATH` (`FLOSS_TIMEOUT`) | Reverse Engineering: stack, tight and decoded strings |
+| Offline YARA rule pack | **bundled**: YARA Forge "core" (5,089 rules) in `tools/yara_rules/`; add more `.yar` files there, or point `YARA_RULES_DIR` elsewhere | YARA Scanner, in addition to the Management page's YARA rules |
+
+### MCP servers
+
+Reverse Engineering (Ghidra) can talk to an MCP server, and the Capability Mapper (CAPA) can fall back to one, over the Model Context Protocol (`pip install mcp`, already in `requirements.txt`). Point each at your server with environment variables. They're optional: a server that isn't configured is simply not called.
 
 | Server | Command/stdio | Or a URL (SSE) |
 |---|---|---|
 | Ghidra MCP | `GHIDRA_MCP_COMMAND`, `GHIDRA_MCP_ARGS` | `GHIDRA_MCP_URL` |
 | CAPA MCP | `CAPA_MCP_COMMAND`, `CAPA_MCP_ARGS` | `CAPA_MCP_URL` |
-| Cuckoo v3 MCP | `CUCKOO_MCP_COMMAND`, `CUCKOO_MCP_ARGS` | `CUCKOO_MCP_URL` (default transport) |
 
-Also: `*_TIMEOUT` (seconds, default 120) and `*_TRANSPORT` (`stdio` or `sse`) per server if you need to override the default.
+Also: `*_TIMEOUT` (seconds, default 120) and `*_TRANSPORT` (`stdio` or `sse`) per server if you need to override the default. Dynamic sandbox detonation (Cuckoo) is not part of this project.
 
 ## Optional: an IOC list for the Network Socket Correlator
 

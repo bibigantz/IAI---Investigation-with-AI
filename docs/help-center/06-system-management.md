@@ -263,11 +263,11 @@ Findings-page "Deep Analyze" enrichment call.
 > error against a URL you're sure is otherwise correct, double check that
 > suffix against your specific Open WebUI version's docs.
 
-> ⚠️ **Warning — this only configures the LLM.** Ghidra, CAPA, and Cuckoo
-> are separate MCP tool servers with their own environment-variable
-> configuration (`GHIDRA_MCP_*`, `CAPA_MCP_*`, `CUCKOO_MCP_*`) — there is no
+> ⚠️ **Warning — this only configures the LLM.** The Ghidra and CAPA MCP servers
+> and the optional capa/FLOSS binaries and YARA rule pack have their own environment-variable
+> configuration (`GHIDRA_MCP_*`, `CAPA_MCP_*`, `CAPA_PATH`, `FLOSS_PATH`, `YARA_RULES_DIR`) — there is no
 > Management-page UI for those yet. See
-> [File & Malware Analysis](04-file-malware-analysis.md#malware-overview).
+> [File & Malware Analysis](04-file-malware-analysis.md#malware-optional-tooling).
 
 ### Individual agent system-prompt overrides {#agent-prompt-overrides}
 

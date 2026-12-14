@@ -224,29 +224,75 @@ class MemoryAnalysisReport(BaseModel):
 
 
 class FileHashSet(BaseModel):
-    """Every identifying hash the Static Triage & Capability Mapper computes
-    for one artifact -- exact (md5/sha256), fuzzy (ssdeep, for near-duplicate/
-    variant matching), and format-specific import-table hashes (imphash for
-    PE, typehash for ELF's analogous "shape of imports" signature)."""
+    """Every identifying hash the File Analysis pipeline computes for one
+    artifact -- exact (md5/sha1/sha256), fuzzy (ssdeep/TLSH, for near-duplicate/
+    variant matching), and format-specific structure hashes (imphash and Rich
+    header hash for PE, typehash for ELF's analogous "shape of imports")."""
     md5: Optional[str] = None
+    sha1: Optional[str] = None
     sha256: Optional[str] = None
     ssdeep: Optional[str] = None
+    tlsh: Optional[str] = None
     imphash: Optional[str] = Field(default=None, description="PE import-table hash")
+    rich_header_hash: Optional[str] = Field(default=None, description="md5 of the decoded PE Rich header")
     typehash: Optional[str] = Field(default=None, description="ELF import/symbol-shape hash")
 
 
 class MitreMapping(BaseModel):
-    """One CAPA-derived capability, mapped to ATT&CK."""
+    """One capability, mapped to ATT&CK -- from CAPA when available, otherwise
+    from the built-in import/keyword heuristics (see `source`)."""
     capability: str = Field(description="CAPA rule name, e.g. 'inject thread into remote process'")
     technique_id: Optional[str] = Field(default=None, description="E.g. 'T1055.002'")
     technique_name: Optional[str] = None
     tactic: Optional[str] = Field(default=None, description="E.g. 'Defense Evasion', 'Persistence'")
     confidence: str = Field(default="Medium", description="High, Medium, or Low")
     matched_addresses: List[str] = Field(default_factory=list, description="Hex addresses CAPA matched at, if provided")
+    source: str = Field(default="capa", description="'capa-cli', 'capa-mcp', or 'import-heuristic'")
+    namespace: Optional[str] = Field(default=None, description="CAPA rule namespace, e.g. 'host-interaction/process/inject'")
+
+
+class FileIntakeRecord(BaseModel):
+    """One staged file as identified by the File Intake Classifier -- the
+    routing contract every downstream File Analysis agent reads, so no agent
+    re-derives file type/hashes/provenance on its own."""
+    staged_path: str = Field(description="Absolute path of the copy inside the staging folder")
+    relative_path: str = Field(description="Path relative to the staging root -- used as the anomalies_found join-key")
+    original_path: Optional[str] = Field(default=None, description="Where the collector found it on the evidence drive (hash_manifest.csv)")
+    source_category: str
+    filename: str
+    size_bytes: int = 0
+    hashes: FileHashSet = Field(default_factory=FileHashSet)
+    entropy: float = 0.0
+    detected_type: str = Field(description="Human label from magic bytes, e.g. 'PE32+ DLL', 'OOXML (docm)', 'PDF 1.7'")
+    type_family: str = Field(
+        description="pe, elf, office_ole, office_ooxml, rtf, pdf, script, lnk, archive, disk_image, onenote, other"
+    )
+    analysis_route: str = Field(description="binary, document, script, shortcut_container, or none")
+    script_language: Optional[str] = Field(default=None, description="powershell, javascript, vbscript, batch, hta, wsf, python, shell")
+    extension_mismatch: bool = False
+    mismatch_detail: Optional[str] = None
+    has_motw: bool = Field(default=False, description="A Zone.Identifier ADS (Mark-of-the-Web) exists for the file")
+    motw_details: Dict[str, str] = Field(default_factory=dict, description="ZoneId / HostUrl / ReferrerUrl when the stream was readable")
+    handoff_source_agent: Optional[str] = Field(default=None, description="Set when another agent handed this file off (handoffs.json)")
+    parent_container: Optional[str] = Field(default=None, description="relative_path of the archive/ISO this file was extracted from")
+    duplicate_of: Optional[str] = Field(default=None, description="relative_path of the first file with the same sha256")
+    indicators: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class FileIntakeManifest(BaseModel):
+    """File_Intake_Manifest.json -- the full routed inventory."""
+    staging_root: str
+    timestamp: str
+    total_files_seen: int = 0
+    unique_files: int = 0
+    by_family: Dict[str, int] = Field(default_factory=dict)
+    records: List[FileIntakeRecord] = Field(default_factory=list)
+    skipped: List[Dict[str, Any]] = Field(default_factory=list, description="Files not analyzed, with reason")
+    extracted_from_containers: int = 0
 
 
 class StaticAnalysisReport(BaseModel):
-    """Static Triage & Capability Mapper output -- pure automation, no LLM."""
+    """PE/ELF Static Triage output -- pure automation, no LLM."""
     filepath: str
     file_type: str = Field(description="'PE', 'ELF', or 'Unknown'")
     hashes: FileHashSet
@@ -257,6 +303,10 @@ class StaticAnalysisReport(BaseModel):
         default_factory=dict, description="category -> ['dll.ApiName', ...], e.g. 'process_injection'"
     )
     capa_capabilities: List[MitreMapping] = Field(default_factory=list)
+    pe_metadata: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="compile time, subsystem, entry point section, ASLR/DEP, .NET, TLS callbacks, overlay, signature, version info",
+    )
     indicators: List[Dict[str, Any]] = Field(default_factory=list, description="Raw deterministic indicator list")
     status: str = Field(description="Clean, Suspicious, or Critical")
     summary: str = ""
@@ -266,7 +316,7 @@ class DecodedStringArtifact(BaseModel):
     """One string that only became meaningful after automated decoding."""
     encoded: str
     decoded: str
-    encoding: str = Field(description="E.g. 'single-byte-xor:0x5a', 'base64', 'base64+xor:0x1a'")
+    encoding: str = Field(description="E.g. 'single-byte-xor:0x5a', 'base64', 'floss-stack', 'floss-decoded'")
     offset: Optional[str] = Field(default=None, description="Hex file/VA offset, if known")
     looks_like: Optional[str] = Field(default=None, description="'PE header', 'URL', 'IP', 'config-blob', etc.")
 
@@ -299,52 +349,130 @@ class ReverseEngineeringModel(BaseModel):
     summary: str = ""
 
 
-class NetworkArtifact(BaseModel):
-    """One network event observed during dynamic (sandbox) execution."""
-    protocol: str = Field(description="'DNS', 'HTTP', 'HTTPS', 'TCP', or 'UDP'")
-    destination: Optional[str] = Field(default=None, description="IP or domain")
-    port: Optional[int] = None
-    http_method: Optional[str] = None
-    http_uri: Optional[str] = None
-    is_encrypted: bool = False
-    is_c2_suspected: bool = False
+class ExtractedIOCSet(BaseModel):
+    """Network/host indicators pulled out of a file's content (strings,
+    decoded layers, macro source, PDF URIs...). Deduplicated, capped."""
+    urls: List[str] = Field(default_factory=list)
+    domains: List[str] = Field(default_factory=list)
+    ipv4: List[str] = Field(default_factory=list)
+    emails: List[str] = Field(default_factory=list)
+    registry_keys: List[str] = Field(default_factory=list)
+    file_paths: List[str] = Field(default_factory=list)
+    crypto_wallets: List[str] = Field(default_factory=list)
 
 
-class BehavioralIOC(BaseModel):
-    """One behavioral indicator captured by the sandbox."""
-    ioc_type: str = Field(description="'file', 'registry', 'process', or 'network'")
-    action: str = Field(description="E.g. 'created', 'modified', 'deleted', 'spawned', 'connected'")
-    value: str = Field(description="The path/key/command-line/endpoint involved")
-    process_name: Optional[str] = None
-    pid: Optional[int] = None
-    severity: str = Field(default="Medium", description="High, Medium, or Low")
+class BehaviorIndicator(BaseModel):
+    """One suspicious keyword/construct found in a document macro or script,
+    mapped to ATT&CK where a mapping is well-established."""
+    keyword: str
+    description: str
+    technique_id: Optional[str] = None
+    severity: str = Field(default="Medium", description="Critical, High, Medium, or Low")
 
 
-class StaticDynamicCorrelation(BaseModel):
-    """One deterministic cross-check between a static capability claim and
-    what the sandbox actually observed at runtime."""
-    static_capability: str = Field(description="E.g. CAPA rule or MITRE technique the static pass flagged")
-    dynamic_observation: Optional[str] = Field(default=None, description="What Cuckoo actually observed, if anything")
-    corroborated: bool = Field(description="True if the runtime behavior matches the static expectation")
-    discrepancy_note: Optional[str] = Field(
-        default=None, description="Set when corroborated=False -- why the runtime behavior didn't match"
-    )
-
-
-class DynamicAnalysisReport(BaseModel):
-    """Dynamic Sandbox Correlator & Behavior Evaluator output."""
+class OfficeDocumentReport(BaseModel):
+    """Office Macro Analyzer output (OLE2 .doc/.xls/.ppt, OOXML .docm/.xlsm/...,
+    RTF)."""
     filepath: str
-    sandbox_task_id: Optional[str] = None
-    execution_succeeded: bool = False
-    execution_verdict: Optional[str] = Field(default=None, description="Sandbox's own verdict/score label, if provided")
-    process_tree: List[Dict[str, Any]] = Field(default_factory=list)
-    behavioral_iocs: List[BehavioralIOC] = Field(default_factory=list)
-    network_artifacts: List[NetworkArtifact] = Field(default_factory=list)
-    correlations: List[StaticDynamicCorrelation] = Field(default_factory=list)
-    anti_analysis_detected: List[str] = Field(default_factory=list, description="E.g. 'sandbox-aware sleep loop', 'VM artifact check'")
-    risk_score: int = Field(ge=0, le=100, default=0)
-    severity: str = Field(default="Low", description="Critical, High, Medium, or Low")
-    summary: str = ""
+    container_format: str = Field(description="OLE2, OOXML, RTF, or Unknown")
+    analyzer: str = Field(default="builtin", description="'oletools' or 'builtin' (reduced fallback)")
+    has_vba_macros: bool = False
+    has_xlm_macros: bool = False
+    autoexec_triggers: List[str] = Field(default_factory=list)
+    behaviors: List[BehaviorIndicator] = Field(default_factory=list)
+    external_relationships: List[Dict[str, str]] = Field(
+        default_factory=list, description="OOXML TargetMode=External rels (remote template injection, MSDT, oleObject links)"
+    )
+    embedded_objects: List[str] = Field(default_factory=list, description="OLE objects / ActiveX / RTF objdata class names")
+    dde_links: List[str] = Field(default_factory=list)
+    macro_source_excerpt: Optional[str] = Field(default=None, description="Deobfuscated (olevba reveal) source, truncated")
+    iocs: ExtractedIOCSet = Field(default_factory=ExtractedIOCSet)
+    risk_score: int = Field(default=0, ge=0, le=100)
+    status: str = "Clean"
+
+
+class PdfDocumentReport(BaseModel):
+    """PDF Document Analyzer output -- pdfid-style keyword census plus
+    JavaScript/URI/embedded-file extraction from decompressed streams."""
+    filepath: str
+    header_version: Optional[str] = None
+    keyword_counts: Dict[str, int] = Field(default_factory=dict)
+    obfuscated_names: int = Field(default=0, description="Count of '#xx'-hex-escaped PDF names (pdfid's obfuscation tell)")
+    javascript_snippets: List[str] = Field(default_factory=list)
+    launch_targets: List[str] = Field(default_factory=list)
+    uris: List[str] = Field(default_factory=list)
+    embedded_file_names: List[str] = Field(default_factory=list)
+    encrypted: bool = False
+    streams_decoded: int = 0
+    behaviors: List[BehaviorIndicator] = Field(default_factory=list)
+    iocs: ExtractedIOCSet = Field(default_factory=ExtractedIOCSet)
+    risk_score: int = Field(default=0, ge=0, le=100)
+    status: str = "Clean"
+
+
+class DeobfuscationLayer(BaseModel):
+    technique: str = Field(description="E.g. 'powershell -EncodedCommand', 'FromBase64String', '[char] join', 'backtick strip'")
+    output_excerpt: str
+
+
+class ScriptAnalysisReport(BaseModel):
+    """Script Deobfuscation Analyzer output (PowerShell/JS/VBS/HTA/BAT/WSF)."""
+    filepath: str
+    language: str
+    size_bytes: int = 0
+    obfuscation_score: int = Field(default=0, ge=0, le=100, description="Heuristic: entropy, long lines, char-code density, concat density")
+    deobfuscation_layers: List[DeobfuscationLayer] = Field(default_factory=list)
+    behaviors: List[BehaviorIndicator] = Field(default_factory=list)
+    iocs: ExtractedIOCSet = Field(default_factory=ExtractedIOCSet)
+    risk_score: int = Field(default=0, ge=0, le=100)
+    status: str = "Clean"
+
+
+class ShortcutAnalysisReport(BaseModel):
+    """One parsed Windows .lnk (MS-SHLLINK)."""
+    filepath: str
+    target_path: Optional[str] = None
+    arguments: Optional[str] = None
+    working_dir: Optional[str] = None
+    icon_location: Optional[str] = None
+    description: Optional[str] = None
+    relative_path: Optional[str] = None
+    machine_id: Optional[str] = Field(default=None, description="NetBIOS name from the TrackerDataBlock -- the machine the LNK was built on")
+    show_command: Optional[str] = None
+    behaviors: List[BehaviorIndicator] = Field(default_factory=list)
+    risk_score: int = Field(default=0, ge=0, le=100)
+    status: str = "Clean"
+
+
+class ContainerAnalysisReport(BaseModel):
+    """One archive / disk image (ZIP, ISO9660, IMG, VHD(X), 7z, RAR, CAB)."""
+    filepath: str
+    container_type: str
+    entry_count: int = 0
+    entries: List[Dict[str, Any]] = Field(default_factory=list, description="name, size, encrypted, risky")
+    encrypted_entries: int = 0
+    risky_entries: List[str] = Field(default_factory=list, description="Executable/script/LNK members")
+    extracted_members: int = Field(default=0, description="Members the intake step extracted and routed for analysis")
+    behaviors: List[BehaviorIndicator] = Field(default_factory=list)
+    risk_score: int = Field(default=0, ge=0, le=100)
+    status: str = "Clean"
+
+
+class FileVerdict(BaseModel):
+    """File Verdict Correlator output -- one per analyzed file, fusing every
+    File Analysis agent's evidence about it into one auditable score."""
+    filepath: str
+    original_path: Optional[str] = None
+    sha256: Optional[str] = None
+    type_family: str
+    score: int = Field(ge=0, le=100)
+    verdict: str = Field(description="Critical, Suspicious, or Clean")
+    contributing_agents: List[str] = Field(default_factory=list)
+    reasons: List[str] = Field(default_factory=list, description="Each scored rule that fired, with its points")
+    mitre_techniques: List[str] = Field(default_factory=list)
+    iocs: ExtractedIOCSet = Field(default_factory=ExtractedIOCSet)
+    handoff_source_agent: Optional[str] = None
+    similar_files: List[str] = Field(default_factory=list, description="Other files sharing an imphash/rich-header hash")
 
 
 class MalwareAnalysisReport(BaseModel):
@@ -353,16 +481,24 @@ class MalwareAnalysisReport(BaseModel):
     orchestrator: str = "File_Analysis_Father_Agent"
     staging_root: str
     timestamp: str
-    target_file: Optional[str] = None
-    static: Optional[StaticAnalysisReport] = None
+    intake_summary: Dict[str, Any] = Field(default_factory=dict)
+    target_file: Optional[str] = Field(default=None, description="Highest-scoring file in this run")
+    static: Optional[StaticAnalysisReport] = Field(default=None, description="Static report of target_file, if it is a binary")
+    static_reports: List[StaticAnalysisReport] = Field(default_factory=list)
+    capabilities_by_file: Dict[str, List[MitreMapping]] = Field(default_factory=dict)
     reverse_engineering: Optional[ReverseEngineeringModel] = None
     reverse_engineering_skipped_reason: Optional[str] = None
-    dynamic: Optional[DynamicAnalysisReport] = None
-    dynamic_skipped_reason: Optional[str] = Field(
-        default=None, description="Set when the Father Agent's conditional logic skipped sandbox execution"
-    )
+    office_reports: List[OfficeDocumentReport] = Field(default_factory=list)
+    pdf_reports: List[PdfDocumentReport] = Field(default_factory=list)
+    script_reports: List[ScriptAnalysisReport] = Field(default_factory=list)
+    shortcut_reports: List[ShortcutAnalysisReport] = Field(default_factory=list)
+    container_reports: List[ContainerAnalysisReport] = Field(default_factory=list)
+    file_verdicts: List[FileVerdict] = Field(default_factory=list)
+    aggregated_iocs: ExtractedIOCSet = Field(default_factory=ExtractedIOCSet)
+    overall_verdict: str = "Clean"
     total_anomalies_flagged: int = 0
     critical_findings: List[Dict[str, Any]] = Field(default_factory=list)
+    sub_agent_errors: Dict[str, str] = Field(default_factory=dict)
     detailed_agent_reports: List[Dict[str, Any]] = Field(default_factory=list)
 
 

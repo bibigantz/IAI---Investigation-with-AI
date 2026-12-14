@@ -190,8 +190,9 @@ point:
 - **Only two places in the whole agent tree run sub-agents concurrently**:
   Memory Analysis's second stage (Injected Code Analyzer + Process/Thread
   Mapper + Network Socket Correlator run simultaneously via
-  `asyncio.gather`), and File Analysis's second stage (Reverse Engineering
-  + Dynamic Sandbox, when both run at all). Every other orchestrator level
+  `asyncio.gather`), and File Analysis (Binary sub-master + Docs & Scripts
+  sub-master + YARA run simultaneously, and the four document/script
+  analyzers run concurrently inside their sub-master). Every other orchestrator level
   — including all of Windows Forensics's six leaf agents — runs strictly
   sequentially. In SUPERVISED mode, that means clicking Approve on one
   Windows Forensics finding is what unblocks the *next* one, one at a time.

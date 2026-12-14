@@ -43,9 +43,18 @@ HANDOFF_INTAKE_CATEGORY = "ProgramDataList"
 # of those without needing to special-case each one.
 _WINDOWS_PATH_RE = re.compile(r"^(?:[A-Za-z]:\\|\\\\)[^<>:\"|?*\n]+$")
 
-# Kept in sync with pestudio_analysis.py's own `binary_extensions` -- no point
-# handing off a file type File Analysis's Static Triage doesn't parse anyway.
-_HANDOFF_ELIGIBLE_EXTENSIONS = {".exe", ".dll", ".sys", ".scr", ".com", ".msi", ".cpl", ".ocx", ".drv", ".elf", ".so", ".bin"}
+# Every file type the File / Malware Analysis tree has an analyzer for --
+# binaries (Static Triage / CAPA / RE), documents (Office / PDF), scripts
+# (Script Deobfuscator) and shortcuts / containers (LNK & Container). The
+# File Intake Classifier then identifies the real type by magic bytes, so
+# this list only needs to decide what is *worth copying*, not how to parse it.
+_HANDOFF_ELIGIBLE_EXTENSIONS = {
+    ".exe", ".dll", ".sys", ".scr", ".com", ".msi", ".cpl", ".ocx", ".drv", ".efi", ".pif", ".elf", ".so", ".bin",
+    ".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsb", ".xlsx", ".xlam", ".ppt", ".pptm", ".pptx",
+    ".rtf", ".one", ".pdf",
+    ".ps1", ".psm1", ".js", ".jse", ".vbs", ".vbe", ".hta", ".bat", ".cmd", ".wsf", ".wsc", ".sct",
+    ".lnk", ".url", ".iso", ".img", ".vhd", ".vhdx", ".zip", ".7z", ".rar", ".cab", ".chm",
+}
 _MAX_HANDOFF_FILE_BYTES = 50_000_000
 
 
