@@ -130,20 +130,65 @@ class WebHITLBridge:
                 "type": "child", "state": "GRAY", "parent": "Windows_Forensics_Father_Agent",
                 "role": "Plaso Super Timeline Detector"
             },
-            "PeStudio_Static_Triage_Analyzer": {
-                "id": "PeStudio_Static_Triage_Analyzer", "label": "Static Triage & Capability Mapper",
+            "File_Intake_Classifier": {
+                "id": "File_Intake_Classifier", "label": "File Intake Classifier",
                 "type": "child", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
-                "role": "PE/ELF Header, Hashes & CAPA Mapper (No LLM)"
+                "role": "Magic-Byte Typing, Hashing, Provenance & Container Extraction (No LLM)"
+            },
+            "Binary_Analysis_SubMaster": {
+                "id": "Binary_Analysis_SubMaster", "label": "Binary Analysis Sub-Master",
+                "type": "submaster", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
+                "role": "PE/ELF Static -> CAPA -> Gated Reverse Engineering Orchestrator"
+            },
+            "Document_Script_SubMaster": {
+                "id": "Document_Script_SubMaster", "label": "Docs & Scripts Sub-Master",
+                "type": "submaster", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
+                "role": "Office / PDF / Script / LNK & Container Orchestrator"
+            },
+            "PeStudio_Static_Triage_Analyzer": {
+                "id": "PeStudio_Static_Triage_Analyzer", "label": "PE/ELF Static Triage",
+                "type": "child", "state": "GRAY", "parent": "Binary_Analysis_SubMaster",
+                "role": "Headers, Entropy, Imports, Rich/Overlay/TLS/Resources, Signature (No LLM)"
+            },
+            "CAPA_Capability_Mapper": {
+                "id": "CAPA_Capability_Mapper", "label": "CAPA Capability Mapper",
+                "type": "child", "state": "GRAY", "parent": "Binary_Analysis_SubMaster",
+                "role": "capa CLI / MCP -> MITRE ATT&CK, Import-Heuristic Fallback (No LLM)"
             },
             "Ghidra_Reverse_Engineering_Agent": {
-                "id": "Ghidra_Reverse_Engineering_Agent", "label": "Reverse Engineering & String Analyzer",
-                "type": "child", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
-                "role": "Ghidra Headless Decompiler, XOR/Base64 Decode & C2 Logic"
+                "id": "Ghidra_Reverse_Engineering_Agent", "label": "Reverse Eng & Strings",
+                "type": "child", "state": "GRAY", "parent": "Binary_Analysis_SubMaster",
+                "role": "Ghidra Decompilation, FLOSS, XOR/Base64 Decode & Intent (LLM)"
             },
-            "Dynamic_Sandbox_Correlator": {
-                "id": "Dynamic_Sandbox_Correlator", "label": "Dynamic Sandbox Correlator",
+            "Office_Macro_Analyzer": {
+                "id": "Office_Macro_Analyzer", "label": "Office Macro Analyzer",
+                "type": "child", "state": "GRAY", "parent": "Document_Script_SubMaster",
+                "role": "VBA/XLM, DDE, Template Injection, RTF & OneNote Payloads (Hybrid)"
+            },
+            "PDF_Document_Analyzer": {
+                "id": "PDF_Document_Analyzer", "label": "PDF Analyzer",
+                "type": "child", "state": "GRAY", "parent": "Document_Script_SubMaster",
+                "role": "pdfid Census, JavaScript/Launch/Embedded Extraction (Hybrid)"
+            },
+            "Script_Deobfuscation_Analyzer": {
+                "id": "Script_Deobfuscation_Analyzer", "label": "Script Deobfuscator",
+                "type": "child", "state": "GRAY", "parent": "Document_Script_SubMaster",
+                "role": "PowerShell/JS/VBS/HTA/BAT Layer Peeling & Behaviour Mapping (Hybrid)"
+            },
+            "LNK_Container_Analyzer": {
+                "id": "LNK_Container_Analyzer", "label": "LNK & Container Analyzer",
+                "type": "child", "state": "GRAY", "parent": "Document_Script_SubMaster",
+                "role": "Shortcut Parsing, ISO/ZIP Lure & MOTW-Bypass Detection (No LLM)"
+            },
+            "YARA_Signature_Scanner": {
+                "id": "YARA_Signature_Scanner", "label": "YARA Scanner",
                 "type": "child", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
-                "role": "Cuckoo Sandbox Behavior vs. Static Capability Correlation"
+                "role": "Management-DB + Offline Rule-Pack Signature Matching (No LLM)"
+            },
+            "File_Verdict_Correlator": {
+                "id": "File_Verdict_Correlator", "label": "File Verdict Correlator",
+                "type": "child", "state": "GRAY", "parent": "File_Analysis_Father_Agent",
+                "role": "Per-File Scored Verdict, ATT&CK Roll-up & IOC Export (No LLM)"
             },
             "PsTree_Process_Mapper": {
                 "id": "PsTree_Process_Mapper", "label": "PsTree Agent",

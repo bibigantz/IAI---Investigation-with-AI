@@ -1,0 +1,17 @@
+# OPTIONAL dependencies for the File / Malware Analysis tree.
+# Every agent works without them (reduced built-in fallback) -- install what
+# your offline analyst box can carry:  pip install -r requirements-file-analysis.txt
+#
+# Static triage: pefile cross-checks imphash / Rich hash and validates the PE checksum.
+pefile>=2023.2.7
+# Office Macro Analyzer: olevba / mraptor / msodde / rtfobj (VBA source extraction & deobfuscation).
+oletools>=0.60.1
+# Fuzzy hashing: ppdeep is pure Python (the `ssdeep` package needs native libfuzzy); py-tlsh for TLSH.
+ppdeep>=20200505
+py-tlsh>=4.7.2
+#
+# NOT pip-installed on purpose (heavy dependency trees) -- prefer the standalone
+# release binaries, dropped into tools/ or pointed at via env var:
+#   capa.exe   (https://github.com/mandiant/capa/releases)        -> tools/capa.exe   or CAPA_PATH
+#   floss.exe  (https://github.com/mandiant/flare-floss/releases) -> tools/floss.exe  or FLOSS_PATH
+# Offline YARA rule pack folder (e.g. signature-base / YARA-Forge): YARA_RULES_DIR

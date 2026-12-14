@@ -635,6 +635,12 @@ async function launchNewSwarm() {
     }
     // Create new unique staging timestamp
     const stagingDir = "NEW";
+    // Uploads can only start once the server has created the staging folder,
+    // so ask it to hold analysis until we confirm they've all landed.
+    const hasUploads = ["file-uploader", "memory-uploader", "extractor-uploader"].some(id => {
+        const el = document.getElementById(id);
+        return el && el.files && el.files.length > 0;
+    });
 
     // 1. Submit Launch Configuration
     try {
@@ -646,15 +652,27 @@ async function launchNewSwarm() {
                 scope: scope,
                 drive_letter: driveLetter,
                 target_folder: folderPath,
-                context_text: contextText
+                context_text: contextText,
+                wait_for_uploads: hasUploads
             })
         });
         const data = await res.json();
         if (data.success) {
             const actualStagingDir = data.staging_dir;
 
-            // 2. Upload files if selected
-            await handleFileUploads(actualStagingDir);
+            // 2. Upload files if selected, then release the server-side gate
+            // (always, even if an upload failed, so analysis isn't left waiting).
+            try {
+                await handleFileUploads(actualStagingDir);
+            } finally {
+                if (hasUploads) {
+                    await fetch("/api/investigation/uploads-complete", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ staging_dir: actualStagingDir })
+                    }).catch(() => {});
+                }
+            }
 
             showToast("Swarm pipeline launched.", "success");
             fetchStatus();
@@ -1098,10 +1116,19 @@ function renderTopologyCanvas(data) {
         "Registry_Hive_Miner": { x: 500, y: 710 },
         "Timeline_Anomaly_Detector": { x: 650, y: 640 },
 
-        // File Analysis sub-agents (staggered)
-        "PeStudio_Static_Triage_Analyzer": { x: 950, y: 340 },
-        "Ghidra_Reverse_Engineering_Agent": { x: 1050, y: 410 },
-        "Dynamic_Sandbox_Correlator": { x: 1150, y: 340 },
+        // File Analysis tree: direct children + two sub-masters (staggered)
+        "File_Intake_Classifier": { x: 800, y: 310 },
+        "Binary_Analysis_SubMaster": { x: 930, y: 310 },
+        "Document_Script_SubMaster": { x: 1170, y: 310 },
+        "PeStudio_Static_Triage_Analyzer": { x: 840, y: 440 },
+        "CAPA_Capability_Mapper": { x: 930, y: 510 },
+        "Ghidra_Reverse_Engineering_Agent": { x: 1010, y: 440 },
+        "Office_Macro_Analyzer": { x: 1080, y: 510 },
+        "PDF_Document_Analyzer": { x: 1140, y: 440 },
+        "Script_Deobfuscation_Analyzer": { x: 1200, y: 510 },
+        "LNK_Container_Analyzer": { x: 1270, y: 440 },
+        "YARA_Signature_Scanner": { x: 940, y: 640 },
+        "File_Verdict_Correlator": { x: 1120, y: 700 },
 
         // Memory Analysis sub-agents (staggered)
         "PsTree_Process_Mapper": { x: 1350, y: 340 },
@@ -1382,7 +1409,9 @@ async function fetchAgents() {
                        agent.parent === "Master_Execution_Paths_Analyzer" ||
                        agent.parent === "Windows_Forensics_Father_Agent") {
                 groupings["Windows Forensics Suite"].push(agent);
-            } else if (agent.parent === "File_Analysis_Father_Agent") {
+            } else if (agent.parent === "File_Analysis_Father_Agent" ||
+                       agent.parent === "Binary_Analysis_SubMaster" ||
+                       agent.parent === "Document_Script_SubMaster") {
                 groupings["File Analysis Suite"].push(agent);
             } else if (agent.parent === "Memory_Analysis_Father_Agent") {
                 groupings["Memory Analysis Suite"].push(agent);

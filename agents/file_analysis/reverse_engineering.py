@@ -1,23 +1,29 @@
 """
 Reverse Engineering & String Analyzer -- Automation -> LLM Agent.
 
-Automation step:
-  1. Ghidra MCP headless auto-analysis (symbol resolution + per-function
-     decompiled pseudocode + a complexity score) -- filtered down to the
-     functions actually worth an LLM's attention (see _is_high_priority()).
-  2. Safe string extraction (ASCII + UTF-16LE) and categorization, reused
-     from this project's existing regex-based classifier.
-  3. Automated decode of two obfuscation techniques that defeat a plain
-     `strings` pass: single-byte XOR runs scanned directly out of the raw
-     binary (find_xor_encoded_strings), and base64 blobs already isolated by
-     the string categorizer (decode_base64_candidates).
+Child of the Binary Analysis Sub-Master. Only runs on binaries the Static
+Triage / CAPA stages did NOT clear (the sub-master's conditional gate), most
+suspicious first, capped at MAX_RE_BINARIES per run -- this is the one
+token-expensive binary step, so it gets the files that matter.
 
-LLM step: exactly one call per binary, over ONLY the filtered high-priority
-functions' decompiled pseudocode plus the decoded string artifacts -- asked
-to explain intent, identify crypto, reconstruct C2 config shape, and suggest
-renames, with a strict system prompt (REVERSE_ENGINEERING_SYSTEM_PROMPT)
-constraining it to the shared AgentAnalysisReport JSON schema every agent in
-this codebase is already held to (see core/base_agent.py).
+Automation step, per binary (every piece optional / degrading):
+  1. Ghidra MCP headless auto-analysis (`analyze_binary`) -> per-function
+     decompiled pseudocode + complexity, filtered to functions worth an
+     LLM's attention (_is_high_priority(): complexity >= 8 and not a CRT /
+     compiler-generated name). Skipped quietly when no Ghidra MCP is
+     configured (mcp_client.is_configured()).
+  2. FLOSS (Mandiant flare-floss, `floss -j`), if on PATH / FLOSS_PATH /
+     tools/: stack strings, tight strings and emulator-decoded strings that
+     a plain `strings` pass can never see.
+  3. Built-in string pass (always): ASCII + UTF-16LE extraction, IOC
+     extraction (file_common.extract_iocs), single-byte-XOR brute force and
+     base64 decoding of candidate blobs (find_xor_encoded_strings(),
+     decode_base64_candidates()).
+
+LLM step: exactly one call per run, over ONLY the filtered functions + the
+curated string evidence + the static/CAPA summary of each binary. When no
+decompilation is available the LLM still gets a high-quality string-and-
+import picture and is asked for a file-level intent assessment instead.
 """
 import asyncio
 import base64
@@ -26,21 +32,31 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.base_agent import BaseHITLAgent
-from core.models import DecodedStringArtifact, DecompiledFunctionFinding
+from core.models import (
+    DecodedStringArtifact, DecompiledFunctionFinding, FileIntakeRecord, MitreMapping,
+    ReverseEngineeringModel, StaticAnalysisReport,
+)
 from core.utils import locate_staging_directory
+from . import file_common as fc
 from . import mcp_client
 
 AGENT_NAME = "Ghidra_Reverse_Engineering_Agent"
+MAX_RE_BINARIES = 5
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _ENTROPY_THRESHOLD = 2.5
 _REPETITION_THRESHOLD = 0.6
 _MIN_COMPLEXITY_FOR_LLM_REVIEW = 8
 _MAX_FUNCTIONS_FOR_LLM_REVIEW = 15
+_MAX_INTERESTING_STRINGS = 120
+_XOR_TABLES = [bytes(i ^ key for i in range(256)) for key in range(256)]
 
 _STOP_PHRASES = {
     "rem ", "remark", "note:", "network indicators", "obfuscated strings", "registry persistence",
@@ -50,31 +66,42 @@ _STOP_PHRASES = {
 
 # Compiler-generated / CRT-init function names that show up in every binary
 # regardless of what it actually does -- excluded from LLM review even if
-# Ghidra reports high complexity for them, so the LLM budget goes to
-# attacker-written logic, not boilerplate.
+# Ghidra reports high complexity for them.
 _STDLIB_NAME_PATTERNS = re.compile(
     r"^(_+|std::|__scrt_|__security_|__report_|_RTC_|__CxxFrameHandler|"
     r"_guard_|memcpy|memset|memmove|strlen|malloc|free)", re.IGNORECASE
 )
 
-REVERSE_ENGINEERING_SYSTEM_PROMPT = (
-    "You are a Senior Reverse Engineer analyzing decompiled C pseudo-code produced by Ghidra headless "
-    "auto-analysis. You are given a PRE-FILTERED list of high-complexity, non-library functions plus "
-    "automatically-decoded string artifacts (XOR/base64) extracted from the same binary. For each function: "
-    "explain its programmatic intent precisely; identify any cryptographic algorithm implemented or called "
-    "(AES, RC4, ChaCha20, a custom XOR loop -- name it specifically, don't just say 'encryption'); if it "
-    "appears to build/parse a C2 configuration structure, describe the structure's fields in order; and "
-    "suggest a more descriptive replacement name for the function.\n\n"
-    "Output STRUCTURED, DETERMINISTIC JSON only, matching the schema you were given at agent initialization. "
-    "For every function you analyze, add exactly one entry to anomalies_found whose 'filepath' field is "
-    "copied VERBATIM from that function's identifier line (e.g. 'sub_401000@0x401000'). Put your crypto "
-    "algorithm identification, C2 structure reconstruction, and suggested rename inside 'justification' as "
-    "clearly-labeled sentences (e.g. 'Crypto: RC4. C2 config: {host:cstr, port:u16}. Suggested rename: "
-    "decrypt_c2_config'). Do not invent functions that were not in the input. If a function's logic is "
-    "genuinely benign despite the complexity flag, still report it with severity 'Low' and say so -- do not "
-    "omit it."
+# Strings worth showing the LLM even without an IOC regex hit.
+_INTERESTING_STRING_RE = re.compile(
+    r"(cmd(\.exe)?\s*/c|powershell|\\\\\.\\pipe\\|Global\\|Local\\|mutex|User-Agent|Mozilla/|"
+    r"\.onion|bitcoin|ransom|decrypt|encrypt|\.locked|vssadmin|bcdedit|schtasks|\\CurrentVersion\\Run|"
+    r"SELECT \* FROM|Win32_|password|passwd|credential|token|cookie|wallet|keylog|screenshot|"
+    r"sandbox|vmware|vbox|virtualbox|qemu|wireshark|procmon|ollydbg|x64dbg|ida(q|w)?\.exe|"
+    r"POST |GET |Content-Type|/gate\.php|/panel/|\.php\?|api\.telegram|discord(app)?\.com/api/webhooks|pastebin)",
+    re.IGNORECASE,
 )
 
+REVERSE_ENGINEERING_SYSTEM_PROMPT = (
+    "You are a Senior Malware Reverse Engineer. For each binary you receive: its static-triage summary "
+    "(imports, packing, PE metadata), CAPA/heuristic capabilities mapped to MITRE ATT&CK, curated strings "
+    "(IOC-bearing, behaviour-bearing), automatically-decoded strings (single-byte XOR, base64, FLOSS stack/"
+    "tight/decoded strings) and -- when Ghidra decompilation was available -- a PRE-FILTERED list of "
+    "high-complexity, non-library functions with their pseudo-code.\n\n"
+    "For every function: explain its programmatic intent precisely; name any cryptographic algorithm "
+    "specifically (AES, RC4, ChaCha20, a custom XOR loop -- not just 'encryption'); if it builds/parses a "
+    "C2 configuration, describe the fields in order; suggest a descriptive replacement name. Add exactly "
+    "one anomalies_found entry per function whose 'filepath' is copied VERBATIM from the function's "
+    "identifier (e.g. 'Downloads\\raw\\a.exe::sub_401000@0x401000'), with crypto/C2/rename as labelled sentences in "
+    "'justification' (e.g. 'Crypto: RC4. C2 config: {host:cstr, port:u16}. Suggested rename: "
+    "decrypt_c2_config'). Report benign-looking functions with severity 'Low' rather than omitting them.\n\n"
+    "For every binary (with or without functions), add one file-level anomalies_found entry whose "
+    "'filepath' is the binary's 'filepath' value VERBATIM, anomaly_type 'Assessed Intent: <family or "
+    "behaviour class>' (e.g. 'Assessed Intent: infostealer', 'Assessed Intent: benign installer'), "
+    "summarising what the evidence says it does, which strings/capabilities support that, likely malware "
+    "family only if the evidence is specific, and the single most valuable next RE step. Ground every claim "
+    "in the provided data; never invent strings, addresses or functions that are not in the input."
+)
 
 def _calculate_entropy(s: str) -> float:
     if not s:
@@ -143,7 +170,7 @@ _KEY_VALUE_PAIR = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}\s*=\s*\S+")
 
 def _classify_decoded_text(text: str) -> Optional[str]:
     lowered = text.lower()
-    if text.startswith("MZ"):
+    if text.startswith("MZ") and "program" in text.lower():  # require the DOS-stub text, not just two bytes
         return "embedded PE header"
     # Checked before the plain URL/IP checks below: a structured blob
     # (host=.../port=.../key=...) is more informative to report as
@@ -194,7 +221,7 @@ def find_xor_encoded_strings(
     scan_data = data[:scan_window]
     pattern = re.compile(rb"[\x20-\x7e]{%d,}" % min_len)
     for key in range(1, 256):
-        translated = bytes(b ^ key for b in scan_data)
+        translated = scan_data.translate(_XOR_TABLES[key])  # C-speed; was a per-byte generator
         for match in pattern.finditer(translated):
             raw_text = match.group(0).decode("ascii")
             text, trimmed_from_start = _trim_padding_runs(raw_text)
@@ -205,6 +232,9 @@ def find_xor_encoded_strings(
                 continue
             match_start = match.start() + trimmed_from_start
             match_end = match_start + len(text)
+            original = scan_data[match_start:match_end]
+            if sum(1 for b in original if 0x20 <= b <= 0x7e) > 0.8 * len(original):
+                continue  # already-readable plaintext (e.g. key 0x20 just flips letter case) -- not an encoded string
             results.append(DecodedStringArtifact(
                 encoded=scan_data[match_start:match_end].hex(),
                 decoded=text,
@@ -246,6 +276,7 @@ def decode_base64_candidates(candidates: List[str], max_results: int = 25) -> Li
     return results
 
 
+
 def _is_high_priority(func: Dict[str, Any]) -> bool:
     name = str(func.get("name", ""))
     complexity = int(func.get("complexity") or func.get("cyclomatic_complexity") or 0)
@@ -256,168 +287,267 @@ def _function_key(name: str, address: str) -> str:
     return f"{name}@{address}"
 
 
-async def _run_ghidra_headless(fpath: Path) -> Dict[str, Any]:
-    return await mcp_client.call_tool(mcp_client.GHIDRA_MCP, "analyze_binary", {"path": str(fpath)})
+# ---------------------------------------------------------------------------
+# FLOSS (optional)
+# ---------------------------------------------------------------------------
+
+def find_floss_cli() -> Optional[str]:
+    explicit = os.getenv("FLOSS_PATH")
+    if explicit and Path(explicit).is_file():
+        return explicit
+    found = shutil.which("floss")
+    if found:
+        return found
+    for candidate in (_PROJECT_ROOT / "tools" / "floss.exe", _PROJECT_ROOT / "tools" / "floss"):
+        if candidate.is_file():
+            return str(candidate)
+    return None
 
 
-def _collect_binaries(staging_root: Path, max_binaries: int = 15) -> List[Path]:
-    binary_extensions = {".exe", ".dll", ".sys", ".scr", ".com", ".msi", ".cpl", ".ocx", ".drv", ".elf", ".so", ".bin"}
-    max_file_size = 50_000_000
-    found = []
-    for category_dir in staging_root.iterdir():
-        if not category_dir.is_dir():
+def run_floss(floss_path: str, target: Path) -> Dict[str, Any]:
+    try:
+        proc = subprocess.run([floss_path, "-j", "-q", str(target)], capture_output=True, text=True,
+                              encoding="utf-8", errors="ignore", timeout=float(os.getenv("FLOSS_TIMEOUT", "300")))
+        out = proc.stdout
+        start = out.find("{")
+        return json.loads(out[start:]) if start != -1 else {}
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return {}
+
+
+def floss_to_artifacts(doc: Dict[str, Any], cap: int = 60) -> List[DecodedStringArtifact]:
+    """FLOSS ResultDocument -> DecodedStringArtifact. Only the categories a
+    plain strings pass cannot produce (stack / tight / decoded)."""
+    strings = doc.get("strings", {}) if isinstance(doc, dict) else {}
+    out: List[DecodedStringArtifact] = []
+    for key, label in (("decoded_strings", "floss-decoded"), ("stack_strings", "floss-stack"), ("tight_strings", "floss-tight")):
+        for item in strings.get(key, []) or []:
+            if not isinstance(item, dict) or not item.get("string"):
+                continue
+            where = item.get("decoding_routine") or item.get("function") or item.get("address")
+            out.append(DecodedStringArtifact(
+                encoded="", decoded=str(item["string"])[:500], encoding=label,
+                offset=hex(where) if isinstance(where, int) else (str(where) if where else None),
+                looks_like=_classify_decoded_text(str(item["string"])),
+            ))
+            if len(out) >= cap:
+                return out
+    return out
+
+
+_IOC_QUICK = (fc._URL_RE, fc._IPV4_RE, fc._DOMAIN_RE, fc._REG_RE, fc._WINPATH_RE, fc._WALLET_RE)
+
+
+def _curate_strings(all_strings: List[str]) -> List[str]:
+    picked, seen = [], set()
+    for s in all_strings:
+        s = s.strip()
+        if len(s) < 6 or s in seen:
             continue
-        raw_dir = category_dir / "raw"
-        if not raw_dir.exists():
-            continue
-        for root, _, files in os.walk(raw_dir):
-            for fname in files:
-                fpath = Path(root) / fname
-                if fpath.suffix.lower() not in binary_extensions:
-                    continue
-                try:
-                    if fpath.stat().st_size > max_file_size:
-                        continue
-                except Exception:
-                    continue
-                found.append(fpath)
-                if len(found) >= max_binaries:
-                    return found
-    return found
+        if any(p.search(s) for p in _IOC_QUICK) or _INTERESTING_STRING_RE.search(s):
+            seen.add(s)
+            picked.append(s[:300])
+            if len(picked) >= _MAX_INTERESTING_STRINGS:
+                break
+    return picked
+
+
+def analyze_binary_strings(data: bytes, floss_doc: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Pure function: everything the string half of this agent produces for
+    one binary (also unit-testable without any agent/LLM)."""
+    ascii_strings = fc.extract_ascii_strings(data, min_len=6)
+    unicode_strings = fc.extract_unicode_strings(data)
+    static_from_floss = [s.get("string", "") for s in ((floss_doc or {}).get("strings", {}).get("static_strings") or [])[:20000]
+                         if isinstance(s, dict)]
+    pool = ascii_strings + unicode_strings + static_from_floss
+    categorized = categorize_extracted_strings(pool)
+    decoded = find_xor_encoded_strings(data) + decode_base64_candidates(categorized.get("obfuscated", []))
+    if floss_doc:
+        decoded += floss_to_artifacts(floss_doc)
+    iocs = fc.extract_iocs(pool + [d.decoded for d in decoded])
+    return {
+        "string_count": len(pool),
+        "interesting_strings": _curate_strings(pool),
+        "decoded_strings": decoded,
+        "iocs": iocs,
+    }
 
 
 class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
     def __init__(self):
-        super().__init__(
-            agent_name=AGENT_NAME,
-            system_prompt=REVERSE_ENGINEERING_SYSTEM_PROMPT,
-        )
+        super().__init__(agent_name=AGENT_NAME, system_prompt=REVERSE_ENGINEERING_SYSTEM_PROMPT)
 
-    async def process_task(self, staging_root: Path):
-        binaries = _collect_binaries(staging_root)
-        if not binaries:
-            parsed_json_data = json.dumps({"error": "No PE/ELF binaries found to reverse engineer."})
-            return await self.run_with_hitl(parsed_tool_data=parsed_json_data)
+    async def process_task(self, staging_root: Path,
+                           targets: Optional[List[FileIntakeRecord]] = None,
+                           static_reports: Optional[Dict[str, StaticAnalysisReport]] = None,
+                           capabilities: Optional[Dict[str, List[MitreMapping]]] = None):
+        staging_root = Path(staging_root)
+        if targets is None:
+            targets = fc.targets_for(fc.ensure_intake_manifest(staging_root), route="binary")
+        static_reports = static_reports or {}
+        capabilities = capabilities or {}
+        targets = targets[:MAX_RE_BINARIES]
+        if not targets:
+            response = await self.submit_skipped("No binaries passed the triage gate for reverse engineering.")
+            response.ai_analysis.update({"_function_findings": [], "_re_models": [], "_iocs_by_file": {}})
+            return response
 
-        per_binary_payloads = []
-        function_index: Dict[str, Dict[str, Any]] = {}
+        ghidra_ok = mcp_client.is_configured(mcp_client.GHIDRA_MCP)
+        floss_cli = find_floss_cli()
+        per_binary, function_index, models, iocs_by_file = [], {}, {}, {}
 
-        for fpath in binaries:
-            ghidra_result = await _run_ghidra_headless(fpath)
+        for record in targets:
+            data = fc.read_target_bytes(record)
+            ghidra_result = await mcp_client.call_tool(mcp_client.GHIDRA_MCP, "analyze_binary", {"path": record.staged_path}) if ghidra_ok else {}
             functions = ghidra_result.get("functions", []) if isinstance(ghidra_result, dict) else []
             high_priority = [f for f in functions if _is_high_priority(f)][:_MAX_FUNCTIONS_FOR_LLM_REVIEW]
-
-            try:
-                with open(fpath, "rb") as f:
-                    data = f.read()
-            except Exception:
-                data = b""
-
-            ascii_strings = extract_ascii_strings(data)
-            unicode_strings = extract_unicode_strings(data)
-            categorized = categorize_extracted_strings(ascii_strings + unicode_strings)
-            decoded_strings = (
-                find_xor_encoded_strings(data)
-                + decode_base64_candidates(categorized.get("obfuscated", []))
-            )
+            floss_doc = await asyncio.to_thread(run_floss, floss_cli, Path(record.staged_path)) if floss_cli else None
+            strings = await asyncio.to_thread(analyze_binary_strings, data, floss_doc)
+            iocs_by_file[record.relative_path] = strings["iocs"].dict()
 
             review_functions = []
             for func in high_priority:
-                key = _function_key(str(func.get("name", "?")), str(func.get("address", "?")))
-                function_index[key] = {"filepath": str(fpath), "function": func}
+                # File-qualified: Ghidra default names (FUN_00401000) collide across variants.
+                key = f"{record.relative_path}::" + _function_key(str(func.get("name", "?")), str(func.get("address", "?")))
+                function_index[key] = {"relative_path": record.relative_path, "staged_path": record.staged_path, "function": func}
                 review_functions.append({
                     "identifier": key,
                     "complexity": func.get("complexity") or func.get("cyclomatic_complexity"),
-                    "decompiled_pseudocode": func.get("decompiled") or func.get("pseudocode") or "",
+                    "decompiled_pseudocode": str(func.get("decompiled") or func.get("pseudocode") or "")[:6000],
                 })
 
-            per_binary_payloads.append({
-                "filepath": str(fpath.relative_to(staging_root)),
+            static = static_reports.get(record.relative_path)
+            caps = capabilities.get(record.relative_path, [])
+            per_binary.append({
+                "filepath": record.relative_path,
+                "original_path": record.original_path,
+                "detected_type": record.detected_type,
+                "sha256": record.hashes.sha256,
+                "static_status": static.status if static else None,
+                "static_indicators": [f"{i.get('severity')}: {i.get('type')} - {i.get('detail')}" for i in (static.indicators if static else [])][:25],
+                "suspicious_imports": static.suspicious_imports if static else {},
+                "pe_metadata": {k: (static.pe_metadata or {}).get(k) for k in ("compile_time_utc", "subsystem", "is_dotnet", "version_info", "signature", "overlay")} if static else {},
+                "capabilities": [f"{c.capability} [{c.technique_id or '-'}] ({c.source})" for c in caps][:40],
+                "interesting_strings": strings["interesting_strings"],
+                "decoded_strings": [d.dict() for d in strings["decoded_strings"][:40]],
+                "iocs": strings["iocs"].dict(),
                 "ghidra_project": ghidra_result.get("project") if isinstance(ghidra_result, dict) else None,
                 "functions_total": len(functions),
-                "functions_sent_for_review": len(review_functions),
                 "review_functions": review_functions,
-                "decoded_strings": [d.dict() for d in decoded_strings],
             })
+            models[record.relative_path] = ReverseEngineeringModel(
+                filepath=record.relative_path,
+                ghidra_project=ghidra_result.get("project") if isinstance(ghidra_result, dict) else None,
+                functions_total=len(functions),
+                decoded_strings=strings["decoded_strings"][:60],
+                status="Clean", summary="",
+            )
 
-        parsed_json_data = self._truncate_payload(json.dumps({
-            "staging_root": str(staging_root),
-            "binaries": per_binary_payloads,
-        }, default=str))
-
-        response = await self.run_with_hitl(parsed_tool_data=parsed_json_data)
-
-        if response.status == "APPROVED":
-            findings: List[DecompiledFunctionFinding] = []
-            for anomaly in response.ai_analysis.get("anomalies_found", []):
-                if not isinstance(anomaly, dict):
-                    continue
-                key = anomaly.get("filepath", "")
-                indexed = function_index.get(key)
-                if not indexed:
-                    continue
-                func = indexed["function"]
-                justification = anomaly.get("justification", "")
-                crypto_match = re.search(r"\b(AES|RC4|ChaCha20|DES|Blowfish|Custom XOR)\b", justification, re.IGNORECASE)
-                rename_match = re.search(r"[Ss]uggested rename:\s*([A-Za-z0-9_]+)", justification)
-                findings.append(DecompiledFunctionFinding(
-                    function_name=str(func.get("name", "?")),
-                    address=str(func.get("address", "?")),
-                    cyclomatic_complexity=int(func.get("complexity") or func.get("cyclomatic_complexity") or 0),
-                    is_high_priority=True,
-                    priority_reason="Complexity >= threshold and not a recognized stdlib/CRT name",
-                    intent_summary=justification,
-                    crypto_algorithm_identified=crypto_match.group(1) if crypto_match else None,
-                    suggested_rename=rename_match.group(1) if rename_match else None,
-                    anti_analysis_technique=anomaly.get("anomaly_type") if "anti" in anomaly.get("anomaly_type", "").lower() else None,
+        deterministic_anomalies = []
+        for entry in per_binary:
+            interesting_decodes = [d for d in entry["decoded_strings"] if d.get("looks_like") in ("config-blob", "URL", "IP address", "embedded PE header")]
+            for d in interesting_decodes[:10]:
+                deterministic_anomalies.append(fc.make_anomaly(
+                    entry["filepath"], f"Decoded String ({d['looks_like']})",
+                    "High" if d["looks_like"] in ("config-blob", "embedded PE header") else ("Low" if d["looks_like"] == "IP address" else "Medium"),  # random bytes XOR to IP-like text easily
+                    f"{d['encoding']} at {d.get('offset') or '?'} decodes to: {d['decoded'][:200]}",
+                    "Deterministic decode -- treat as a confirmed hidden string; pivot on any host/IP it contains.",
                 ))
-            response.ai_analysis["_function_findings"] = [f.dict() for f in findings]
-            await self._submit_renames_to_ghidra(findings, function_index)
+        deterministic = {
+            "agent_name": self.agent_name,
+            "status": "Suspicious" if deterministic_anomalies else "Clean",
+            "anomalies_found": deterministic_anomalies,
+            "summary": (f"{len(per_binary)} binar{'y' if len(per_binary) == 1 else 'ies'} reversed; "
+                        f"{len(function_index)} functions decompiled for review (Ghidra {'on' if ghidra_ok else 'not configured'}), "
+                        f"FLOSS {'on' if floss_cli else 'not installed'}."),
+        }
+        payload = self._truncate_payload(json.dumps({
+            "deterministic_findings": deterministic_anomalies,
+            "binaries": per_binary,
+        }, default=str))
+        response = await self.run_hybrid_with_hitl(
+            parsed_tool_data={"staging_root": str(staging_root), "binaries": per_binary},
+            deterministic_analysis=deterministic, llm_payload=payload,
+        )
 
-        return response
-
-    async def _submit_renames_to_ghidra(
-        self, findings: List[DecompiledFunctionFinding], function_index: Dict[str, Dict[str, Any]]
-    ) -> None:
-        """Pushes each LLM-suggested rename back into the live Ghidra project
-        via the same 'rename_function' MCP tool contract analyze_binary's
-        server is expected to expose -- only runs after HITL approval,
-        mirroring Memory Analysis's approval-gated malfind handoff. Requires
-        an actual Ghidra MCP server with that tool; degrades to a logged WARN
-        (never raises) if it doesn't, the same contract every other
-        mcp_client.call_tool() caller in this codebase follows."""
-        from bridge.hitl_bridge import bridge
-
-        for f in findings:
-            if not f.suggested_rename:
+        findings: List[DecompiledFunctionFinding] = []
+        rename_targets: List[tuple] = []
+        file_key_map: Dict[str, str] = {}
+        for anomaly in response.ai_analysis.get("anomalies_found", []):
+            if not isinstance(anomaly, dict):
                 continue
-            key = _function_key(f.function_name, f.address)
+            key = str(anomaly.get("filepath", ""))
             indexed = function_index.get(key)
+            if not indexed and "::" not in key:
+                # LLM dropped the file prefix -- accept only if unambiguous.
+                matches = [k for k in function_index if k.endswith("::" + key)]
+                indexed = function_index[matches[0]] if len(matches) == 1 else None
             if not indexed:
                 continue
+            file_key_map[key] = indexed["relative_path"]
+            func = indexed["function"]
+            justification = anomaly.get("justification", "")
+            crypto_match = re.search(r"\b(AES(?:-\d{3})?(?:-[A-Z]{3})?|RC4|ChaCha20|Salsa20|DES|3DES|Blowfish|RSA|Custom XOR|XOR)\b", justification, re.IGNORECASE)
+            rename_match = re.search(r"[Ss]uggested rename:\s*([A-Za-z0-9_]+)", justification)
+            finding = DecompiledFunctionFinding(
+                function_name=str(func.get("name", "?")),
+                address=str(func.get("address", "?")),
+                cyclomatic_complexity=int(func.get("complexity") or func.get("cyclomatic_complexity") or 0),
+                is_high_priority=True,
+                priority_reason="Complexity >= threshold and not a recognized stdlib/CRT name",
+                intent_summary=justification,
+                crypto_algorithm_identified=crypto_match.group(1) if crypto_match else None,
+                suggested_rename=rename_match.group(1) if rename_match else None,
+                anti_analysis_technique=anomaly.get("anomaly_type") if "anti" in str(anomaly.get("anomaly_type", "")).lower() else None,
+            )
+            findings.append(finding)
+            rename_targets.append((finding, indexed))
+            model = models.get(indexed["relative_path"])
+            if model is not None:
+                model.high_priority_functions.append(finding)
+
+        for rel, model in models.items():
+            model.functions_analyzed_by_llm = len(model.high_priority_functions)
+            file_anoms = [a for a in response.ai_analysis.get("anomalies_found", [])
+                          if isinstance(a, dict) and (a.get("filepath") == rel or file_key_map.get(a.get("filepath")) == rel)]
+            sevs = [a.get("severity") for a in file_anoms]
+            model.status = "Critical" if "Critical" in sevs else ("Suspicious" if any(s in ("High", "Medium") for s in sevs) else "Clean")
+            intent = next((a for a in file_anoms if "assessed intent" in str(a.get("anomaly_type", "")).lower()), None)
+            model.summary = intent.get("justification", "") if intent else ""
+
+        response.ai_analysis["_function_findings"] = [f.dict() for f in findings]
+        response.ai_analysis["_re_models"] = [m.dict() for m in models.values()]
+        response.ai_analysis["_iocs_by_file"] = iocs_by_file
+        response.ai_analysis["_file_key_map"] = file_key_map
+        if ghidra_ok:
+            await self._submit_renames_to_ghidra(rename_targets)
+        return response
+
+    async def _submit_renames_to_ghidra(self, rename_targets: List[tuple]) -> None:
+        """Pushes each LLM-suggested rename back into the live Ghidra project
+        (MCP 'rename_function') -- only after HITL approval, only when a
+        Ghidra MCP server is configured. Degrades to a logged WARN."""
+        try:
+            from bridge.hitl_bridge import bridge
+        except Exception:
+            bridge = None
+        for f, indexed in rename_targets:
+            if not f.suggested_rename:
+                continue
             result = await mcp_client.call_tool(mcp_client.GHIDRA_MCP, "rename_function", {
-                "path": indexed["filepath"],
-                "address": f.address,
-                "old_name": f.function_name,
-                "new_name": f.suggested_rename,
+                "path": indexed["staged_path"], "address": f.address,
+                "old_name": f.function_name, "new_name": f.suggested_rename,
             })
-            if result:
+            if bridge is not None:
                 bridge.log_event(
                     AGENT_NAME,
-                    f"Renamed {f.function_name}@{f.address} -> {f.suggested_rename} in the live Ghidra project.",
-                    level="INFO",
-                )
-            else:
-                bridge.log_event(
-                    AGENT_NAME,
-                    f"Rename suggestion {f.function_name}@{f.address} -> {f.suggested_rename} was NOT applied "
-                    f"(no reachable Ghidra MCP 'rename_function' tool) -- apply manually in Ghidra if needed.",
-                    level="WARN",
+                    (f"Renamed {f.function_name}@{f.address} -> {f.suggested_rename} in the live Ghidra project." if result else
+                     f"Rename {f.function_name}@{f.address} -> {f.suggested_rename} NOT applied (no 'rename_function' tool) -- apply manually."),
+                    level="INFO" if result else "WARN",
                 )
 
 
 if __name__ == "__main__":
     explicit_path = sys.argv[1] if len(sys.argv) > 1 else None
-    staging_root = locate_staging_directory(explicit_path=explicit_path)
-    agent = ReverseEngineeringAndStringAnalyzerAgent()
-    asyncio.run(agent.process_task(staging_root))
+    root = locate_staging_directory(explicit_path=explicit_path)
+    asyncio.run(ReverseEngineeringAndStringAnalyzerAgent().process_task(root))

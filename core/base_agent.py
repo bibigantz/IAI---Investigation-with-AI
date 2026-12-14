@@ -208,9 +208,15 @@ class BaseHITLAgent:
                 "$subj = if ($s.SignerCertificate) { $s.SignerCertificate.Subject -replace \"`r`n\", ' ' } else { '' }; "
                 "Write-Output ($s.Status.ToString() + '|' + $subj)"
             )
+            # Windows PowerShell 5.1 inherits PowerShell 7's PSModulePath when pwsh
+            # is installed/launched first, and then fails to load
+            # Microsoft.PowerShell.Security ("Get-AuthenticodeSignature ... could
+            # not be loaded") -- every file silently came back CheckFailed. Let
+            # powershell.exe rebuild its own default module path instead.
+            ps_env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
             result = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-                capture_output=True, text=True, timeout=timeout
+                capture_output=True, text=True, timeout=timeout, env=ps_env
             )
             if result.returncode != 0:
                 return {"signature_status": "CheckFailed", "signature_subject": None}
@@ -599,3 +605,115 @@ class BaseHITLAgent:
                     )
                 except Exception:
                     pass
+
+    # ------------------------------------------------------------------
+    # Hybrid + skip helpers (added for the File / Malware Analysis tree,
+    # usable by any agent).
+    # ------------------------------------------------------------------
+    _STATUS_RANK = {"Clean": 0, "Suspicious": 1, "Critical": 2}
+
+    @classmethod
+    def merge_analyses(cls, deterministic: Dict, llm: Dict) -> Dict:
+        """Fuse a deterministic AgentAnalysisReport-shaped dict with an LLM
+        one. Deterministic anomalies are always kept (an LLM must never be
+        able to silently drop a rule-engine finding); LLM anomalies are added
+        unless they duplicate one already present (same filepath +
+        anomaly_type). Status is the more severe of the two."""
+        if not isinstance(llm, dict) or ("anomalies_found" not in llm and "error" in llm):
+            merged = dict(deterministic)
+            if isinstance(llm, dict):
+                merged["llm_error"] = str(llm.get("raw_exception") or llm.get("error"))
+            else:
+                merged["llm_error"] = str(llm)
+            return merged
+
+        det_anomalies = [a for a in deterministic.get("anomalies_found", []) if isinstance(a, dict)]
+        seen = {(str(a.get("filepath", "")).lower(), str(a.get("anomaly_type", "")).lower()) for a in det_anomalies}
+        merged_anomalies = list(det_anomalies)
+        for a in llm.get("anomalies_found", []) or []:
+            if not isinstance(a, dict):
+                continue
+            key = (str(a.get("filepath", "")).lower(), str(a.get("anomaly_type", "")).lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            a = dict(a)
+            a.setdefault("recommended_action", "Validate the AI's interpretation against the raw evidence.")
+            a["anomaly_type"] = f"AI: {a.get('anomaly_type', 'Analyst Insight')}"
+            merged_anomalies.append(a)
+
+        det_status = deterministic.get("status", "Clean")
+        llm_status = llm.get("status", "Clean")
+        status = max((det_status, llm_status), key=lambda s: cls._STATUS_RANK.get(s, 0))
+        summary_parts = [p for p in (llm.get("summary"), deterministic.get("summary")) if p]
+        return {
+            "agent_name": deterministic.get("agent_name") or llm.get("agent_name"),
+            "status": status,
+            "anomalies_found": merged_anomalies,
+            "summary": " | Deterministic: ".join(summary_parts) if len(summary_parts) == 2 else (summary_parts[0] if summary_parts else ""),
+        }
+
+    async def run_hybrid_with_hitl(self, parsed_tool_data: Any, deterministic_analysis: Dict,
+                                   llm_payload: Optional[str] = None) -> AgentResponse:
+        """HITL loop for hybrid agents: a deterministic rule engine produces
+        the baseline findings, the LLM adds interpretation on top (intent,
+        deobfuscation, things the rules don't cover), and the two are merged
+        via merge_analyses() before the analyst sees them. On REVISE only the
+        LLM half is regenerated (with the analyst's correction) -- the
+        deterministic half is re-merged unchanged every round."""
+        try:
+            from bridge.hitl_bridge import bridge
+            await bridge.wait_if_paused()
+        except Exception:
+            pass
+
+        payload = llm_payload if llm_payload is not None else parsed_tool_data
+        self.conversation_history.append({
+            "role": "user",
+            "content": (
+                "Analyze this newly extracted forensic data. Deterministic rule-engine findings are already "
+                "included under 'deterministic_findings' -- do NOT repeat them; add only what they miss, and "
+                f"explain intent.\n{payload}"
+            ),
+        })
+
+        while True:
+            llm_result = await self.execute_llm_analysis(payload)
+            merged = self.merge_analyses(deterministic_analysis, llm_result)
+            current_state = AgentResponse(
+                agent_name=self.agent_name,
+                raw_data_parsed=parsed_tool_data,
+                ai_analysis=merged,
+            )
+            human_decision = await self.send_to_dashboard_and_wait(current_state)
+
+            if human_decision.action == "APPROVE":
+                current_state.status = "APPROVED"
+                return current_state
+
+            self.conversation_history.append({"role": "assistant", "content": json.dumps(llm_result, default=str)})
+            self.conversation_history.append({
+                "role": "user",
+                "content": f"Human Analyst Override: {human_decision.feedback}. Fix your analysis and return updated JSON.",
+            })
+
+    async def submit_skipped(self, reason: str, parsed_tool_data: Any = None) -> AgentResponse:
+        """For an agent that has nothing to analyze in this run (e.g. no PDFs
+        were staged): records a Clean/'SKIPPED' result on the dashboard and
+        returns immediately, WITHOUT pausing for a HITL decision -- there is
+        nothing for the analyst to approve."""
+        analysis = {"agent_name": self.agent_name, "status": "Clean", "anomalies_found": [], "summary": reason}
+        response = AgentResponse(
+            agent_name=self.agent_name,
+            raw_data_parsed=parsed_tool_data if parsed_tool_data is not None else {"skipped_reason": reason},
+            ai_analysis=analysis,
+            status="SKIPPED",
+        )
+        try:
+            from bridge.hitl_bridge import bridge
+            bridge.agent_states[self.agent_name] = response.dict()
+            bridge.update_node_state(self.agent_name, "BLUE")
+            bridge.log_event(self.agent_name, f"Skipped: {reason}", level="INFO")
+        except Exception:
+            print(f"[{self.agent_name}] Skipped: {reason}")
+        return response

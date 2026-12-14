@@ -87,14 +87,23 @@ infrastructure this codebase can't manufacture on its own.
 These aren't bugs to fix in this codebase — they need something outside it
 that this platform deliberately doesn't try to stand up itself.
 
-- **Ghidra decompilation, CAPA capability mapping, Cuckoo sandbox
-  execution, and now Ghidra rename write-back** — all real MCP calls, all
-  silently degrade to an empty result / a logged `WARN` if their
-  respective server isn't configured (`GHIDRA_MCP_*`/`CAPA_MCP_*`/
-  `CUCKOO_MCP_*` environment variables). The agent still runs and reports
-  "0 findings" rather than erroring, which can look identical to
-  "genuinely clean." See
-  [File & Malware Analysis](04-file-malware-analysis.md#malware-overview).
+- **Ghidra decompilation, CAPA, FLOSS and Ghidra rename write-back** are
+  optional. An unconfigured Ghidra/CAPA MCP server is simply not called. A
+  missing capa/FLOSS binary falls back to built-in import heuristics and
+  string decoding, and each agent's summary says which engine it used.
+  Coarse heuristic capabilities (labelled `Heuristic capability:`, Low
+  confidence) are not the same as full capa rule coverage. See
+  [File & Malware Analysis](04-file-malware-analysis.md#malware-optional-tooling).
+- **No dynamic (sandbox) analysis.** File Analysis is static-only by
+  design. A packed binary whose real behaviour only appears at runtime
+  may score lower than it deserves; check the "packing" and
+  "minimal import table" findings and detonate it in your own lab if needed.
+- **No password cracking for archives.** Only no-password and the standard
+  `infected`/`malware`/`virus` sample passwords are tried; others are
+  reported as "Archive Password Unknown".
+- **Not-listed containers.** 7z, RAR, CAB, UDF-only ISOs and VHD(X) are
+  typed and scored but their members are not extracted. Extract them
+  manually and ingest the folder with the Launch Hub's folder picker.
 - **LLM analysis** — every agent's analysis step, and Findings-page Deep
   Enrichment, depend on the single LLM endpoint configured on the
   Management page (defaults to a local Open WebUI instance). If it's
