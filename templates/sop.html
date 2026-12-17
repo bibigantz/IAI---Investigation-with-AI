@@ -1,19 +1,36 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div dir="rtl" lang="he" class="sop-page" style="max-width: 1080px; margin: 0 auto; text-align: right;">
+<style>
+.sop-shell { max-width: 1220px; margin: 0 auto; direction: rtl; text-align: right; }
+.sop-grid { display: grid; grid-template-columns: 240px 1fr; gap: var(--sp-5); align-items: start; }
+@media (max-width: 960px) { .sop-grid { grid-template-columns: 1fr; } .sop-toc { position: static !important; } }
+.sop-toc { position: sticky; top: 82px; padding: var(--sp-3); }
+.sop-toc-title { font-weight: 700; font-size: 0.9rem; margin-bottom: 0.6rem; color: var(--teal, #2dd4bf); }
+.sop-toc a { display: block; padding: 0.35rem 0.5rem; border-radius: 6px; font-size: 0.84rem; color: var(--text-dim, #94a3b8); text-decoration: none; }
+.sop-toc a:hover { background: rgba(45,212,191,0.1); color: var(--text, #f8fafc); }
+.sop-chapter { margin-bottom: var(--sp-5); scroll-margin-top: 84px; }
+.sop-figure { margin: var(--sp-3) 0 0 0; border: 1px solid var(--border, #2b3440); border-radius: 10px; overflow: hidden; background: #0b1220; }
+.sop-figure img { width: 100%; display: block; height: auto; }
+.sop-figcaption { padding: 0.55rem 0.9rem; font-size: 0.82rem; color: var(--text-dim, #94a3b8); border-top: 1px solid var(--border, #2b3440); background: rgba(15,23,42,0.75); }
+.sop-kbd { display: inline-block; padding: 0.1rem 0.45rem; border: 1px solid var(--border, #334155); border-radius: 4px; font-family: monospace; font-size: 0.8rem; background: rgba(148,163,184,0.12); direction: ltr; }
+.sop-badge-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0; }
+.sop-state-pill { padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; border: 1px solid rgba(255,255,255,0.12); }
+</style>
+
+<div dir="rtl" lang="he" class="sop-page sop-shell">
     <div class="page-head" style="flex-direction: row-reverse;">
         <div>
             <h1>
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                נוהל עבודה (SOP) &mdash; איסוף פורנזי והעלאת חקירת עמדה
+                נוהל ומדריך שימוש מקיף במערכת IAI (v1.0.0)
             </h1>
-            <div class="page-sub">מדריך מלא מקצה-לקצה לאנליסט SOC: הורדת כלי האיסוף, הרצה בעמדת היעד, קבלת קובץ ZIP והעלאה לשרת ה-IAI.</div>
+            <div class="page-sub">מדריך מבצעי מלא בעברית לכל יכולות הפלטפורמה: התחברות, איסוף פורנזי מרוחק, הרצת חקירה מקצה-לקצה, ניהול סוכני AI, תחקור ממצאים, IOCs וניהול השרת.</div>
         </div>
         <div class="flex gap-2" style="flex-wrap: wrap;">
             <a href="/api/sop/pdf" class="btn btn-primary">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                הורד מדריך PDF בעברית
+                הורד מדריך PDF מלא בעברית
             </a>
             {% if not current_user or current_user.role != 'viewer' %}
             <a href="/api/collector/download" class="btn btn-outline">
@@ -21,197 +38,297 @@
                 הורד IAI_Collector.exe
             </a>
             {% endif %}
-            <a href="/" class="btn btn-ghost">למסך חקירת עמדה &larr;</a>
+            <a href="/" class="btn btn-ghost">חזרה ל-Launch Hub &larr;</a>
         </div>
     </div>
 
-    <!-- Visual End-to-End Workflow Diagram (Inline SVG, 100% Offline) -->
-    <div class="panel" style="margin-bottom: var(--sp-5);">
-        <div class="panel-title" style="margin-bottom: var(--sp-3);">תרשים תהליך העבודה (End-to-End Workflow)</div>
-        <div style="overflow-x: auto;">
-            <svg viewBox="0 0 980 155" width="100%" style="min-width: 720px; display:block;" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="תרשים תהליך איסוף והעלאת חקירת עמדה">
-                <defs>
-                    <marker id="sop-arrow-left" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto">
-                        <path d="M9,1 L1,5 L9,9 Z" fill="#2dd4bf"/>
-                    </marker>
-                </defs>
-                <!-- Step 1 (Rightmost in RTL) -->
-                <rect x="800" y="20" width="165" height="110" rx="12" fill="rgba(45,212,191,0.12)" stroke="#2dd4bf" stroke-width="1.5"/>
-                <circle cx="940" cy="42" r="14" fill="#2dd4bf"/>
-                <text x="940" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">1</text>
-                <text x="882" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">התחברות לעמדה</text>
-                <text x="882" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">RDP / WinRM / PSExec</text>
-                <text x="882" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">בהרשאות מנהל</text>
+    <div class="sop-grid">
+        <!-- Sticky Table of Contents -->
+        <aside class="panel sop-toc">
+            <div class="sop-toc-title">תוכן עניינים (10 פרקים)</div>
+            <a href="#ch1">1. מבוא וארכיטקטורה</a>
+            <a href="#ch2">2. הרשאות, הרשמה ואישור</a>
+            <a href="#ch3">3. איסוף מרוחק (Collector.exe)</a>
+            <a href="#ch4">4. פתיחת חקירה (Launch Hub)</a>
+            <a href="#ch5">5. שליטה בזמן אמת ו-HITL</a>
+            <a href="#ch6">6. טופולוגיה ובקרת סוכנים</a>
+            <a href="#ch7">7. שלושת מנועי החקירה</a>
+            <a href="#ch8">8. תחקור ממצאים ו-IOCs</a>
+            <a href="#ch9">9. ממשק ניהול שרת (Admin)</a>
+            <a href="#ch10">10. אבטחה ותקלות נפוצות</a>
+        </aside>
 
-                <line x1="798" y1="75" x2="770" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+        <div>
+            <!-- CHAPTER 1 -->
+            <section id="ch1" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 1: מבוא וארכיטקטורת מערכת IAI</div>
+                <p>פלטפורמת <strong>IAI (Investigate with AI)</strong> היא מערכת DFIR (Digital Forensics &amp; Incident Response) מרובת-סוכנים הפועלת באופן <strong>מקומי ומנותק רשת (Air-Gapped / Offline)</strong>, כאשר התקשורת החיצונית היחידה היא קריאת API אל מודל ה-LLM הארגוני או המקומי.</p>
+                <p>המערכת משלבת <strong>ניתוח דטרמיניסטי</strong> (מפענחי Eric Zimmerman, Volatility3, YARA, Sigma, CAPA, FLOSS, pefile, oletools) יחד עם <strong>מערך סוכני AI היררכי (Multi-Agent Swarm)</strong> תחת פיקוח אנושי מלא (Human-in-the-Loop).</p>
 
-                <!-- Step 2 -->
-                <rect x="602" y="20" width="165" height="110" rx="12" fill="rgba(99,102,241,0.12)" stroke="#818cf8" stroke-width="1.5"/>
-                <circle cx="742" cy="42" r="14" fill="#818cf8"/>
-                <text x="742" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">2</text>
-                <text x="684" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">הורדת Collector.exe</text>
-                <text x="684" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">הורדה ישירה משרת IAI</text>
-                <text x="684" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">והעברה לעמדת היעד</text>
+                <div style="overflow-x: auto; margin-top: var(--sp-3);">
+                    <svg viewBox="0 0 980 155" width="100%" style="min-width: 680px; display:block;" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="תרשים תהליך חקירה מקצה לקצה">
+                        <defs>
+                            <marker id="sop-arr" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto">
+                                <path d="M9,1 L1,5 L9,9 Z" fill="#2dd4bf"/>
+                            </marker>
+                        </defs>
+                        <rect x="800" y="20" width="165" height="110" rx="12" fill="rgba(45,212,191,0.12)" stroke="#2dd4bf" stroke-width="1.5"/>
+                        <circle cx="940" cy="42" r="14" fill="#2dd4bf"/>
+                        <text x="940" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">1</text>
+                        <text x="882" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">איסוף בעמדה</text>
+                        <text x="882" y="92" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">IAI_Collector.exe</text>
+                        <text x="882" y="109" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">ואריזת ZIP אוטומטית</text>
+                        <line x1="798" y1="75" x2="770" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arr)"/>
 
-                <line x1="600" y1="75" x2="572" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+                        <rect x="602" y="20" width="165" height="110" rx="12" fill="rgba(99,102,241,0.12)" stroke="#818cf8" stroke-width="1.5"/>
+                        <circle cx="742" cy="42" r="14" fill="#818cf8"/>
+                        <text x="742" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">2</text>
+                        <text x="684" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">קליטה מאובטחת</text>
+                        <text x="684" y="92" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">העלאת ZIP / כונן</text>
+                        <text x="684" y="109" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">הגנת Zip-Slip ו-SHA256</text>
+                        <line x1="600" y1="75" x2="572" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arr)"/>
 
-                <!-- Step 3 -->
-                <rect x="404" y="20" width="165" height="110" rx="12" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" stroke-width="1.5"/>
-                <circle cx="544" cy="42" r="14" fill="#f59e0b"/>
-                <text x="544" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">3</text>
-                <text x="486" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">הרצה כ-Admin + ZIP</text>
-                <text x="486" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">איסוף ממצאים אוטומטי</text>
-                <text x="486" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">ודחיסה לקובץ .zip</text>
+                        <rect x="404" y="20" width="165" height="110" rx="12" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" stroke-width="1.5"/>
+                        <circle cx="544" cy="42" r="14" fill="#f59e0b"/>
+                        <text x="544" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">3</text>
+                        <text x="486" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">ניתוח AI Swarm</text>
+                        <text x="486" y="92" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">Windows / Memory / File</text>
+                        <text x="486" y="109" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">YARA + Sigma + LLM</text>
+                        <line x1="402" y1="75" x2="374" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arr)"/>
 
-                <line x1="402" y1="75" x2="374" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+                        <rect x="206" y="20" width="165" height="110" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.5"/>
+                        <circle cx="346" cy="42" r="14" fill="#38bdf8"/>
+                        <text x="346" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">4</text>
+                        <text x="288" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">בקרת HITL וטריאז'</text>
+                        <text x="288" y="92" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">אישור / משוב לסוכנים</text>
+                        <text x="288" y="109" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">MITRE + תגיות + IOCs</text>
+                        <line x1="204" y1="75" x2="176" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arr)"/>
 
-                <!-- Step 4 -->
-                <rect x="206" y="20" width="165" height="110" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.5"/>
-                <circle cx="346" cy="42" r="14" fill="#38bdf8"/>
-                <text x="346" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">4</text>
-                <text x="288" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">העתקת ה-ZIP</text>
-                <text x="288" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">Copy-Paste של קובץ</text>
-                <text x="288" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">ה-ZIP לתחנת האנליסט</text>
-
-                <line x1="204" y1="75" x2="176" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
-
-                <!-- Step 5 (Leftmost in RTL) -->
-                <rect x="8" y="20" width="165" height="110" rx="12" fill="rgba(52,211,153,0.14)" stroke="#34d399" stroke-width="1.5"/>
-                <circle cx="148" cy="42" r="14" fill="#34d399"/>
-                <text x="148" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">5</text>
-                <text x="90" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">העלאה וניתוח AI</text>
-                <text x="90" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">חילוץ מאובטח בשרת</text>
-                <text x="90" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">והרצת חקירה חדשה</text>
-            </svg>
-        </div>
-    </div>
-
-    <!-- Step 1 -->
-    <div class="panel" style="margin-bottom: var(--sp-4);">
-        <div class="subsection-head accent-teal">שלב 1: התחברות לעמדת היעד המרוחקת</div>
-        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-            <li>התחבר לעמדת היעד החשודה באמצעות ערוץ הניהול המאושר בארגון (<strong>RDP</strong>, <strong>WinRM / PowerShell Remoting</strong>, <strong>PSExec</strong>, או גישה מקומית).</li>
-            <li>ודא כי ברשותך חשבון בעל <strong>הרשאות מנהל מקומי (Local Administrator)</strong> &mdash; נדרש לצורך גישה ל-<code>$MFT</code>, קבצי Registry מוגנים (<code>SAM</code>, <code>SYSTEM</code>, <code>SOFTWARE</code>), יומני <code>EVTX</code> ו-Shadow Copies.</li>
-            <li>צור תיקיית עבודה זמנית נקייה בעמדת היעד, למשל: <code dir="ltr">C:\IAI_Triage\</code>, וודא שיש מקום פנוי מספק בדיסק (מומלץ לפחות 2GB פנויים).</li>
-        </ol>
-    </div>
-
-    <!-- Step 2 -->
-    <div class="panel" style="margin-bottom: var(--sp-4);">
-        <div class="subsection-head accent-teal">שלב 2: הורדת קובץ האיסוף (IAI_Collector.exe) מהשרת</div>
-        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-            <li>בממשק האינטרנט של שרת ה-IAI, לחץ על הכפתור <strong>Download Collector (.exe)</strong> במסך ה-<strong>Launch Hub</strong> (או במסך <strong>System Management &rarr; Server Status</strong>, או כאן למטה).</li>
-            <li>שמור את הקובץ <code dir="ltr">IAI_Collector.exe</code> והעתק אותו אל תיקיית העבודה שיצרת בעמדת היעד (<code dir="ltr">C:\IAI_Triage\IAI_Collector.exe</code>).</li>
-            <li><strong>אופציונלי &mdash; אימות תקינות (Integrity Check):</strong> אמת את חתימת ה-SHA-256 של הקובץ לפני ההרצה באמצעות <code dir="ltr">certutil -hashfile IAI_Collector.exe SHA256</code>.</li>
-        </ol>
-        <div class="callout callout-info" style="margin-top: var(--sp-3); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
-            <div>
-                {% if collector and collector.available %}
-                <strong>קובץ האיסוף זמין להורדה:</strong> <code dir="ltr">{{ collector.filename }}</code> ({{ collector.size_mb }} MB)<br>
-                <span class="form-hint mono" dir="ltr">SHA-256: {{ collector.sha256 }}</span>
-                {% else %}
-                <strong>שים לב:</strong> קובץ <code dir="ltr">IAI_Collector.exe</code> טרם נבנה. הרץ <code dir="ltr">python build_collector_exe.py</code> במכונת הבנייה.
-                {% endif %}
-            </div>
-            {% if not current_user or current_user.role != 'viewer' %}
-            <a href="/api/collector/download" class="btn btn-primary btn-sm">הורד IAI_Collector.exe</a>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Step 3 -->
-    <div class="panel" style="margin-bottom: var(--sp-4);">
-        <div class="subsection-head accent-teal">שלב 3: הרצת IAI_Collector.exe כמנהל מערכת וקבלת קובץ ה-ZIP האוטומטי</div>
-        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-            <li>לחץ לחיצה ימנית על <code dir="ltr">IAI_Collector.exe</code> ובחר <strong>Run as administrator</strong> (הפעל כמנהל מערכת).<br>
-                לחלופין, משורת פקודה מוגבהת (Elevated CMD / PowerShell) ניתן להריץ ללא אינטראקציה:
-                <div class="mono" dir="ltr" style="background: var(--bg-subtle, #0d1117); padding: 0.6rem 0.9rem; border-radius: 6px; margin: 0.5rem 0; border: 1px solid var(--border, #2b3440);">
-                    IAI_Collector.exe --drive C: --scope ALL --no-pause
+                        <rect x="8" y="20" width="165" height="110" rx="12" fill="rgba(52,211,153,0.14)" stroke="#34d399" stroke-width="1.5"/>
+                        <circle cx="148" cy="42" r="14" fill="#34d399"/>
+                        <text x="148" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">5</text>
+                        <text x="90" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">דוחות וייצוא</text>
+                        <text x="90" y="92" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">Markdown / CSV / JSON</text>
+                        <text x="90" y="109" text-anchor="middle" fill="currentColor" opacity="0.8" font-size="11">STIX 2.1 / MISP</text>
+                    </svg>
                 </div>
-            </li>
-            <li>הכלי אוסף את כל הראיות הפורנזיות (Prefetch, Amcache, Shimcache, EVTX/Sysmon, Registry, Scheduled Tasks, Autoruns, Downloads, Temp, Browser History, Alternate Data Streams ו-SHA-256 Manifest) לתוך תיקייה מסודרת בשם:
-                <code dir="ltr">IAI_Collection_&lt;HOSTNAME&gt;_&lt;YYYYMMDD_HHMMSS&gt;\</code>.
-            </li>
-            <li>בסיום האיסוף, הכלי <strong>דוחס אוטומטית</strong> את כל תיקיית הפלט לקובץ ארכיון יחיד המוכן להעלאה:
-                <code dir="ltr">IAI_Collection_&lt;HOSTNAME&gt;_&lt;YYYYMMDD_HHMMSS&gt;.zip</code> ומציג את הנתיב המדויק שלו על המסך:
-            </li>
-        </ol>
-        <!-- Visual Terminal Output Reference -->
-        <div class="mono" dir="ltr" style="background: #0b1220; color: #e2e8f0; padding: 1rem; border-radius: 8px; border: 1px solid #334155; font-size: 0.82rem; line-height: 1.55; margin-top: var(--sp-3); overflow-x: auto;">
+            </section>
+
+            <!-- CHAPTER 2 -->
+            <section id="ch2" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 2: התחברות, הרשמה, אישור Admin ותפקידים</div>
+                <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>חשבון Admin יחיד:</strong> המערכת מוגדרת עם חשבון מנהל ראשי יחיד (<code>admin</code>). בכניסה הראשונה (ברירת מחדל: <code dir="ltr">admin / changeme</code>) המערכת מחייבת החלפת סיסמה מיידית לפני המשך עבודה.</li>
+                    <li><strong>הרשמה עצמית (Self-Registration):</strong> משתמש חדש לוחץ על <strong>Request access</strong> במסך ההתחברות (<code dir="ltr">/register</code>), בוחר שם משתמש וסיסמה (מינימום 8 תווים). החשבון נוצר במצב <strong>Pending</strong> ואינו יכול להתחבר למערכת עד לאישור מפורש של המנהל.</li>
+                    <li><strong>אישור / דחייה / ביטול גישה:</strong> מנהל המערכת מאשר או דוחה בקשות ב-<strong>System Management &rarr; User Access &amp; Approvals</strong>. ביטול גישה (<strong>Revoke</strong>) או איפוס סיסמה מנתקים מיידית כל סשן פעיל של אותו משתמש.</li>
+                    <li><strong>החלפת סיסמה יזומה:</strong> כל משתמש יכול להחליף סיסמה מתפריט המשתמש בפינה העליונה (<strong>Change Password</strong>) תוך אימות הסיסמה הנוכחית.</li>
+                </ol>
+                <table class="mgmt-table" style="margin-top: var(--sp-3);">
+                    <thead><tr><th>תפקיד (Role)</th><th>יכולות והרשאות</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>admin</code> (יחיד)</td><td>גישה מלאה לכל יכולות החקירה + ניהול השרת, אישור/ביטול משתמשים, חוקי YARA/Sigma/Exclusion, הגדרת LLM, גיבוי DB ומצב תחזוקה.</td></tr>
+                        <tr><td><code>analyst</code></td><td>הורדת <code>IAI_Collector.exe</code>, העלאת Host ZIP, הרצת חקירות, אישור/משוב HITL, טריאז' ממצאים, יצירת ממצאים ידניים וניהול IOCs.</td></tr>
+                        <tr><td><code>viewer</code></td><td>קריאה בלבד (Read-Only): צפייה בדשבורד, בטופולוגיה, בממצאים ובייצוא דוחות, ללא אפשרות לבצע שינויים או הרצות.</td></tr>
+                    </tbody>
+                </table>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/01_login.png') }}" alt="מסך ההתחברות וההרשמה במערכת IAI">
+                    <figcaption class="sop-figcaption">איור 1: מסך ההתחברות הראשי (<code dir="ltr">/login</code>) כולל קישור להרשמת משתמש חדש (<code dir="ltr">/register</code>) הממתין לאישור מנהל.</figcaption>
+                </figure>
+            </section>
+
+            <!-- CHAPTER 3 -->
+            <section id="ch3" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 3: איסוף פורנזי מרוחק עם IAI_Collector.exe ואריזת ZIP אוטומטית</div>
+                <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>התחברות לעמדת היעד:</strong> התחבר לעמדה המרוחקת (RDP / WinRM / PSExec) עם חשבון בעל הרשאות <strong>Local Administrator</strong> וצור תיקייה נקייה כגון <code dir="ltr">C:\IAI_Triage\</code>.</li>
+                    <li><strong>הורדת הכלי:</strong> הורד את <code dir="ltr">IAI_Collector.exe</code> ישירות מהשרת (מה-Launch Hub, ממסך הניהול או מכאן) והעתק אותו לעמדת היעד. ניתן לאמת SHA-256 באמצעות <code dir="ltr">certutil -hashfile IAI_Collector.exe SHA256</code>.</li>
+                    <li><strong>הרצה כמנהל מערכת:</strong> לחיצה ימנית &larr; <strong>Run as administrator</strong> (או בשורת פקודה מוגבהת: <code dir="ltr">IAI_Collector.exe --drive C: --scope ALL --no-pause</code>).</li>
+                    <li><strong>קבלת קובץ ה-ZIP:</strong> הכלי אוסף את כלל הממצאים לתיקייה <code dir="ltr">IAI_Collection_&lt;HOST&gt;_&lt;TIMESTAMP&gt;\</code> ודוחס אותה אוטומטית לקובץ יחיד: <code dir="ltr">IAI_Collection_&lt;HOST&gt;_&lt;TIMESTAMP&gt;.zip</code>.</li>
+                    <li><strong>העתקה לתחנת האנליסט:</strong> בצע <strong>Copy-Paste</strong> של קובץ ה-<code>.zip</code> היחיד לתחנת העבודה שלך (אין צורך לחלץ אותו מקומית!).</li>
+                </ol>
+                <div class="callout callout-info" style="margin-top: var(--sp-3); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+                    <div>
+                        {% if collector and collector.available %}
+                        <strong>כלי האיסוף מוכן להורדה:</strong> <code dir="ltr">{{ collector.filename }}</code> ({{ collector.size_mb }} MB)<br>
+                        <span class="form-hint mono" dir="ltr">SHA-256: {{ collector.sha256 }}</span>
+                        {% else %}
+                        <strong>שים לב:</strong> קובץ <code dir="ltr">IAI_Collector.exe</code> אינו קיים עדיין. הרץ <code dir="ltr">python build_collector_exe.py</code>.
+                        {% endif %}
+                    </div>
+                    {% if not current_user or current_user.role != 'viewer' %}
+                    <a href="/api/collector/download" class="btn btn-primary btn-sm">הורד IAI_Collector.exe</a>
+                    {% endif %}
+                </div>
+                <div class="mono" dir="ltr" style="background: #0b1220; color: #e2e8f0; padding: 0.9rem 1rem; border-radius: 8px; border: 1px solid #334155; font-size: 0.81rem; line-height: 1.5; margin-top: var(--sp-3); overflow-x: auto;">
 ========================================================================<br>
 &nbsp;&nbsp;COLLECTION COMPLETE<br>
 ========================================================================<br>
-&nbsp;&nbsp;Output folder : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022<br>
+&nbsp;&nbsp;Output folder       : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022<br>
 &nbsp;&nbsp;<span style="color:#2dd4bf; font-weight:700;">READY-TO-UPLOAD ZIP : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022.zip</span><br>
-&nbsp;&nbsp;Files archived      : 418<br>
-&nbsp;&nbsp;Archive size        : 42.65 MB<br>
+&nbsp;&nbsp;Files archived      : 418 &nbsp;|&nbsp; Archive size : 42.65 MB<br>
 &nbsp;&nbsp;Archive SHA-256     : 8f9c2a...e41b<br>
 ========================================================================
-        </div>
-    </div>
+                </div>
+            </section>
 
-    <!-- Step 4 -->
-    <div class="panel" style="margin-bottom: var(--sp-4);">
-        <div class="subsection-head accent-teal">שלב 4: העתקת קובץ ה-ZIP אל תחנת האנליסט</div>
-        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-            <li>סמן את קובץ ה-<code>.zip</code> היחיד שנוצר ליד <code dir="ltr">IAI_Collector.exe</code> (לדוגמה: <code dir="ltr">IAI_Collection_WS-FINANCE01_20261217_141022.zip</code>).</li>
-            <li>בצע <strong>Copy-Paste</strong> (באמצעות RDP Clipboard / תיקייה משותפת מאובטחת / מדיה נשלפת מאושרת) אל תחנת העבודה שלך.</li>
-            <li><strong>אין צורך לחלץ את ה-ZIP מקומית!</strong> העלה את קובץ ה-<code>.zip</code> כפי שהוא אל השרת כדי לשמור על שלמות הראיות ולמנוע חשיפה של קבצים זדוניים בתחנת האנליסט.</li>
-            <li>לאחר אימות ההעתקה, ניתן למחוק את תיקיית העבודה הזמנית בעמדת היעד בהתאם לנוהל ה-IR הארגוני.</li>
-        </ol>
-    </div>
+            <!-- CHAPTER 4 -->
+            <section id="ch4" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 4: פתיחת חקירה מקצה-לקצה במסך Launch Hub</div>
+                <p>המסך הראשי (<code dir="ltr">/</code>) מאפשר להזין ראיות ב-4 דרכים שונות:</p>
+                <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>חקירת עמדה באמצעות העלאת ZIP (מומלץ לעמדות מרוחקות):</strong> בכרטיס <strong>Host Investigation (חקירת עמדה)</strong> בוחרים את קובץ ה-<code>.zip</code> שנוצר ע"י <code>IAI_Collector.exe</code>, בוחרים Scope, מוסיפים הקשר אירוע (Ticket / IOCs) ולוחצים <strong>Upload ZIP &amp; Create Investigation</strong>. השרת מאמת שהארכיון תקין, מפעיל הגנת <strong>Zip-Slip / Zip-Bomb</strong>, יוצר תיקיית חקירה חדשה ומתחיל ניתוח אוטומטית.</li>
+                    <li><strong>איסוף מכונן מחובר או תיקייה מקומית:</strong> בוחרים כונן (למשל דיסק מחובר / תמונה מעוגנת) או לוחצים <strong>Browse&hellip;</strong> לבחירת תיקייה ספציפית לבדיקה.</li>
+                    <li><strong>העלאת קבצים חשודים, Deep File Extraction ו-Memory Dumps:</strong> ניתן לצרף קבצים (<code>.exe</code>, <code>.dll</code>, <code>.zip</code> מוגן בסיסמה <code>infected</code>, מסמכי Office/PDF/Scripts) ודאמפים של זיכרון (<code>.raw</code>, <code>.dmp</code>, <code>.vmem</code>).</li>
+                    <li><strong>המשך חקירה קיימת (Existing Staging Sessions):</strong> בצד המסך מופיעות כל החקירות השמורות בשרת &mdash; בחירה ולחיצה על <strong>Resume Selected Session</strong> משחזרת את כל הממצאים, הטופולוגיה והלוגים מאותה נקודה.</li>
+                </ol>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/02_launch_hub.png') }}" alt="מסך Launch Hub והעלאת ZIP לחקירת עמדה">
+                    <figcaption class="sop-figcaption">איור 2: מסך ה-Launch Hub &mdash; כרטיס הורדת <code>IAI_Collector.exe</code> והעלאת ZIP לחקירת עמדה, פתיחת חקירה חדשה ורשימת חקירות קיימות.</figcaption>
+                </figure>
+            </section>
 
-    <!-- Step 5 -->
-    <div class="panel" style="margin-bottom: var(--sp-4);">
-        <div class="subsection-head accent-teal">שלב 5: העלאת ה-ZIP במסך "חקירת עמדה" (Host Investigation) וחילוץ מאובטח בשרת</div>
-        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-            <li>היכנס לממשק ה-IAI בדפדפן ובמסך הראשי (<strong>Launch Hub</strong>) אתר את הכרטיס <strong>Host Investigation (חקירת עמדה) &mdash; Remote Collector ZIP Upload</strong>.</li>
-            <li>לחץ על <strong>Choose File</strong> ובחר את קובץ ה-<code>.zip</code> שהעתקת מהעמדה המרוחקת.</li>
-            <li>בחר את היקף הניתוח (ברירת מחדל: <strong>Full system analysis (ALL)</strong>), והוסף במידת הצורך תיאור הקשר קצר (מספר קריאה, שם העמדה, IOCs חשודים).</li>
-            <li>סמן <strong>Start AI Swarm analysis automatically after extraction</strong> ולחץ על <strong>Upload ZIP &amp; Create Investigation</strong>.</li>
-            <li><strong>מה השרת מבצע אוטומטית בצד השרת:</strong>
-                <ul style="margin: 0.35rem 1.25rem;">
-                    <li>אימות חתימת ארכיון ZIP תקין.</li>
-                    <li>הגנת <strong>Zip-Slip / Path Traversal</strong> מלאה (חסימת <code>..</code>, נתיבים מוחלטים, Symlinks ושמות שמורים של Windows) והגבלת נפח חילוץ למניעת Zip-Bomb.</li>
-                    <li>יצירת תיקיית חקירה חדשה (<code dir="ltr">investigation_staging_&lt;TIMESTAMP&gt;_&lt;HOST&gt;</code>) וחילוץ מסודר של כל הקטגוריות.</li>
-                    <li>רישום החקירה כחקירת עמדה פעילה והפעלת מערך סוכני ה-AI (Windows Forensics, Malware Paths, File Analysis).</li>
+            <!-- CHAPTER 5 -->
+            <section id="ch5" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 5: שליטה בחקירה בזמן אמת &mdash; SUPERVISED (HITL) מול AUTOMATIC</div>
+                <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>מצב SUPERVISED (ברירת מחדל):</strong> כל סוכן שמסיים לנתח עוצר במצב <strong style="color:#f59e0b;">YELLOW (Pending HITL)</strong> וממתין לאישור האנליסט לפני שהממצאים עוברים הלאה. ניתן להחליף מצב בכל רגע בכפתור <strong>Switch</strong> שבסרגל העליון.</li>
+                    <li><strong>מצב AUTOMATIC:</strong> הסוכנים מתקדמים אוטומטית עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>) ללא עצירות.</li>
+                    <li><strong>בקרי ריצה בזמן אמת:</strong>
+                        <strong>Pause / Resume</strong> (השהיה והמשך), <strong>Stop Collecting / Continue Collecting</strong> (עצירה נקייה של איסוף עם שמירת התקדמות), <strong>Stop Swarm</strong> (איפוס ל-IDLE), <strong>Quick Context Injection</strong> (הזרקת מילות מפתח או IOCs חדשים תוך כדי ריצה), <strong>Add File</strong> (הוספת קובץ חשוד לחקירה פעילה), ו-<strong>Download Report</strong> בסיום.</li>
                 </ul>
-            </li>
-        </ol>
-        <div style="margin-top: var(--sp-3);">
-            <a href="/" class="btn btn-primary">עבור למסך חקירת עמדה להעלאת ZIP &larr;</a>
-        </div>
-    </div>
+            </section>
 
-    <!-- Security & Troubleshooting Appendix -->
-    <div class="panel">
-        <div class="subsection-head accent-teal">דגשי אבטחה ופתרון תקלות נפוצות</div>
-        <table class="mgmt-table">
-            <thead>
-                <tr>
-                    <th>נושא / תקלה</th>
-                    <th>הסבר ופתרון מומלץ</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td><strong>הודעת "Not running as Administrator"</strong></td>
-                    <td>יש לסגור את החלון ולהפעיל מחדש בלחיצה ימנית &larr; <strong>Run as administrator</strong> כדי לאסוף <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td>
-                </tr>
-                <tr>
-                    <td><strong>שגיאת Zip-Slip או ארכיון לא תקין בעת ההעלאה</strong></td>
-                    <td>השרת חוסם אוטומטית קבצים המכילים <code>..</code>, קישורים סימבוליים או קבצים שאינם ZIP תקין. ודא שהעלית את קובץ ה-<code>.zip</code> שנוצר ישירות על ידי <code>IAI_Collector.exe</code>.</td>
-                </tr>
-                <tr>
-                    <td><strong>שמירה על שרשרת ראיות (Chain of Custody)</strong></td>
-                    <td>כל קובץ שנאסף נחתם ב-SHA-256 בתוך <code>hash_manifest.csv</code>, וה-ZIP עצמו מקבל SHA-256 בסיום הריצה. תעד את ה-SHA-256 בקריאת ה-SOC.</td>
-                </tr>
-                <tr>
-                    <td><strong>סביבה מנותקת רשת (Air-Gapped)</strong></td>
-                    <td>כלי האיסוף והשרת פועלים 100% אופליין ללא תלות באינטרנט (למעט חיבור ה-API המוגדר למודל ה-LLM).</td>
-                </tr>
-            </tbody>
-        </table>
+            <!-- CHAPTER 6 -->
+            <section id="ch6" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 6: טופולוגיה דינמית ומרכז בקרת הסוכנים (HITL)</div>
+                <p>מסך <strong>Dynamic Topology</strong> (<code dir="ltr">/topology</code>) מציג מפה חיה ואינטראקטיבית (גרירה וזום) של כל 27 הסוכנים בהיררכיה. לחיצה על כל צומת פותחת את פרטי הניתוח שלו.</p>
+                <div class="sop-badge-row">
+                    <span class="sop-state-pill" style="background:rgba(148,163,184,0.18);">GRAY &mdash; ממתין (Idle)</span>
+                    <span class="sop-state-pill" style="background:rgba(52,211,153,0.18); color:#34d399;">GREEN &mdash; מנתח כעת (Running)</span>
+                    <span class="sop-state-pill" style="background:rgba(245,158,11,0.2); color:#fbbf24;">YELLOW &mdash; ממתין לאישור HITL</span>
+                    <span class="sop-state-pill" style="background:rgba(56,189,248,0.2); color:#38bdf8;">BLUE &mdash; אושר והושלם</span>
+                    <span class="sop-state-pill" style="background:rgba(248,113,113,0.2); color:#f87171;">RED &mdash; שגיאה</span>
+                </div>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/03_topology.png') }}" alt="טופולוגיית הסוכנים הדינמית">
+                    <figcaption class="sop-figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) הממחיש את עץ סוכני החקירה בזמן אמת.</figcaption>
+                </figure>
+
+                <p style="margin-top: var(--sp-3);">במסך <strong>Agent Control Center</strong> (<code dir="ltr">/agents</code>) ניתן לבחור כל סוכן, להשוות בין <strong>Raw Parsed Evidence</strong> לבין <strong>Proposed AI Analysis</strong>, לבצע <strong>Approve</strong> או לשלוח משוב ממוקד (<strong>Revise with Feedback</strong>) שגורם לסוכן לנתח מחדש, וכן לערוך <strong>System Prompt Override</strong> מותאם אישית לכל סוכן.</p>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/04_agents.png') }}" alt="מרכז בקרת הסוכנים ואישור HITL">
+                    <figcaption class="sop-figcaption">איור 4: מסך Agent Control Center (<code dir="ltr">/agents</code>) &mdash; עריכת System Prompt, בדיקת נתונים גולמיים וביצוע אישור/משוב HITL.</figcaption>
+                </figure>
+            </section>
+
+            <!-- CHAPTER 7 -->
+            <section id="ch7" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 7: שלושת מנועי החקירה וכיסוי פורנזי</div>
+                <table class="mgmt-table">
+                    <thead><tr><th>עץ חקירה (Father Agent)</th><th>תתי-סוכנים ויכולות מרכזיות</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>1. Windows Forensics Master</strong></td>
+                            <td>
+                                <strong>Execution Artifacts:</strong> Prefetch (<code>PECmd</code>), Amcache (<code>AmcacheParser</code>), Shimcache (<code>AppCompatCacheParser</code>) + זיהוי Masquerading/Typosquatting.<br>
+                                <strong>EVTX / Sysmon Correlator:</strong> פענוח יומני אבטחה ו-Sysmon (Event IDs קריטיים) + הרצת חוקי <strong>Sigma</strong> דטרמיניסטיים.<br>
+                                <strong>Registry Persistence Miner:</strong> מיצוי Run Keys (HKLM/HKCU), Winlogon Shell/Userinit ו-AppInit_DLLs.<br>
+                                <strong>Timeline Anomaly:</strong> קורלציה מ-<code>$MFT</code> / Plaso SQLite וזיהוי Timestomping ופעילות אנטי-פורנזית.<br>
+                                <strong>Common Malware Paths:</strong> סריקת Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services ו-Drivers.
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>2. Memory Analysis Master</strong></td>
+                            <td>
+                                מופעל על קבצי זיכרון (<code>.raw</code> / <code>.dmp</code> / <code>.vmem</code>) באמצעות <strong>Volatility3</strong>:<br>
+                                <strong>Malfind Correlator &amp; Injected Code:</strong> זיהוי אזורי RWX מוזרקים, קורלציה מול Threads/Handles ושליפת VAD dumps לבדיקת File Analysis.<br>
+                                <strong>Process Tree Mapper (PsTree):</strong> זיהוי עצי תהליכים חריגים (למשל Office &rarr; PowerShell) והתחזות לתהליכי מערכת.<br>
+                                <strong>Network Socket Correlator (NetScan):</strong> מיפוי חיבורי רשת יוצאים חשודים מתהליכי מערכת.
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>3. File &amp; Malware Analysis Master</strong></td>
+                            <td>
+                                <strong>Stage 0 (File Intake):</strong> זיהוי Magic Bytes, חילוץ מאובטח של ZIP/ISO, חישוב MD5/SHA1/SHA256 ו-Fuzzy Hashing.<br>
+                                <strong>Binary Analysis:</strong> Static PE/ELF Triage (אנטרופיה, Imports, Rich Header, Authenticode), סריקת <strong>YARA</strong> (כולל YARA-Forge וחוקי Admin), מיפוי יכולות <strong>CAPA</strong>, חילוץ מחרוזות <strong>FLOSS</strong> ו-Reverse Engineering (XOR brute-force / Ghidra MCP).<br>
+                                <strong>Document &amp; Script Analysis:</strong> מאקרואים ב-Office (<code>oletools</code>), חילוץ JavaScript מ-PDF, דה-אובפוסקציה של PowerShell/JS/VBS/HTA וניתוח LNK/Containers.<br>
+                                <strong>Cross-Agent Handoff:</strong> ממצאים חשודים שנמצאו ב-Windows/Memory מועברים אוטומטית לסריקה מעמיקה בעץ File Analysis.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+
+            <!-- CHAPTER 8 -->
+            <section id="ch8" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 8: תחקור ממצאים (Findings Triage) וניהול IOCs</div>
+                <p>מסך <strong>Findings</strong> (<code dir="ltr">/findings</code>) מרכז את כלל הממצאים מכל הסוכנים במקום אחד עם כלי עבודה מלאים לצוות SOC:</p>
+                <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>סינון, חיפוש ו-Saved Views:</strong> סינון לפי חומרה (<code>CRITICAL</code>/<code>HIGH</code>/<code>MEDIUM</code>/<code>LOW</code>), סטטוס, סוכן, הצגת ממצאים מוחרגים/מושלכים ושמירת תצוגות סינון קבועות.</li>
+                    <li><strong>מגירת פרטי ממצא (Detail Drawer):</strong> שיוך לאנליסט, תיוג חופשי, מיפוי טכניקות <strong>MITRE ATT&amp;CK</strong>, ציון ודאות (Confidence 0&ndash;100), תגובות צוות, היסטוריית Audit מלאה, <strong>נעילת ממצא (Lock)</strong> למניעת עבודה כפולה של שני אנליסטים, והפעלת <strong>Deep Analyze with Agent</strong> להעמקה נוספת.</li>
+                    <li><strong>פעולות מרובות (Bulk Actions) וקיצורי מקלדת:</strong> בחירת ממצאים מרובים לסיווג המוני (Acknowledge / Dismiss / False Positive / Escalate / Cluster / Delete) או ניווט מהיר במקלדת (<span class="sop-kbd">j</span>/<span class="sop-kbd">k</span> מעבר, <span class="sop-kbd">a</span> אישור, <span class="sop-kbd">d</span> דחייה).</li>
+                    <li><strong>הוספת ממצא ידני וייצוא דוחות:</strong> כפתור <strong>+ Add Manual Finding</strong> לתיעוד ממצאים חיצוניים, וייצוא דוחות בפורמט <strong>Markdown / CSV / JSON</strong> עם אפשרות ל-<strong>PII Redaction</strong> (השחרת שמות משתמשים ו-IPs פנימיים) ו-Chain of Custody.</li>
+                </ul>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/05_findings.png') }}" alt="מסך תחקור הממצאים">
+                    <figcaption class="sop-figcaption">איור 5: מסך Findings (<code dir="ltr">/findings</code>) &mdash; טריאז' ממצאים, סינון לפי חומרה, פעולות מרובות וייצוא דוחות.</figcaption>
+                </figure>
+
+                <p style="margin-top: var(--sp-3);">מכל ממצא ניתן ללחוץ <strong>Save as IOC</strong> כדי להוסיף מזהים (Hash, IP, Domain, Path, Registry Key) לספריית ה-<strong>IOCs</strong> (<code dir="ltr">/iocs</code>) עם תיוג <strong>TLP</strong> (<code>white</code>/<code>green</code>/<code>amber</code>/<code>red</code>) וייצוא בלחיצה אחת ל-<strong>STIX 2.1</strong>, <strong>MISP JSON</strong>, <strong>CSV</strong> או <strong>JSON</strong>.</p>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/06_iocs.png') }}" alt="ספריית IOCs וייצוא STIX/MISP">
+                    <figcaption class="sop-figcaption">איור 6: מסך IOCs (<code dir="ltr">/iocs</code>) &mdash; ספריית מזהי תקיפה מקומית עם ייצוא STIX 2.1, MISP ו-CSV.</figcaption>
+                </figure>
+            </section>
+
+            <!-- CHAPTER 9 -->
+            <section id="ch9" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 9: ממשק ניהול השרת (System Management &mdash; Admin GUI)</div>
+                <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד בנתיב <code dir="ltr">/management</code> וכולל 8 לשוניות תפעול מלאות:</p>
+                <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+                    <li><strong>Server Status &amp; Controls (<code dir="ltr">/management/overview</code>):</strong> כרטיסי מדדים חיים (Uptime, PID, מצב Pipeline, כמות משתמשים מאושרים/ממתינים, RAM, דיסק, גודל SQLite וסטטוס LLM) + כפתורי תפעול: <strong>Maintenance Mode</strong>, <strong>Force Reset Pipeline</strong>, <strong>Download DB Backup</strong> (גיבוי SQLite מקוון עקבי), <strong>Clear Temp Uploads</strong> והורדת <code>IAI_Collector.exe</code>.</li>
+                    <li><strong>Live Logs Viewer (<code dir="ltr">/management/logs</code>):</strong> צפייה ביומני השרת והסוכנים בזמן אמת עם סינון לפי Level/Source/טקסט חופשי, עצירת רענון אוטומטי והורדת קובץ <code>.log</code>.</li>
+                    <li><strong>User Access &amp; Approvals (<code dir="ltr">/management/access</code>):</strong> תור אישור הרשמות ממתינות (Approve + בחירת תפקיד / Reject), ניהול משתמשים פעילים (Revoke / Enable / Reset Password / Delete) ו-Global Audit Log.</li>
+                    <li><strong>Exclusions, Baselines, YARA &amp; Sigma:</strong> יצירת חוקי החרגה (Hash/Path/IP/CIDR/Regex/Glob), ייבוא רשימות Golden-Image Hash, כתיבה ובדיקה חיה של חוקי <strong>YARA</strong> ו-<strong>Sigma</strong>.</li>
+                    <li><strong>LLM Provider Configuration (<code dir="ltr">/management/llm</code>):</strong> הגדרת שרת LLM אופליין (Open WebUI / Ollama) או API חיצוני, מפתח API, מגבלת קונטקסט וכפתור <strong>Test Connection</strong> מאובטח.</li>
+                    <li><strong>Evidence Storage &amp; Retention (<code dir="ltr">/management/retention</code>):</strong> מעקב נפח אחסון לפי חקירה, הגדרת מדיניות התיישנות וביצוע Sweep Preview מבוקר לפני מחיקה.</li>
+                </ol>
+
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/07_admin_overview.png') }}" alt="מסך סטטוס השרת ובקרי התפעול">
+                    <figcaption class="sop-figcaption">איור 7: לשונית Server Status &amp; Controls &mdash; מדדי שרת חיים, מצב תחזוקה, גיבוי DB והורדת Collector.</figcaption>
+                </figure>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/08_admin_users.png') }}" alt="מסך ניהול משתמשים ואישור הרשמות">
+                    <figcaption class="sop-figcaption">איור 8: לשונית User Access &amp; Approvals &mdash; תור אישור הרשמות ממתינות וביטול גישה מיידי למשתמשים.</figcaption>
+                </figure>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/09_admin_logs.png') }}" alt="מסך היומנים החיים">
+                    <figcaption class="sop-figcaption">איור 9: לשונית Live Logs Viewer &mdash; סינון, חיפוש וייצוא יומני השרת והחקירות.</figcaption>
+                </figure>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/10_admin_llm.png') }}" alt="מסך הגדרת ספק LLM">
+                    <figcaption class="sop-figcaption">איור 10: לשונית LLM Provider Configuration &mdash; הגדרת שרת ה-AI ובדיקת קישוריות.</figcaption>
+                </figure>
+            </section>
+
+            <!-- CHAPTER 10 -->
+            <section id="ch10" class="panel sop-chapter">
+                <div class="subsection-head accent-teal">פרק 10: אבטחת מידע, שרשרת ראיות ופתרון תקלות נפוצות</div>
+                <table class="mgmt-table">
+                    <thead><tr><th>נושא / תקלה</th><th>הנחיה מבצעית ופתרון</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>הגנת CSRF / שגיאת 403</strong></td><td>כל טופס ובקשת API מוגנים ב-CSRF Token. אם הטאב נשאר פתוח זמן רב לאחר ריסטרט, רענן את הדף (<span class="sop-kbd">F5</span>).</td></tr>
+                        <tr><td><strong>"Not running as Administrator" ב-Collector</strong></td><td>הפעל מחדש בלחיצה ימנית &larr; <strong>Run as administrator</strong> לאיסוף מלא של <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td></tr>
+                        <tr><td><strong>חסימת Zip-Slip / ארכיון לא תקין</strong></td><td>העלה אך ורק את ה-<code>.zip</code> שיוצר ע"י <code>IAI_Collector.exe</code>; השרת דוחה אוטומטית נתיבי <code>..</code>, Symlinks ו-Zip-Bombs.</td></tr>
+                        <tr><td><strong>שרשרת ראיות (Chain of Custody)</strong></td><td>תעד בקריאת ה-SOC את ה-SHA-256 של ה-<code>.zip</code> ואת <code>hash_manifest.csv</code>. המערכת רושמת אוטומטית את שם המשתמש המאומת בכל פעולת Audit.</td></tr>
+                        <tr><td><strong>הרצה על שרת אופליין (Air-Gapped)</strong></td><td>חלץ את <code>IAI_Offline_Server.zip</code> והרץ <code>start_server.bat</code> &mdash; אין צורך ב-Python, pip או אינטרנט (מלבד ה-API של מודל ה-LLM).</td></tr>
+                        <tr><td><strong>Pipeline תקוע לאחר תקלה</strong></td><td>היכנס כ-Admin ל-<strong>System Management &rarr; Server Status</strong> ולחץ <strong>Force Reset Pipeline</strong>.</td></tr>
+                    </tbody>
+                </table>
+            </section>
+        </div>
     </div>
 </div>
 {% endblock %}

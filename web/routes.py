@@ -1802,10 +1802,12 @@ def register_routes(app):
     @app.route("/api/sop/pdf", methods=["GET"])
     def download_hebrew_sop_pdf():
         bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         candidates = [
+            os.path.join(bundle_root, "static", "docs", "IAI_Comprehensive_User_Guide_HE.pdf"),
+            os.path.join(PROJECT_ROOT, "static", "docs", "IAI_Comprehensive_User_Guide_HE.pdf"),
+            os.path.join(repo_root, "static", "docs", "IAI_Comprehensive_User_Guide_HE.pdf"),
             os.path.join(bundle_root, "static", "docs", "IAI_Host_Investigation_SOP_HE.pdf"),
-            os.path.join(PROJECT_ROOT, "static", "docs", "IAI_Host_Investigation_SOP_HE.pdf"),
-            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "docs", "IAI_Host_Investigation_SOP_HE.pdf"),
         ]
         pdf_path = next((p for p in candidates if os.path.isfile(p)), None)
         if not pdf_path:
@@ -1813,6 +1815,6 @@ def register_routes(app):
         return send_file(
             pdf_path,
             as_attachment=True,
-            download_name="IAI_Host_Investigation_SOP_HE.pdf",
+            download_name="IAI_Comprehensive_User_Guide_HE.pdf",
             mimetype="application/pdf",
         )
