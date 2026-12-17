@@ -97,18 +97,21 @@ def parse_lnk(data: bytes) -> Dict[str, Any]:
             raw = data[pos:pos + nbytes]
             out[key] = raw.decode("utf-16le" if unicode else "latin-1", errors="ignore")
             pos += nbytes
-    # ExtraData blocks
-    while pos + 8 <= len(data):
-        size = struct.unpack_from("<I", data, pos)[0]
-        if size < 8:
-            break
-        sig = struct.unpack_from("<I", data, pos + 4)[0]
-        block = data[pos:pos + size]
-        if sig == 0xA0000003 and len(block) >= 32:  # TrackerDataBlock
-            out["machine_id"] = block[16:32].split(b"\x00", 1)[0].decode("latin-1", errors="ignore")
-        elif sig == 0xA0000001 and len(block) >= 788:  # EnvironmentVariableDataBlock
-            out["env_target"] = block[268:788].decode("utf-16le", errors="ignore").split("\x00", 1)[0]
-        pos += size
+    # ExtraData blocks (trailing malformed blocks must not discard parsed LNK fields)
+    try:
+        while pos + 8 <= len(data):
+            size = struct.unpack_from("<I", data, pos)[0]
+            if size < 8:
+                break
+            sig = struct.unpack_from("<I", data, pos + 4)[0]
+            block = data[pos:pos + size]
+            if sig == 0xA0000003 and len(block) >= 32:  # TrackerDataBlock
+                out["machine_id"] = block[16:32].split(b"\x00", 1)[0].decode("latin-1", errors="ignore")
+            elif sig == 0xA0000001 and len(block) >= 788:  # EnvironmentVariableDataBlock
+                out["env_target"] = block[268:788].decode("utf-16le", errors="ignore").split("\x00", 1)[0]
+            pos += size
+    except struct.error:
+        pass
     return out
 
 
@@ -183,7 +186,7 @@ def analyze_lnk(record: FileIntakeRecord) -> ShortcutAnalysisReport:
 def analyze_container(record: FileIntakeRecord, manifest: FileIntakeManifest) -> ContainerAnalysisReport:
     report = ContainerAnalysisReport(filepath=record.relative_path, container_type=record.detected_type)
     entries: List[Dict[str, Any]] = []
-    if record.detected_type.startswith(("ZIP", "Java")):
+    if record.detected_type.startswith(("ZIP", "Java", "Android APK")):
         try:
             with zipfile.ZipFile(record.staged_path) as zf:
                 for info in zf.infolist()[:500]:

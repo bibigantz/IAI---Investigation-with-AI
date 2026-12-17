@@ -331,8 +331,9 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
         except Exception as e:
             return [], f"`plaso` is installed but native storage reading failed: {e}"
 
+    conn = None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -343,7 +344,8 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
         for table in tables:
             if table.lower() in ("metadata", "sqlite_sequence"):
                 continue
-            cur.execute(f"PRAGMA table_info('{table}')")
+            safe_tbl = '"' + table.replace('"', '""') + '"'
+            cur.execute(f"PRAGMA table_info({safe_tbl})")
             cols = [r["name"] for r in cur.fetchall()]
             cols_lower = {c.lower(): c for c in cols}
             has_datetime = "datetime" in cols_lower
@@ -351,7 +353,7 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
             if not (has_datetime or has_date_time):
                 continue
 
-            cur.execute(f"SELECT * FROM '{table}' LIMIT {max_events}")
+            cur.execute(f"SELECT * FROM {safe_tbl} LIMIT ?", (max_events,))
             for row in cur.fetchall():
                 row_dict = dict(row)
                 dt = None
@@ -373,18 +375,20 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
                 note = (f"Read as a flattened export table '{table}' -- install the `plaso` package "
                         f"for full-fidelity native storage-file parsing.")
                 if len(events) >= max_events:
-                    cur.execute(f"SELECT COUNT(*) AS n FROM '{table}'")
+                    cur.execute(f"SELECT COUNT(*) AS n FROM {safe_tbl}")
                     total_rows = cur.fetchone()["n"]
                     if total_rows > max_events:
                         note += f" Capped at {max_events} of {total_rows} total rows in '{table}'."
                 break
-        conn.close()
         if not events and note is None:
             note = (f"No timeline-shaped table found among {tables}. Native Plaso .plaso storage files "
                     f"require the `plaso` package to parse.")
         return events, note
     except Exception as e:
         return [], f"Failed to open SQLite file: {e}"
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ===========================================================================
@@ -400,7 +404,12 @@ def _to_aware(dt_str: str) -> Optional[datetime]:
         return None
 
 
-def slice_timeline_window(events: List[TimelineEvent], pivot_iso: str, window_minutes: int) -> List[TimelineEvent]:
+def slice_timeline_window(
+    events: List[TimelineEvent],
+    pivot_iso: str,
+    window_minutes: int,
+    preparsed_events: Optional[List[Tuple[datetime, TimelineEvent]]] = None,
+) -> List[TimelineEvent]:
     """Every event within +/- window_minutes of pivot_iso, chronologically sorted."""
     pivot = _to_aware(pivot_iso)
     if pivot is None:
@@ -408,11 +417,14 @@ def slice_timeline_window(events: List[TimelineEvent], pivot_iso: str, window_mi
     delta = timedelta(minutes=window_minutes)
     lo, hi = pivot - delta, pivot + delta
 
-    sliced = []
-    for e in events:
-        ts = _to_aware(e.timestamp_utc)
-        if ts is not None and lo <= ts <= hi:
-            sliced.append((ts, e))
+    if preparsed_events is not None:
+        sliced = [(ts, e) for ts, e in preparsed_events if lo <= ts <= hi]
+    else:
+        sliced = []
+        for e in events:
+            ts = _to_aware(e.timestamp_utc)
+            if ts is not None and lo <= ts <= hi:
+                sliced.append((ts, e))
     sliced.sort(key=lambda pair: pair[0])
     return [e for _, e in sliced]
 
@@ -497,7 +509,9 @@ def detect_anti_forensic_tool_usage(staging_root: Path) -> List[Dict[str, Any]]:
 
     prefetch_meta = staging_root / "Prefetch" / "metadata"
     if prefetch_meta.exists():
-        for csv_path in prefetch_meta.glob("*.csv"):
+        for csv_path in sorted(prefetch_meta.glob("*.csv")):
+            if csv_path.name.lower().endswith("_execution_artifacts.csv"):
+                continue
             try:
                 with open(csv_path, "r", encoding="utf-8-sig", errors="ignore") as f:
                     reader = csv.DictReader(f)
@@ -636,13 +650,29 @@ class TimelineAnomalyAgent(BaseHITLAgent):
         csvs = sorted(meta_dir.glob("*.csv"))
         if not csvs:
             return [], "MFT/metadata/ exists but contains no MFTECmd CSV output."
-        return parse_mftecmd_csv(csvs[0])
+        all_candidates: List[TimestompingCandidate] = []
+        issues: List[str] = []
+        for csv_path in csvs:
+            candidates, err = parse_mftecmd_csv(csv_path)
+            all_candidates.extend(candidates)
+            if err:
+                issues.append(f"{csv_path.name}: {err}")
+        return all_candidates, ("; ".join(issues) if issues else None)
 
     async def process_task(self, staging_root: Path):
         events, timeline_issues = self._load_available_events(staging_root)
-        timestomping, mft_issue = self._load_timestomping_candidates(staging_root)
+        timestomping_all, mft_issue = self._load_timestomping_candidates(staging_root)
         anti_forensic_findings = detect_anti_forensic_tool_usage(staging_root)
         staging_clusters = detect_staging_clusters(staging_root)
+
+        # Cap timestomping candidates to top 100 by largest discrepancy magnitude.
+        max_timestomping = 100
+        timestomping_sorted = sorted(
+            timestomping_all,
+            key=lambda tc: abs(tc.discrepancy_seconds),
+            reverse=True,
+        )
+        timestomping = timestomping_sorted[:max_timestomping]
 
         # Pivot on every high-signal moment we found -- log clears, timestomped
         # files, anti-forensics tool runs -- and fall back to the single
@@ -657,11 +687,21 @@ class TimelineAnomalyAgent(BaseHITLAgent):
             if densest:
                 pivots.append(densest)
 
+        max_pivots = 15
+        unique_pivots = list(dict.fromkeys(pivots))[:max_pivots]
+
+        # Pre-parse event timestamps once before slicing across pivot windows.
+        preparsed_events: List[Tuple[datetime, TimelineEvent]] = []
+        for e in events:
+            ts = _to_aware(e.timestamp_utc)
+            if ts is not None:
+                preparsed_events.append((ts, e))
+
         window_minutes = 15
         sliced_windows: Dict[str, List[Dict[str, Any]]] = {}
         sliced_window_truncation: Dict[str, int] = {}
-        for pivot in dict.fromkeys(pivots):  # de-dupe, preserve order
-            window_events = slice_timeline_window(events, pivot, window_minutes)
+        for pivot in unique_pivots:
+            window_events = slice_timeline_window(events, pivot, window_minutes, preparsed_events=preparsed_events)
             if window_events:
                 if len(window_events) > 100:
                     # Make the per-window 100-event cap visible instead of
@@ -681,6 +721,7 @@ class TimelineAnomalyAgent(BaseHITLAgent):
             "sliced_window_count": len(sliced_windows),
             "sliced_windows": sliced_windows,
             "sliced_window_truncation": sliced_window_truncation,
+            "timestomping_total_count": len(timestomping_all),
             "timestomping_candidates": [t.dict() for t in timestomping],
             "anti_forensic_tool_evidence": anti_forensic_findings,
             "staging_clusters": staging_clusters,

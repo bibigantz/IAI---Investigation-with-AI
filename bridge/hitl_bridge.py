@@ -1,6 +1,9 @@
 import asyncio
 import os
+import re
 import sys
+import tempfile
+import threading
 import time
 import json
 import glob
@@ -11,10 +14,15 @@ from typing import Dict, Any, List, Optional
 from core.finding_utils import compute_finding_id, compute_cluster_key, default_confidence_for_severity
 
 DASHBOARD_STATE_FILENAME = "dashboard_state.json"
+_STAGING_DIR_RE = re.compile(r"^investigation_staging_[A-Za-z0-9_.-]+$")
+_VALID_NODE_STATES = {"GRAY", "GREEN", "YELLOW", "BLUE", "RED"}
+_VALID_HITL_ACTIONS = {"APPROVE", "REVISE"}
 
 
 class WebHITLBridge:
     def __init__(self):
+        self._lock = threading.RLock()
+        self.cancel_event = threading.Event()
         self.execution_mode = "SUPERVISED"
         self.active_investigation_id: Optional[str] = None
         self.pipeline_status = "IDLE"
@@ -223,13 +231,26 @@ class WebHITLBridge:
         instead of bleeding agent/findings/log data from whatever investigation
         ran previously. Use load_snapshot() instead when resuming an existing
         investigation, to restore its own saved state rather than wiping it."""
-        self._init_topology_nodes()
-        self.agent_states = {}
-        self.pending_approvals = {}
-        self.logs = []
+        with self._lock:
+            self.cancel_event.clear()
+            self._init_topology_nodes()
+            self.agent_states = {}
+            self.pending_approvals = {}
+            self.logs = []
+
+    def clear_logs(self):
+        """Clear in-memory dashboard logs in a thread-safe manner and persist."""
+        with self._lock:
+            self.logs = []
+            self.save_snapshot(force=True)
 
     def _snapshot_path(self, staging_dir: str) -> Optional[str]:
-        if not staging_dir or os.sep in staging_dir or (os.altsep and os.altsep in staging_dir):
+        if (
+            not staging_dir
+            or not isinstance(staging_dir, str)
+            or ".." in staging_dir
+            or not _STAGING_DIR_RE.match(staging_dir)
+        ):
             return None
         return os.path.join(staging_dir, DASHBOARD_STATE_FILENAME)
 
@@ -238,68 +259,114 @@ class WebHITLBridge:
         investigation's staging folder so it survives across stop/resume and
         server restarts. Best-effort: failures are logged but never raised,
         since this is a view-state cache, not the source of truth."""
-        if not self.active_investigation_id:
-            return
-        now = time.time()
-        if not force and (now - self._last_snapshot_save) < 1.0:
-            return
-        path = self._snapshot_path(self.active_investigation_id)
-        if not path or not os.path.isdir(self.active_investigation_id):
-            return
-        # Write to a temp file in the same directory and atomically swap it in,
-        # so a crash mid-write can never leave a truncated/invalid snapshot.
-        tmp_path = path + ".tmp"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump({
-                    "nodes": self.nodes,
-                    "agent_states": self.agent_states,
-                    "logs": self.logs,
-                }, f)
-            os.replace(tmp_path, path)
-            self._last_snapshot_save = now
-        except Exception:
+        with self._lock:
+            if not self.active_investigation_id:
+                return
+            now = time.time()
+            if not force and (now - self._last_snapshot_save) < 1.0:
+                return
+            path = self._snapshot_path(self.active_investigation_id)
+            if not path or not os.path.isdir(self.active_investigation_id):
+                return
+            snapshot_payload = {
+                "nodes": self.nodes,
+                "agent_states": self.agent_states,
+                "logs": self.logs,
+            }
+            # Write to a unique temp file in the same directory and atomically
+            # swap it in, so concurrent saves or crashes can never leave a
+            # truncated/invalid snapshot.
+            tmp_path = None
             try:
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=self.active_investigation_id,
+                    prefix=".dashboard_state_",
+                    suffix=".tmp",
+                    delete=False,
+                ) as f:
+                    tmp_path = f.name
+                    json.dump(snapshot_payload, f)
+                os.replace(tmp_path, path)
+                self._last_snapshot_save = now
             except Exception:
-                pass
+                if tmp_path:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except OSError:
+                        pass
 
     def load_snapshot(self, staging_dir: str):
         """Restore a previously-saved dashboard snapshot for staging_dir, so
         resuming/choosing an existing investigation shows exactly the
         topology/findings/logs it was left with. Falls back to a clean reset
         if no snapshot exists yet (e.g. a folder that was never run)."""
-        path = self._snapshot_path(staging_dir)
-        if not path or not os.path.isfile(path):
-            self.reset_state()
-            return
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            self._init_topology_nodes()
-            self.nodes.update(data.get("nodes") or {})
-            self.agent_states = data.get("agent_states") or {}
-            self.logs = data.get("logs") or []
-            self.pending_approvals = {}
-        except Exception as e:
-            msg = (
-                f"Dashboard snapshot {path} is corrupt or unreadable ({type(e).__name__}: {e}) -- "
-                f"previously saved topology/findings/log state for this investigation could NOT be "
-                f"restored; resetting dashboard state to a clean slate."
-            )
-            print(f"[HITL_BRIDGE][ERROR] {msg}", file=sys.stderr, flush=True)
-            self.reset_state()
-            # Append directly rather than via log_event(): log_event() triggers
-            # save_snapshot() against whatever active_investigation_id is still
-            # set, which may be a different investigation at this point.
-            self.logs.append({
-                "timestamp": time.strftime("%H:%M:%S"),
-                "source": "SYSTEM",
-                "message": msg,
-                "level": "ERROR",
-                "raw_data": None,
-            })
+        with self._lock:
+            path = self._snapshot_path(staging_dir)
+            if not path or not os.path.isfile(path):
+                self.reset_state()
+                return
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("Snapshot root must be a JSON object")
+
+                raw_nodes = data.get("nodes")
+                if raw_nodes is not None and not isinstance(raw_nodes, dict):
+                    raise ValueError("Snapshot 'nodes' must be a JSON object")
+
+                raw_agent_states = data.get("agent_states")
+                if raw_agent_states is not None and not isinstance(raw_agent_states, dict):
+                    raise ValueError("Snapshot 'agent_states' must be a JSON object")
+
+                raw_logs = data.get("logs")
+                if raw_logs is not None and not isinstance(raw_logs, list):
+                    raise ValueError("Snapshot 'logs' must be a JSON list")
+
+                self._init_topology_nodes()
+                if isinstance(raw_nodes, dict):
+                    for node_id, node_val in raw_nodes.items():
+                        if not isinstance(node_id, str) or not isinstance(node_val, dict):
+                            continue
+                        state = node_val.get("state")
+                        if node_id in self.nodes:
+                            if isinstance(state, str) and state in _VALID_NODE_STATES:
+                                self.nodes[node_id]["state"] = state
+                        elif (
+                            isinstance(node_val.get("id"), str)
+                            and isinstance(node_val.get("label"), str)
+                            and isinstance(node_val.get("type"), str)
+                            and isinstance(state, str)
+                            and state in _VALID_NODE_STATES
+                            and "parent" in node_val
+                        ):
+                            self.nodes[node_id] = dict(node_val)
+
+                self.agent_states = dict(raw_agent_states) if isinstance(raw_agent_states, dict) else {}
+                self.logs = [entry for entry in raw_logs if isinstance(entry, dict)] if isinstance(raw_logs, list) else []
+                self.pending_approvals = {}
+                self.cancel_event.clear()
+            except Exception as e:
+                msg = (
+                    f"Dashboard snapshot {path} is corrupt or unreadable ({type(e).__name__}: {e}) -- "
+                    f"previously saved topology/findings/log state for this investigation could NOT be "
+                    f"restored; resetting dashboard state to a clean slate."
+                )
+                print(f"[HITL_BRIDGE][ERROR] {msg}", file=sys.stderr, flush=True)
+                self.reset_state()
+                # Append directly rather than via log_event(): log_event() triggers
+                # save_snapshot() against whatever active_investigation_id is still
+                # set, which may be a different investigation at this point.
+                self.logs.append({
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "source": "SYSTEM",
+                    "message": msg,
+                    "level": "ERROR",
+                    "raw_data": None,
+                })
 
     def log_event(self, source: str, message: str, level: str = "INFO", raw_data: Optional[Any] = None):
         entry = {
@@ -309,76 +376,87 @@ class WebHITLBridge:
             "level": level,
             "raw_data": raw_data
         }
-        self.logs.append(entry)
-        if len(self.logs) > 2000:
-            self.logs = self.logs[-2000:]
-        self.save_snapshot()
+        with self._lock:
+            self.logs.append(entry)
+            if len(self.logs) > 2000:
+                self.logs = self.logs[-2000:]
+            self.save_snapshot()
 
     def update_node_state(self, agent_name: str, state: str):
-        if agent_name in self.nodes:
-            self.nodes[agent_name]["state"] = state
-            parent_id = self.nodes[agent_name].get("parent")
-            if parent_id and parent_id in self.nodes:
-                if state in ["GREEN", "YELLOW"]:
-                    self.nodes[parent_id]["state"] = "GREEN"
-                elif state in ["BLUE", "RED"]:
-                    # AUTOMATIC mode jumps leaves straight GRAY -> BLUE (or RED
-                    # on a failed analysis) with no YELLOW step; a child that
-                    # is done means its parent chain is no longer idle, so
-                    # promote any GRAY ancestors to GREEN (never downgrade a
-                    # non-GRAY one).
-                    ancestor_id = parent_id
-                    seen = set()
-                    while ancestor_id and ancestor_id in self.nodes and ancestor_id not in seen:
-                        seen.add(ancestor_id)
-                        if self.nodes[ancestor_id].get("state") == "GRAY":
-                            self.nodes[ancestor_id]["state"] = "GREEN"
-                        ancestor_id = self.nodes[ancestor_id].get("parent")
-            self.save_snapshot(force=True)
+        with self._lock:
+            if agent_name in self.nodes:
+                self.nodes[agent_name]["state"] = state
+                parent_id = self.nodes[agent_name].get("parent")
+                if parent_id and parent_id in self.nodes:
+                    if state in ["GREEN", "YELLOW"]:
+                        self.nodes[parent_id]["state"] = "GREEN"
+                    elif state in ["BLUE", "RED"]:
+                        # AUTOMATIC mode jumps leaves straight GRAY -> BLUE (or RED
+                        # on a failed analysis) with no YELLOW step; a child that
+                        # is done means its parent chain is no longer idle, so
+                        # promote any GRAY ancestors to GREEN (never downgrade a
+                        # non-GRAY one).
+                        ancestor_id = parent_id
+                        seen = set()
+                        while ancestor_id and ancestor_id in self.nodes and ancestor_id not in seen:
+                            seen.add(ancestor_id)
+                            if self.nodes[ancestor_id].get("state") == "GRAY":
+                                self.nodes[ancestor_id]["state"] = "GREEN"
+                            ancestor_id = self.nodes[ancestor_id].get("parent")
+                self.save_snapshot(force=True)
 
     def register_hitl_pause(self, agent_name: str, raw_data_parsed: Any, ai_analysis: Dict) -> asyncio.Event:
         loop = asyncio.get_event_loop()
         event = asyncio.Event()
 
-        self.pending_approvals[agent_name] = {
-            "agent_name": agent_name,
-            "raw_data_parsed": raw_data_parsed,
-            "ai_analysis": ai_analysis,
-            "status": "PENDING_APPROVAL",
-            "timestamp": time.strftime("%H:%M:%S"),
-            "event": event,
-            "decision": None,
-            "loop": loop
-        }
+        with self._lock:
+            self.pending_approvals[agent_name] = {
+                "agent_name": agent_name,
+                "raw_data_parsed": raw_data_parsed,
+                "ai_analysis": ai_analysis,
+                "status": "PENDING_APPROVAL",
+                "timestamp": time.strftime("%H:%M:%S"),
+                "event": event,
+                "decision": None,
+                "loop": loop
+            }
 
-        self.update_node_state(agent_name, "YELLOW")
-        self.log_event(agent_name, f"Agent paused: Awaiting analyst HITL verification", level="HITL")
+            self.update_node_state(agent_name, "YELLOW")
+            self.log_event(agent_name, f"Agent paused: Awaiting analyst HITL verification", level="HITL")
         return event
 
     def submit_hitl_decision(self, agent_name: str, action: str, feedback: Optional[str] = None) -> bool:
-        if agent_name not in self.pending_approvals:
+        if not isinstance(action, str):
+            return False
+        normalized_action = action.strip().upper()
+        if normalized_action not in _VALID_HITL_ACTIONS:
             return False
 
-        record = self.pending_approvals[agent_name]
-        record["decision"] = {"action": action.upper(), "feedback": feedback}
+        with self._lock:
+            if agent_name not in self.pending_approvals:
+                return False
 
-        ai_analysis = record.get("ai_analysis")
-        analysis_failed = isinstance(ai_analysis, dict) and ai_analysis.get("status") == "ERROR"
+            record = self.pending_approvals[agent_name]
+            record["decision"] = {"action": normalized_action, "feedback": feedback}
 
-        if action.upper() == "APPROVE" and analysis_failed:
-            # Acknowledging a failed (LLM error) analysis must not render it
-            # as an approved/clean result.
-            self.update_node_state(agent_name, "RED")
-            self.log_event(agent_name, f"Analyst acknowledged FAILED analysis -- no findings recorded.", level="ERROR")
-        elif action.upper() == "APPROVE":
-            self.update_node_state(agent_name, "BLUE")
-            self.log_event(agent_name, f"Analyst APPROVED findings.", level="HITL")
-        else:
-            self.update_node_state(agent_name, "GREEN")
-            self.log_event(agent_name, f"Analyst requested REVISION: {feedback}", level="HITL")
+            ai_analysis = record.get("ai_analysis")
+            analysis_failed = isinstance(ai_analysis, dict) and ai_analysis.get("status") == "ERROR"
 
-        event: asyncio.Event = record["event"]
-        loop = record.get("loop")
+            if normalized_action == "APPROVE" and analysis_failed:
+                # Acknowledging a failed (LLM error) analysis must not render it
+                # as an approved/clean result.
+                self.update_node_state(agent_name, "RED")
+                self.log_event(agent_name, f"Analyst acknowledged FAILED analysis -- no findings recorded.", level="ERROR")
+            elif normalized_action == "APPROVE":
+                self.update_node_state(agent_name, "BLUE")
+                self.log_event(agent_name, f"Analyst APPROVED findings.", level="HITL")
+            else:
+                self.update_node_state(agent_name, "GREEN")
+                self.log_event(agent_name, f"Analyst requested REVISION: {feedback}", level="HITL")
+
+            event: asyncio.Event = record["event"]
+            loop = record.get("loop")
+
         if loop and loop.is_running():
             loop.call_soon_threadsafe(event.set)
         else:
@@ -410,8 +488,13 @@ class WebHITLBridge:
         from db.models import FindingOverlay, ManualFinding
 
         findings: List[Dict[str, Any]] = []
-        for agent_id, state in self.agent_states.items():
-            node = self.nodes.get(agent_id, {})
+        with self._lock:
+            agent_states_snapshot = list(self.agent_states.items())
+            nodes_snapshot = {k: dict(v) for k, v in self.nodes.items()}
+            active_inv_id = self.active_investigation_id
+
+        for agent_id, state in agent_states_snapshot:
+            node = nodes_snapshot.get(agent_id, {})
             ai_analysis = state.get("ai_analysis") or {}
             anomalies = ai_analysis.get("anomalies_found") or []
             if not isinstance(anomalies, list):
@@ -440,8 +523,8 @@ class WebHITLBridge:
 
         with get_session() as session:
             manual_rows = session.query(ManualFinding).filter(
-                ManualFinding.case_staging_dir == self.active_investigation_id
-            ).all() if self.active_investigation_id else []
+                ManualFinding.case_staging_dir == active_inv_id
+            ).all() if active_inv_id else []
             for m in manual_rows:
                 findings.append({
                     "finding_id": m.finding_id,
@@ -518,10 +601,11 @@ class WebHITLBridge:
         return None
 
     def get_topology(self) -> Dict[str, Any]:
-        nodes_list = list(self.nodes.values())
+        with self._lock:
+            nodes_list = [dict(n) for n in self.nodes.values()]
         links = []
         for n in nodes_list:
-            if n["parent"]:
+            if n.get("parent"):
                 links.append({"source": n["parent"], "target": n["id"]})
         return {"nodes": nodes_list, "links": links}
 
@@ -596,21 +680,35 @@ class WebHITLBridge:
         return drives
 
     def get_existing_investigations(self, search_root=".") -> List[Dict[str, Any]]:
-        folders = [Path(p) for p in glob.glob(os.path.join(search_root, "investigation_staging_*"))]
+        try:
+            folders = [Path(p) for p in glob.glob(os.path.join(search_root, "investigation_staging_*"))]
+        except OSError:
+            return []
+
+        valid_folders = []
+        for f in folders:
+            try:
+                if f.is_dir():
+                    valid_folders.append((f, f.stat().st_mtime))
+            except OSError:
+                continue
+
         results = []
-        for f in sorted(folders, key=lambda x: x.stat().st_mtime, reverse=True):
-            if f.is_dir():
+        for f, mtime in sorted(valid_folders, key=lambda x: x[1], reverse=True):
+            try:
                 raw_files = list(f.glob("**/raw/*"))
                 meta_files = list(f.glob("**/metadata/*"))
                 reports = list(f.glob("*.json"))
                 results.append({
                     "folder_name": f.name,
                     "full_path": str(f.resolve().as_posix()),
-                    "mtime": datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                    "mtime": datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S"),
                     "raw_count": len(raw_files),
                     "meta_count": len(meta_files),
                     "has_master_report": any("Master" in r.name for r in reports)
                 })
+            except OSError:
+                continue
         return results
 
 

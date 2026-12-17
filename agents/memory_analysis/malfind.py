@@ -18,6 +18,7 @@ run, with a MalwareHandoffPayload recording exactly what was handed off and why.
 """
 import asyncio
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -73,8 +74,7 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
     ) -> AgentResponse:
         image_path = vol.locate_memory_image(staging_root)
         if image_path is None:
-            parsed_json_data = json.dumps({"error": "No memory image found under MemoryDumps/raw/"})
-            return await self.run_with_hitl(parsed_tool_data=parsed_json_data)
+            return await self.submit_skipped("No memory image found under MemoryDumps/raw/.")
 
         if correlations is None:
             # Standalone invocation (python -m agents.memory_analysis.malfind) --
@@ -83,7 +83,9 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
             output_dir = staging_root / CORRELATOR_AGENT_NAME / "raw"
             # --dump is required for Malfind to write the pid.<pid>...dmp
             # payloads _build_handoff() stages for File Analysis.
-            malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir)
+            malfind_rows = await asyncio.to_thread(
+                vol.run_plugin, image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir
+            )
             malfind_error = vol.tool_error_of(malfind_rows)
             if malfind_error:
                 # Never scanned != nothing injected -- report the tool failure
@@ -102,9 +104,9 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
                         ),
                     },
                 )
-            thread_rows = vol.run_plugin(image_path, "windows.thrdscan.ThrdScan")
-            handle_rows = vol.run_plugin(image_path, "windows.handles.Handles")
-            module_rows = vol.run_plugin(image_path, "windows.dlllist.DllList")
+            thread_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.thrdscan.ThrdScan")
+            handle_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.handles.Handles")
+            module_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.dlllist.DllList")
             correlations = malfind_correlator.correlate(malfind_rows, thread_rows, handle_rows, module_rows)
 
         review_candidates = [c for c in correlations if c.confidence_score >= _MIN_SCORE_FOR_LLM_REVIEW]
@@ -182,9 +184,14 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
         staged_path = None
         try:
             analysis_raw_dir.mkdir(parents=True, exist_ok=True)
-            dest = analysis_raw_dir / f"memdump_pid{candidate.pid}_{candidate.virtual_address}_{dumped_file.name}"
-            shutil.copy2(dumped_file, dest)
-            staged_path = str(dest)
+            safe_va = re.sub(r"[^0-9a-fA-Fx]", "", str(candidate.virtual_address or "")) or "0x0"
+            dest = analysis_raw_dir / f"memdump_pid{candidate.pid}_{safe_va}_{dumped_file.name}"
+            resolved_root = analysis_raw_dir.resolve()
+            resolved_dest = dest.resolve()
+            if not resolved_dest.is_relative_to(resolved_root):
+                raise ValueError(f"Refusing to stage dump outside {resolved_root}: {resolved_dest}")
+            shutil.copy2(dumped_file, resolved_dest)
+            staged_path = str(resolved_dest)
             try:
                 from bridge.hitl_bridge import bridge
                 bridge.log_event(
@@ -195,8 +202,13 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
                 )
             except Exception:
                 pass
-        except Exception:
-            pass
+        except Exception as exc:
+            err_msg = f"Failed to stage memory dump for PID {candidate.pid} @ {candidate.virtual_address}: {exc}"
+            try:
+                from bridge.hitl_bridge import bridge
+                bridge.log_event(self.agent_name, err_msg, level="ERROR")
+            except Exception:
+                print(f"[{self.agent_name}][ERROR] {err_msg}")
 
         return MalwareHandoffPayload(
             dumped_file_path=str(dumped_file),

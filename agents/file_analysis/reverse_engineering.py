@@ -164,8 +164,9 @@ def _classify_decoded_text(text: str) -> Optional[str]:
         return "config-blob"
     if "http://" in lowered or "https://" in lowered:
         return "URL"
-    if re.search(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)", text):
-        return "IP address"
+    for m in fc._IPV4_RE.finditer(text):
+        if fc._plausible_ip(m.group(0)):
+            return "IP address"
     if any(k in lowered for k in ("cmd.exe", "powershell", "\\windows\\", "/bin/")):
         return "command/path"
     return None
@@ -204,6 +205,8 @@ def find_xor_encoded_strings(
     results: List[DecodedStringArtifact] = []
     scan_data = data[:scan_window]
     pattern = re.compile(rb"[\x20-\x7e]{%d,}" % min_len)
+    ip_hits = 0
+    max_ip_hits = min(5, max(1, max_candidates // 3))
     for key in range(1, 256):
         translated = scan_data.translate(_XOR_TABLES[key])  # C-speed; was a per-byte generator
         for match in pattern.finditer(translated):
@@ -214,11 +217,16 @@ def find_xor_encoded_strings(
             looks_like = _classify_decoded_text(text)
             if not looks_like:
                 continue
+            if looks_like == "IP address":
+                if ip_hits >= max_ip_hits:
+                    continue
             match_start = match.start() + trimmed_from_start
             match_end = match_start + len(text)
             original = scan_data[match_start:match_end]
             if sum(1 for b in original if 0x20 <= b <= 0x7e) > 0.8 * len(original):
                 continue  # already-readable plaintext (e.g. key 0x20 just flips letter case) -- not an encoded string
+            if looks_like == "IP address":
+                ip_hits += 1
             results.append(DecodedStringArtifact(
                 encoded=scan_data[match_start:match_end].hex(),
                 decoded=text,
@@ -503,7 +511,7 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
         response.ai_analysis["_re_models"] = [m.dict() for m in models.values()]
         response.ai_analysis["_iocs_by_file"] = iocs_by_file
         response.ai_analysis["_file_key_map"] = file_key_map
-        if ghidra_ok:
+        if ghidra_ok and os.environ.get("IAI_GHIDRA_AUTO_RENAME") == "1":
             await self._submit_renames_to_ghidra(rename_targets)
         return response
 

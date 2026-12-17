@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div dir="rtl" lang="he" class="sop-page" style="max-width: 1080px; margin: 0 auto; text-align: right;">
+    <div class="page-head" style="flex-direction: row-reverse;">
+        <div>
+            <h1>
+                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                נוהל עבודה (SOP) &mdash; איסוף פורנזי והעלאת חקירת עמדה
+            </h1>
+            <div class="page-sub">מדריך מלא מקצה-לקצה לאנליסט SOC: הורדת כלי האיסוף, הרצה בעמדת היעד, קבלת קובץ ZIP והעלאה לשרת ה-IAI.</div>
+        </div>
+        <div class="flex gap-2" style="flex-wrap: wrap;">
+            <a href="/api/sop/pdf" class="btn btn-primary">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                הורד מדריך PDF בעברית
+            </a>
+            {% if not current_user or current_user.role != 'viewer' %}
+            <a href="/api/collector/download" class="btn btn-outline">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                הורד IAI_Collector.exe
+            </a>
+            {% endif %}
+            <a href="/" class="btn btn-ghost">למסך חקירת עמדה &larr;</a>
+        </div>
+    </div>
+
+    <!-- Visual End-to-End Workflow Diagram (Inline SVG, 100% Offline) -->
+    <div class="panel" style="margin-bottom: var(--sp-5);">
+        <div class="panel-title" style="margin-bottom: var(--sp-3);">תרשים תהליך העבודה (End-to-End Workflow)</div>
+        <div style="overflow-x: auto;">
+            <svg viewBox="0 0 980 155" width="100%" style="min-width: 720px; display:block;" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="תרשים תהליך איסוף והעלאת חקירת עמדה">
+                <defs>
+                    <marker id="sop-arrow-left" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto">
+                        <path d="M9,1 L1,5 L9,9 Z" fill="#2dd4bf"/>
+                    </marker>
+                </defs>
+                <!-- Step 1 (Rightmost in RTL) -->
+                <rect x="800" y="20" width="165" height="110" rx="12" fill="rgba(45,212,191,0.12)" stroke="#2dd4bf" stroke-width="1.5"/>
+                <circle cx="940" cy="42" r="14" fill="#2dd4bf"/>
+                <text x="940" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">1</text>
+                <text x="882" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">התחברות לעמדה</text>
+                <text x="882" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">RDP / WinRM / PSExec</text>
+                <text x="882" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">בהרשאות מנהל</text>
+
+                <line x1="798" y1="75" x2="770" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+
+                <!-- Step 2 -->
+                <rect x="602" y="20" width="165" height="110" rx="12" fill="rgba(99,102,241,0.12)" stroke="#818cf8" stroke-width="1.5"/>
+                <circle cx="742" cy="42" r="14" fill="#818cf8"/>
+                <text x="742" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">2</text>
+                <text x="684" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">הורדת Collector.exe</text>
+                <text x="684" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">הורדה ישירה משרת IAI</text>
+                <text x="684" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">והעברה לעמדת היעד</text>
+
+                <line x1="600" y1="75" x2="572" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+
+                <!-- Step 3 -->
+                <rect x="404" y="20" width="165" height="110" rx="12" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" stroke-width="1.5"/>
+                <circle cx="544" cy="42" r="14" fill="#f59e0b"/>
+                <text x="544" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">3</text>
+                <text x="486" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">הרצה כ-Admin + ZIP</text>
+                <text x="486" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">איסוף ממצאים אוטומטי</text>
+                <text x="486" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">ודחיסה לקובץ .zip</text>
+
+                <line x1="402" y1="75" x2="374" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+
+                <!-- Step 4 -->
+                <rect x="206" y="20" width="165" height="110" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.5"/>
+                <circle cx="346" cy="42" r="14" fill="#38bdf8"/>
+                <text x="346" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">4</text>
+                <text x="288" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">העתקת ה-ZIP</text>
+                <text x="288" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">Copy-Paste של קובץ</text>
+                <text x="288" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">ה-ZIP לתחנת האנליסט</text>
+
+                <line x1="204" y1="75" x2="176" y2="75" stroke="#2dd4bf" stroke-width="2" marker-end="url(#sop-arrow-left)"/>
+
+                <!-- Step 5 (Leftmost in RTL) -->
+                <rect x="8" y="20" width="165" height="110" rx="12" fill="rgba(52,211,153,0.14)" stroke="#34d399" stroke-width="1.5"/>
+                <circle cx="148" cy="42" r="14" fill="#34d399"/>
+                <text x="148" y="47" text-anchor="middle" fill="#0b1220" font-weight="700" font-size="13">5</text>
+                <text x="90" y="72" text-anchor="middle" fill="currentColor" font-weight="700" font-size="13">העלאה וניתוח AI</text>
+                <text x="90" y="92" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">חילוץ מאובטח בשרת</text>
+                <text x="90" y="109" text-anchor="middle" fill="currentColor" opacity="0.78" font-size="11">והרצת חקירה חדשה</text>
+            </svg>
+        </div>
+    </div>
+
+    <!-- Step 1 -->
+    <div class="panel" style="margin-bottom: var(--sp-4);">
+        <div class="subsection-head accent-teal">שלב 1: התחברות לעמדת היעד המרוחקת</div>
+        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+            <li>התחבר לעמדת היעד החשודה באמצעות ערוץ הניהול המאושר בארגון (<strong>RDP</strong>, <strong>WinRM / PowerShell Remoting</strong>, <strong>PSExec</strong>, או גישה מקומית).</li>
+            <li>ודא כי ברשותך חשבון בעל <strong>הרשאות מנהל מקומי (Local Administrator)</strong> &mdash; נדרש לצורך גישה ל-<code>$MFT</code>, קבצי Registry מוגנים (<code>SAM</code>, <code>SYSTEM</code>, <code>SOFTWARE</code>), יומני <code>EVTX</code> ו-Shadow Copies.</li>
+            <li>צור תיקיית עבודה זמנית נקייה בעמדת היעד, למשל: <code dir="ltr">C:\IAI_Triage\</code>, וודא שיש מקום פנוי מספק בדיסק (מומלץ לפחות 2GB פנויים).</li>
+        </ol>
+    </div>
+
+    <!-- Step 2 -->
+    <div class="panel" style="margin-bottom: var(--sp-4);">
+        <div class="subsection-head accent-teal">שלב 2: הורדת קובץ האיסוף (IAI_Collector.exe) מהשרת</div>
+        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+            <li>בממשק האינטרנט של שרת ה-IAI, לחץ על הכפתור <strong>Download Collector (.exe)</strong> במסך ה-<strong>Launch Hub</strong> (או במסך <strong>System Management &rarr; Server Status</strong>, או כאן למטה).</li>
+            <li>שמור את הקובץ <code dir="ltr">IAI_Collector.exe</code> והעתק אותו אל תיקיית העבודה שיצרת בעמדת היעד (<code dir="ltr">C:\IAI_Triage\IAI_Collector.exe</code>).</li>
+            <li><strong>אופציונלי &mdash; אימות תקינות (Integrity Check):</strong> אמת את חתימת ה-SHA-256 של הקובץ לפני ההרצה באמצעות <code dir="ltr">certutil -hashfile IAI_Collector.exe SHA256</code>.</li>
+        </ol>
+        <div class="callout callout-info" style="margin-top: var(--sp-3); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+            <div>
+                {% if collector and collector.available %}
+                <strong>קובץ האיסוף זמין להורדה:</strong> <code dir="ltr">{{ collector.filename }}</code> ({{ collector.size_mb }} MB)<br>
+                <span class="form-hint mono" dir="ltr">SHA-256: {{ collector.sha256 }}</span>
+                {% else %}
+                <strong>שים לב:</strong> קובץ <code dir="ltr">IAI_Collector.exe</code> טרם נבנה. הרץ <code dir="ltr">python build_collector_exe.py</code> במכונת הבנייה.
+                {% endif %}
+            </div>
+            {% if not current_user or current_user.role != 'viewer' %}
+            <a href="/api/collector/download" class="btn btn-primary btn-sm">הורד IAI_Collector.exe</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Step 3 -->
+    <div class="panel" style="margin-bottom: var(--sp-4);">
+        <div class="subsection-head accent-teal">שלב 3: הרצת IAI_Collector.exe כמנהל מערכת וקבלת קובץ ה-ZIP האוטומטי</div>
+        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+            <li>לחץ לחיצה ימנית על <code dir="ltr">IAI_Collector.exe</code> ובחר <strong>Run as administrator</strong> (הפעל כמנהל מערכת).<br>
+                לחלופין, משורת פקודה מוגבהת (Elevated CMD / PowerShell) ניתן להריץ ללא אינטראקציה:
+                <div class="mono" dir="ltr" style="background: var(--bg-subtle, #0d1117); padding: 0.6rem 0.9rem; border-radius: 6px; margin: 0.5rem 0; border: 1px solid var(--border, #2b3440);">
+                    IAI_Collector.exe --drive C: --scope ALL --no-pause
+                </div>
+            </li>
+            <li>הכלי אוסף את כל הראיות הפורנזיות (Prefetch, Amcache, Shimcache, EVTX/Sysmon, Registry, Scheduled Tasks, Autoruns, Downloads, Temp, Browser History, Alternate Data Streams ו-SHA-256 Manifest) לתוך תיקייה מסודרת בשם:
+                <code dir="ltr">IAI_Collection_&lt;HOSTNAME&gt;_&lt;YYYYMMDD_HHMMSS&gt;\</code>.
+            </li>
+            <li>בסיום האיסוף, הכלי <strong>דוחס אוטומטית</strong> את כל תיקיית הפלט לקובץ ארכיון יחיד המוכן להעלאה:
+                <code dir="ltr">IAI_Collection_&lt;HOSTNAME&gt;_&lt;YYYYMMDD_HHMMSS&gt;.zip</code> ומציג את הנתיב המדויק שלו על המסך:
+            </li>
+        </ol>
+        <!-- Visual Terminal Output Reference -->
+        <div class="mono" dir="ltr" style="background: #0b1220; color: #e2e8f0; padding: 1rem; border-radius: 8px; border: 1px solid #334155; font-size: 0.82rem; line-height: 1.55; margin-top: var(--sp-3); overflow-x: auto;">
+========================================================================<br>
+&nbsp;&nbsp;COLLECTION COMPLETE<br>
+========================================================================<br>
+&nbsp;&nbsp;Output folder : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022<br>
+&nbsp;&nbsp;<span style="color:#2dd4bf; font-weight:700;">READY-TO-UPLOAD ZIP : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022.zip</span><br>
+&nbsp;&nbsp;Files archived      : 418<br>
+&nbsp;&nbsp;Archive size        : 42.65 MB<br>
+&nbsp;&nbsp;Archive SHA-256     : 8f9c2a...e41b<br>
+========================================================================
+        </div>
+    </div>
+
+    <!-- Step 4 -->
+    <div class="panel" style="margin-bottom: var(--sp-4);">
+        <div class="subsection-head accent-teal">שלב 4: העתקת קובץ ה-ZIP אל תחנת האנליסט</div>
+        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+            <li>סמן את קובץ ה-<code>.zip</code> היחיד שנוצר ליד <code dir="ltr">IAI_Collector.exe</code> (לדוגמה: <code dir="ltr">IAI_Collection_WS-FINANCE01_20261217_141022.zip</code>).</li>
+            <li>בצע <strong>Copy-Paste</strong> (באמצעות RDP Clipboard / תיקייה משותפת מאובטחת / מדיה נשלפת מאושרת) אל תחנת העבודה שלך.</li>
+            <li><strong>אין צורך לחלץ את ה-ZIP מקומית!</strong> העלה את קובץ ה-<code>.zip</code> כפי שהוא אל השרת כדי לשמור על שלמות הראיות ולמנוע חשיפה של קבצים זדוניים בתחנת האנליסט.</li>
+            <li>לאחר אימות ההעתקה, ניתן למחוק את תיקיית העבודה הזמנית בעמדת היעד בהתאם לנוהל ה-IR הארגוני.</li>
+        </ol>
+    </div>
+
+    <!-- Step 5 -->
+    <div class="panel" style="margin-bottom: var(--sp-4);">
+        <div class="subsection-head accent-teal">שלב 5: העלאת ה-ZIP במסך "חקירת עמדה" (Host Investigation) וחילוץ מאובטח בשרת</div>
+        <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
+            <li>היכנס לממשק ה-IAI בדפדפן ובמסך הראשי (<strong>Launch Hub</strong>) אתר את הכרטיס <strong>Host Investigation (חקירת עמדה) &mdash; Remote Collector ZIP Upload</strong>.</li>
+            <li>לחץ על <strong>Choose File</strong> ובחר את קובץ ה-<code>.zip</code> שהעתקת מהעמדה המרוחקת.</li>
+            <li>בחר את היקף הניתוח (ברירת מחדל: <strong>Full system analysis (ALL)</strong>), והוסף במידת הצורך תיאור הקשר קצר (מספר קריאה, שם העמדה, IOCs חשודים).</li>
+            <li>סמן <strong>Start AI Swarm analysis automatically after extraction</strong> ולחץ על <strong>Upload ZIP &amp; Create Investigation</strong>.</li>
+            <li><strong>מה השרת מבצע אוטומטית בצד השרת:</strong>
+                <ul style="margin: 0.35rem 1.25rem;">
+                    <li>אימות חתימת ארכיון ZIP תקין.</li>
+                    <li>הגנת <strong>Zip-Slip / Path Traversal</strong> מלאה (חסימת <code>..</code>, נתיבים מוחלטים, Symlinks ושמות שמורים של Windows) והגבלת נפח חילוץ למניעת Zip-Bomb.</li>
+                    <li>יצירת תיקיית חקירה חדשה (<code dir="ltr">investigation_staging_&lt;TIMESTAMP&gt;_&lt;HOST&gt;</code>) וחילוץ מסודר של כל הקטגוריות.</li>
+                    <li>רישום החקירה כחקירת עמדה פעילה והפעלת מערך סוכני ה-AI (Windows Forensics, Malware Paths, File Analysis).</li>
+                </ul>
+            </li>
+        </ol>
+        <div style="margin-top: var(--sp-3);">
+            <a href="/" class="btn btn-primary">עבור למסך חקירת עמדה להעלאת ZIP &larr;</a>
+        </div>
+    </div>
+
+    <!-- Security & Troubleshooting Appendix -->
+    <div class="panel">
+        <div class="subsection-head accent-teal">דגשי אבטחה ופתרון תקלות נפוצות</div>
+        <table class="mgmt-table">
+            <thead>
+                <tr>
+                    <th>נושא / תקלה</th>
+                    <th>הסבר ופתרון מומלץ</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>הודעת "Not running as Administrator"</strong></td>
+                    <td>יש לסגור את החלון ולהפעיל מחדש בלחיצה ימנית &larr; <strong>Run as administrator</strong> כדי לאסוף <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td>
+                </tr>
+                <tr>
+                    <td><strong>שגיאת Zip-Slip או ארכיון לא תקין בעת ההעלאה</strong></td>
+                    <td>השרת חוסם אוטומטית קבצים המכילים <code>..</code>, קישורים סימבוליים או קבצים שאינם ZIP תקין. ודא שהעלית את קובץ ה-<code>.zip</code> שנוצר ישירות על ידי <code>IAI_Collector.exe</code>.</td>
+                </tr>
+                <tr>
+                    <td><strong>שמירה על שרשרת ראיות (Chain of Custody)</strong></td>
+                    <td>כל קובץ שנאסף נחתם ב-SHA-256 בתוך <code>hash_manifest.csv</code>, וה-ZIP עצמו מקבל SHA-256 בסיום הריצה. תעד את ה-SHA-256 בקריאת ה-SOC.</td>
+                </tr>
+                <tr>
+                    <td><strong>סביבה מנותקת רשת (Air-Gapped)</strong></td>
+                    <td>כלי האיסוף והשרת פועלים 100% אופליין ללא תלות באינטרנט (למעט חיבור ה-API המוגדר למודל ה-LLM).</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

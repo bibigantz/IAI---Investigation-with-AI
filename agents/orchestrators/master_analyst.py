@@ -18,6 +18,8 @@ class MasterAnalystAgent:
         self.file_analysis_father = FileAnalysisMaster()
         self.memory_analysis_father = MemoryAnalysisMaster()
 
+    _VALID_SCOPES = {"ALL", "MEMORY", "WINDOWS", "FILE"}
+
     async def execute_full_investigation(self, staging_dir: str = None, search_root: str = ".", scope: str = "ALL"):
         """
         Execution order is deliberately Memory -> Windows -> File, not the
@@ -33,6 +35,9 @@ class MasterAnalystAgent:
         prevent the final executive report from being compiled and written --
         see _compile_executive_intelligence_report(), which always runs.
         """
+        if scope not in self._VALID_SCOPES:
+            raise ValueError(f"Invalid investigation scope {scope!r}; expected one of {sorted(self._VALID_SCOPES)}")
+
         staging_root = locate_staging_directory(search_root=search_root, explicit_path=staging_dir)
 
         investigation_summary = {
@@ -88,19 +93,25 @@ class MasterAnalystAgent:
         every leaf) rather than just listing each father's own already-
         aggregated numbers, so nothing is double-counted or missed if a
         father's own aggregation logic differs slightly from another's."""
-        all_anomalies = list(iter_anomalies(summary_data["father_agent_reports"]))
+        all_anomalies = [
+            (agent_name, anomaly)
+            for agent_name, anomaly in iter_anomalies(summary_data["father_agent_reports"])
+            if isinstance(anomaly, dict)
+        ]
         summary_data["total_anomalies_flagged"] = len(all_anomalies)
         summary_data["critical_findings"] = [
             {"agent": agent_name, "finding": anomaly}
             for agent_name, anomaly in all_anomalies
-            if str(anomaly.get("severity", "")).upper() in ("HIGH", "CRITICAL")
+            if str(anomaly.get("severity") or "").upper() in ("HIGH", "CRITICAL")
         ]
-        if any(str(a.get("severity", "")).upper() == "CRITICAL" for _, a in all_anomalies):
+        if any(str(a.get("severity") or "").upper() == "CRITICAL" for _, a in all_anomalies):
             summary_data["overall_verdict"] = "Critical"
         elif summary_data["critical_findings"]:
             summary_data["overall_verdict"] = "Suspicious"
         elif all_anomalies:
             summary_data["overall_verdict"] = "Suspicious"
+        elif summary_data.get("father_agent_errors"):
+            summary_data["overall_verdict"] = "Error" if not summary_data.get("father_agent_reports") else "Incomplete"
         else:
             summary_data["overall_verdict"] = "Clean"
 

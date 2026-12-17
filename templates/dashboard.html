@@ -9,8 +9,78 @@
                 <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
                 Launch Hub
             </h1>
-            <div class="page-sub">Start a fresh acquisition run or resume a previously staged investigation.</div>
+            <div class="page-sub">Start a fresh acquisition run, upload a remote Host Investigation ZIP, or resume a staged investigation.</div>
         </div>
+        <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+            {% if not current_user or current_user.role != 'viewer' %}
+            <a href="/api/collector/download" class="btn btn-outline" id="btn-download-collector-top" title="Download standalone IAI_Collector.exe for remote host collection">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                Download Collector (.exe)
+            </a>
+            {% endif %}
+            <a href="/sop" class="btn btn-outline">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                נוהל עבודה (SOP)
+            </a>
+        </div>
+    </div>
+
+    <!-- HOST INVESTIGATION ("חקירת עמדה") ZIP UPLOAD PANEL -->
+    <div class="panel" id="host-investigation-zip-panel" style="margin-bottom: var(--sp-5); border-color: rgba(45,212,191,0.35);">
+        <div class="panel-header" style="margin-bottom: var(--sp-3);">
+            <div>
+                <div class="subsection-head accent-teal" style="margin-bottom: 0.2rem;">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    Host Investigation (חקירת עמדה) &mdash; Remote Collector ZIP Upload
+                </div>
+                <div class="form-hint">Run <code>IAI_Collector.exe</code> as Administrator on the remote host, copy the auto-generated <code>.zip</code> to your workstation, and upload it here. The server automatically creates a New Investigation and safely extracts the archive.</div>
+            </div>
+            <div class="flex gap-2" style="align-items:center; flex-wrap:wrap;">
+                {% if not current_user or current_user.role != 'viewer' %}
+                <a href="/api/collector/download" class="btn btn-outline btn-sm" id="btn-download-collector-card">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                    Download IAI_Collector.exe
+                </a>
+                {% endif %}
+                <a href="/api/sop/pdf" class="btn btn-ghost btn-sm">הורד מדריך PDF</a>
+            </div>
+        </div>
+
+        <div id="collector-meta-hint" class="form-hint mono" style="margin-bottom: var(--sp-3); display:none;"></div>
+
+        {% if not current_user or current_user.role != 'viewer' %}
+        <div style="display:grid; grid-template-columns: 2fr 1fr 1fr; gap: var(--sp-3); align-items: end;">
+            <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label">Host collection archive (.zip)</label>
+                <input type="file" id="host-zip-uploader" class="form-input" accept=".zip">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label">Analysis scope</label>
+                <select id="host-zip-scope" class="form-select">
+                    <option value="ALL">Full system analysis (ALL)</option>
+                    <option value="WINDOWS">Windows forensics only</option>
+                    <option value="FILE">File / malware analysis only</option>
+                    <option value="MEMORY">Memory analysis only</option>
+                </select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+                <button type="button" class="btn btn-primary btn-block" id="btn-upload-host-zip" onclick="uploadHostInvestigationZip()">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    Upload ZIP &amp; Create Investigation
+                </button>
+            </div>
+        </div>
+        <div class="flex gap-3" style="margin-top: var(--sp-3); align-items: center; flex-wrap: wrap;">
+            <input type="text" id="host-zip-context" class="form-input" style="flex: 1; min-width: 260px;" placeholder="Optional incident context (ticket #, suspected host, IOCs to prioritize)...">
+            <label style="display:flex; align-items:center; gap:0.45rem; font-size:0.85rem; cursor:pointer;">
+                <input type="checkbox" id="host-zip-autostart" checked>
+                Start AI Swarm analysis automatically after extraction
+            </label>
+        </div>
+        <div id="host-zip-status" class="form-hint" style="margin-top: 0.5rem;"></div>
+        {% else %}
+        <div class="form-hint">Viewer accounts are read-only and cannot upload new host investigations.</div>
+        {% endif %}
     </div>
 
     <div class="two-col">

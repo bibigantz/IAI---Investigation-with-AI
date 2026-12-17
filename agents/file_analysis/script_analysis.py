@@ -68,19 +68,19 @@ SCRIPT_SYSTEM_PROMPT = (
 
 _ENC_CMD_RE = re.compile(r"-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\s+[\"']?([A-Za-z0-9+/]{16,}={0,2})", re.I)
 _B64_CALL_RE = re.compile(r"(?:FromBase64String|atob|DecodeBase64|Base64Decode)\s*\(\s*(?:\$\w+\s*=\s*)?[\"']([A-Za-z0-9+/\s]{16,}={0,2})[\"']", re.I)
-_FORMAT_RE = re.compile(r"\(\s*[\"']((?:\{\d+\}){2,})[\"']\s*-f\s*((?:[\"'][^\"']*[\"']\s*,\s*)*[\"'][^\"']*[\"'])\s*\)", re.I)
-_CHAR_SEQ_RE = re.compile(r"(?:\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]+|\d+)\s*(?:\)\s*)?(?:\+\s*)?){3,}", re.I)
-_CHAR_ONE_RE = re.compile(r"\[char\]\s*(?:\(\s*)?(0x[0-9a-f]+|\d+)", re.I)
-_CHAR_ARRAY_RE = re.compile(r"\[char\[\]\]\s*\(\s*((?:(?:0x[0-9a-f]+|\d+)\s*,\s*){3,}(?:0x[0-9a-f]+|\d+))\s*\)\s*-join\s*[\"']{2}", re.I)
-_FROMCHARCODE_RE = re.compile(r"String\.fromCharCode\s*\(\s*((?:\d+\s*,\s*)*\d+)\s*\)", re.I)
-_CHR_RE = re.compile(r"Chr[WB]?\s*\(\s*(\d+)\s*\)", re.I)
+_FORMAT_RE = re.compile(r"\(\s*[\"']((?:\{\d{1,4}\}){2,})[\"']\s*-f\s*((?:[\"'][^\"']*[\"']\s*,\s*)*[\"'][^\"']*[\"'])\s*\)", re.I)
+_CHAR_SEQ_RE = re.compile(r"(?:\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]{1,6}|\d{1,7})\s*(?:\)\s*)?(?:\+\s*)?){3,}", re.I)
+_CHAR_ONE_RE = re.compile(r"\[char\]\s*(?:\(\s*)?(0x[0-9a-f]{1,6}|\d{1,7})", re.I)
+_CHAR_ARRAY_RE = re.compile(r"\[char\[\]\]\s*\(\s*((?:(?:0x[0-9a-f]{1,6}|\d{1,7})\s*,\s*){3,}(?:0x[0-9a-f]{1,6}|\d{1,7}))\s*\)\s*-join\s*[\"']{2}", re.I)
+_FROMCHARCODE_RE = re.compile(r"String\.fromCharCode\s*\(\s*((?:\d{1,7}\s*,\s*)*\d{1,7})\s*\)", re.I)
+_CHR_RE = re.compile(r"Chr[WB]?\s*\(\s*(\d{1,7})\s*\)", re.I)
 _CONCAT_SQ_RE = re.compile(r"'([^'\n]{0,200})'\s*\+\s*'([^'\n]{0,200})'")
 _CONCAT_DQ_RE = re.compile(r"\"([^\"\n]{0,200})\"\s*[+&]\s*\"([^\"\n]{0,200})\"")
 _STRREVERSE_RE = re.compile(r"StrReverse\s*\(\s*\"([^\"]{4,})\"\s*\)", re.I)
 _JS_ESC_RE = re.compile(r"\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})")
 _BACKTICK_RE = re.compile(r"`(?=[A-Za-z])")
 _SCRIPT_ENCODER_RE = re.compile(r"#@~\^[A-Za-z0-9+/]{6}==")
-_BATCH_SUBSTR_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*:~-?\d+,-?\d+%")
+_BATCH_SUBSTR_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*:~-?\d{1,7},-?\d{1,7}%")
 
 
 def _bounded_decompress(raw: bytes, wbits: int, limit: int = MAX_DECOMPRESSED_BYTES) -> Optional[bytes]:
@@ -133,7 +133,10 @@ def _b64_to_text(blob: str) -> Optional[Tuple[str, str]]:
 
 def _to_int(tok: str) -> int:
     tok = tok.strip().lower()
-    return int(tok, 16) if tok.startswith("0x") else int(tok)
+    try:
+        return int(tok, 16) if tok.startswith("0x") else int(tok)
+    except ValueError:
+        return -1
 
 
 def _safe_chr(n: int) -> str:
@@ -166,9 +169,17 @@ def _apply_once(text: str, seen: set) -> Tuple[str, List[DeobfuscationLayer]]:
     new = text
 
     def _format(m: re.Match) -> str:
-        order = [int(x) for x in re.findall(r"\{(\d+)\}", m.group(1))]
+        order_strs = re.findall(r"\{(\d{1,4})\}", m.group(1))
+        if not order_strs or len(order_strs) > 256:
+            return m.group(0)
+        try:
+            order = [int(x) for x in order_strs]
+        except ValueError:
+            return m.group(0)
         args = re.findall(r"[\"']([^\"']*)[\"']", m.group(2))
         try:
+            if sum(len(args[i]) for i in order) > 64_000:
+                return m.group(0)
             return "'" + "".join(args[i] for i in order) + "'"
         except IndexError:
             return m.group(0)
@@ -181,8 +192,8 @@ def _apply_once(text: str, seen: set) -> Tuple[str, List[DeobfuscationLayer]]:
         return "'" + "".join(_safe_chr(_to_int(c)) for c in _CHAR_ONE_RE.findall(m.group(0))) + "'"
     replaced = _CHAR_SEQ_RE.sub(_char_seq, new)
     replaced = _CHAR_ARRAY_RE.sub(lambda m: "'" + "".join(_safe_chr(_to_int(c)) for c in m.group(1).split(",")) + "'", replaced)
-    replaced = _FROMCHARCODE_RE.sub(lambda m: "'" + "".join(_safe_chr(int(c)) for c in m.group(1).split(",")) + "'", replaced)
-    replaced = _CHR_RE.sub(lambda m: "\"" + _safe_chr(int(m.group(1))).replace("\"", "\"\"") + "\"", replaced)
+    replaced = _FROMCHARCODE_RE.sub(lambda m: "'" + "".join(_safe_chr(_to_int(c)) for c in m.group(1).split(",")) + "'", replaced)
+    replaced = _CHR_RE.sub(lambda m: "\"" + _safe_chr(_to_int(m.group(1))).replace("\"", "\"\"") + "\"", replaced)
     if replaced != new:
         layers.append(DeobfuscationLayer(technique="char-code reconstruction ([char]/fromCharCode/Chr)", output_excerpt=replaced[:800]))
         new = replaced

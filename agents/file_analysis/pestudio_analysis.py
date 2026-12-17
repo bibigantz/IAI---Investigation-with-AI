@@ -156,6 +156,8 @@ def _read_u64(data: bytes, offset: int) -> int:
     return struct.unpack("<Q", data[offset:offset+8])[0]
 
 def _read_null_terminated_string(data: bytes, offset: int, max_len: int = 256) -> str:
+    if offset < 0 or offset >= len(data):
+        return ""
     end = offset
     while end < len(data) and end - offset < max_len and data[end] != 0:
         end += 1
@@ -216,7 +218,9 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
         result["data_directories"][dd_name] = {"rva": _read_u32(data, off), "size": _read_u32(data, off + 4)}
     sec_table_offset = oh_offset + opt_header_size
     sections = []
-    for i in range(num_sections):
+    seen_entropy_ranges: Dict[Tuple[int, int], float] = {}
+    entropy_bytes_left = 50_000_000
+    for i in range(min(num_sections, 96)):
         sec_off = sec_table_offset + i * 40
         if sec_off + 40 > len(data):
             break
@@ -234,8 +238,17 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
         raw_off = section["pointer_to_raw_data"]
         raw_size = section["size_of_raw_data"]
         if raw_off > 0 and raw_size > 0 and raw_off + raw_size <= len(data):
-            section_data = data[raw_off:raw_off + raw_size]
-            section["entropy"] = _calculate_shannon_entropy(section_data)
+            rng = (raw_off, raw_size)
+            if rng in seen_entropy_ranges:
+                section["entropy"] = seen_entropy_ranges[rng]
+            elif entropy_bytes_left > 0:
+                scan_len = min(raw_size, 10_000_000, entropy_bytes_left)
+                ent = _calculate_shannon_entropy(data[raw_off:raw_off + scan_len])
+                entropy_bytes_left -= scan_len
+                seen_entropy_ranges[rng] = ent
+                section["entropy"] = ent
+            else:
+                section["entropy"] = 0.0
         else:
             section["entropy"] = 0.0
         sections.append(section)
@@ -246,10 +259,12 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
     imp_size = imp_dir.get("size", 0)
     if imp_rva and imp_size and sections:
         imp_offset = _rva_to_offset(imp_rva, sections)
-        if imp_offset is not None:
+        if imp_offset is not None and imp_offset >= 0:
             descriptor_size = 20
             desc_offset = imp_offset
-            while desc_offset + descriptor_size <= len(data):
+            desc_count = 0
+            while desc_count < 256 and desc_offset + descriptor_size <= len(data):
+                desc_count += 1
                 original_first_thunk = _read_u32(data, desc_offset)
                 time_date_stamp = _read_u32(data, desc_offset + 4)
                 forwarder_chain = _read_u32(data, desc_offset + 8)
@@ -259,13 +274,15 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
                     break
                 orig_offset = _rva_to_offset(original_first_thunk, sections) if original_first_thunk else _rva_to_offset(first_thunk, sections)
                 name_offset = _rva_to_offset(name_rva, sections) if name_rva else None
-                dll_name = _read_null_terminated_string(data, name_offset) if name_offset else "UNKNOWN"
+                dll_name = _read_null_terminated_string(data, name_offset) if name_offset is not None else "UNKNOWN"
                 imports_apis = []
-                if orig_offset is not None:
+                if orig_offset is not None and orig_offset >= 0:
                     is_64bit = result["pe_type"] == "PE32+"
                     thunk_size = 8 if is_64bit else 4
                     thunk_offset = orig_offset
-                    while True:
+                    thunk_count = 0
+                    while thunk_count < 4096 and thunk_offset + thunk_size <= len(data):
+                        thunk_count += 1
                         if is_64bit:
                             thunk_val = _read_u64(data, thunk_offset)
                             thunk_offset += 8
@@ -279,12 +296,17 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
                             imports_apis.append(f"ORDINAL_{ordinal}")
                         else:
                             import_name_offset = _rva_to_offset(thunk_val, sections)
-                            if import_name_offset:
+                            if import_name_offset is not None and import_name_offset + 2 <= len(data):
                                 hint = _read_u16(data, import_name_offset)
                                 api_name = _read_null_terminated_string(data, import_name_offset + 2)
                                 imports_apis.append(api_name)
+                dll_norm = dll_name.lower()
+                for ext in (".dll", ".sys", ".ocx"):
+                    if dll_norm.endswith(ext):
+                        dll_norm = dll_norm[:-len(ext)]
+                        break
                 imports.append({
-                    "dll_name": dll_name.replace(".dll", "").lower(),
+                    "dll_name": dll_norm,
                     "imports": imports_apis,
                     "count": len(imports_apis),
                 })
@@ -296,7 +318,7 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
     exp_size = exp_dir.get("size", 0)
     if exp_rva and exp_size and sections:
         exp_offset = _rva_to_offset(exp_rva, sections)
-        if exp_offset is not None and exp_offset + 40 <= len(data):
+        if exp_offset is not None and exp_offset >= 0 and exp_offset + 40 <= len(data):
             export_base = _read_u32(data, exp_offset + 16)
             num_functions = _read_u32(data, exp_offset + 20)
             num_names = _read_u32(data, exp_offset + 24)
@@ -306,12 +328,16 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
             names_offset = _rva_to_offset(addr_of_names, sections)
             ordinals_offset = _rva_to_offset(addr_of_ordinals, sections)
             funcs_offset = _rva_to_offset(addr_of_funcs, sections)
-            if names_offset is not None and ordinals_offset is not None and funcs_offset is not None:
+            if (names_offset is not None and names_offset >= 0
+                    and ordinals_offset is not None and ordinals_offset >= 0
+                    and funcs_offset is not None and funcs_offset >= 0):
                 for i in range(min(num_names, 256)):
+                    if names_offset + i * 4 + 4 > len(data) or ordinals_offset + i * 2 + 2 > len(data):
+                        break
                     name_rva = _read_u32(data, names_offset + i * 4)
                     ordinal = _read_u16(data, ordinals_offset + i * 2)
                     name_off = _rva_to_offset(name_rva, sections)
-                    if name_off:
+                    if name_off is not None and name_off < len(data):
                         func_name = _read_null_terminated_string(data, name_off)
                         exports.append({"name": func_name, "ordinal": ordinal + export_base})
     result["exports"] = exports
@@ -561,23 +587,25 @@ def _parse_elf(data: bytes) -> Optional[Dict]:
     }
 
     sections = []
-    for i in range(e_shnum):
-        off = e_shoff + i * e_shentsize
-        if off + (64 if is64 else 40) > len(data):
-            break
-        if is64:
-            sh_name = u32(off)
-            sh_type = u32(off + 4)
-            sh_offset = u64(off + 24)
-            sh_size = u64(off + 32)
-            sh_link = u32(off + 40)
-        else:
-            sh_name = u32(off)
-            sh_type = u32(off + 4)
-            sh_offset = u32(off + 16)
-            sh_size = u32(off + 20)
-            sh_link = u32(off + 24)
-        sections.append({"name_off": sh_name, "type": sh_type, "offset": sh_offset, "size": sh_size, "link": sh_link})
+    min_shentsize = 64 if is64 else 40
+    if e_shentsize >= min_shentsize:
+        for i in range(min(e_shnum, 96)):
+            off = e_shoff + i * e_shentsize
+            if off + min_shentsize > len(data):
+                break
+            if is64:
+                sh_name = u32(off)
+                sh_type = u32(off + 4)
+                sh_offset = u64(off + 24)
+                sh_size = u64(off + 32)
+                sh_link = u32(off + 40)
+            else:
+                sh_name = u32(off)
+                sh_type = u32(off + 4)
+                sh_offset = u32(off + 16)
+                sh_size = u32(off + 20)
+                sh_link = u32(off + 24)
+            sections.append({"name_off": sh_name, "type": sh_type, "offset": sh_offset, "size": sh_size, "link": sh_link})
 
     def _read_strtab(strtab_off: int, strtab_size: int, name_off: int) -> str:
         base = strtab_off + name_off
@@ -587,13 +615,25 @@ def _parse_elf(data: bytes) -> Optional[Dict]:
 
     shstrtab = sections[e_shstrndx] if 0 <= e_shstrndx < len(sections) else None
     named_sections = []
+    seen_elf_ranges: Dict[Tuple[int, int], float] = {}
+    elf_entropy_bytes_left = 50_000_000
     if shstrtab and shstrtab["offset"] + shstrtab["size"] <= len(data):
         for sec in sections:
             name = _read_strtab(shstrtab["offset"], shstrtab["size"], sec["name_off"])
-            sec_data = data[sec["offset"]:sec["offset"] + sec["size"]] if sec["type"] != 8 else b""  # type 8 = NOBITS
+            ent = 0.0
+            if sec["type"] != 8 and sec["size"] > 0 and sec["offset"] < len(data):  # type 8 = NOBITS
+                rng = (sec["offset"], sec["size"])
+                if rng in seen_elf_ranges:
+                    ent = seen_elf_ranges[rng]
+                elif elf_entropy_bytes_left > 0:
+                    scan_len = min(sec["size"], 10_000_000, elf_entropy_bytes_left, len(data) - sec["offset"])
+                    if scan_len > 0:
+                        ent = _calculate_shannon_entropy(data[sec["offset"]:sec["offset"] + scan_len])
+                        elf_entropy_bytes_left -= scan_len
+                        seen_elf_ranges[rng] = ent
             named_sections.append({
                 "name": name or "[unnamed]", "size": sec["size"], "type": sec["type"],
-                "entropy": _calculate_shannon_entropy(sec_data) if sec_data else 0.0,
+                "entropy": ent,
             })
     result["sections"] = named_sections
 
@@ -666,6 +706,8 @@ def parse_rich_header(data: bytes, pe_offset: int) -> Optional[Dict[str, Any]]:
     uses), and whether the stored checksum (the XOR key) matches the one
     recomputed from the DOS header + entries. A mismatch means the header
     was edited/transplanted -- e.g. the Olympic Destroyer false flag."""
+    if pe_offset <= 0x80 or pe_offset > 65536 or pe_offset > len(data):
+        return None
     region = data[:pe_offset]
     rich_at = region.find(b"Rich", 0x80)
     if rich_at == -1 or rich_at + 8 > len(region):
@@ -820,6 +862,7 @@ def _pefile_crosscheck(fpath: Path) -> Dict[str, Any]:
         import pefile  # type: ignore
     except Exception:
         return {}
+    pe = None
     try:
         pe = pefile.PE(str(fpath), fast_load=False)
         out = {"imphash": pe.get_imphash() or None}
@@ -830,10 +873,15 @@ def _pefile_crosscheck(fpath: Path) -> Dict[str, Any]:
         stored = pe.OPTIONAL_HEADER.CheckSum
         if stored:
             out["checksum_valid"] = pe.verify_checksum()
-        pe.close()
         return out
     except Exception:
         return {}
+    finally:
+        if pe is not None:
+            try:
+                pe.close()
+            except Exception:
+                pass
 
 
 def _extended_pe_indicators(fpath: Path, data: bytes, pe: Dict, import_analysis: Dict,

@@ -17,7 +17,7 @@
 </div>
 <div class="help-tag-bar" id="help-tag-bar">
     {% for tag in all_tags %}
-    <button class="filter-chip help-tag-chip" data-tag="{{ tag }}" onclick="toggleHelpTagFilter('{{ tag }}')">{{ tag }}</button>
+    <button type="button" class="filter-chip help-tag-chip" data-tag="{{ tag }}">{{ tag }}</button>
     {% endfor %}
 </div>
 

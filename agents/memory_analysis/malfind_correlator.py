@@ -85,12 +85,23 @@ def _normalize_malfind_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if pid is None:
             continue
         va = _first(row, "Start VPN", "Start", "StartVPN", "Address")
+        start_va = _as_int(va)
+        end_va = _as_int(_first(row, "End VPN", "End", "EndVPN"))
+        if start_va is not None and end_va is not None and end_va > start_va:
+            region_size_bytes = end_va - start_va
+        else:
+            size_val = _as_int(_first(row, "Size"))
+            if size_val is not None:
+                region_size_bytes = size_val
+            else:
+                commit_pages = _as_int(_first(row, "CommitCharge"))
+                region_size_bytes = commit_pages * 4096 if commit_pages is not None else None
         normalized.append({
             "pid": pid,
             "process_name": _first(row, "Process", "ImageFileName"),
             "virtual_address": str(va) if va is not None else "0x0",
             "protection": _first(row, "Protection"),
-            "region_size_bytes": _as_int(_first(row, "CommitCharge", "Size")),
+            "region_size_bytes": region_size_bytes,
         })
     return normalized
 
@@ -122,8 +133,7 @@ def _extract_handle_target_pid(name: str) -> Optional[int]:
         match = pattern.search(name)
         if match:
             return int(match.group(1))
-    # Unrecognized format -- fall back to the legacy digit concatenation.
-    return _as_int("".join(c for c in name if c.isdigit()) or None)
+    return None
 
 
 def _build_remote_handle_map(rows: List[Dict[str, Any]]) -> Dict[int, List[Dict[str, Any]]]:
@@ -266,10 +276,12 @@ class MalfindCorrelatorAgent(BaseHITLAgent):
         # --dump is what makes Malfind write pid.<pid>.vad.<start>-<end>.dmp
         # files into output_dir (-o); without it there is nothing for the
         # Injected Code Analyzer to stage for File Analysis.
-        malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir)
-        thread_rows = vol.run_plugin(image_path, "windows.thrdscan.ThrdScan")
-        handle_rows = vol.run_plugin(image_path, "windows.handles.Handles")
-        module_rows = vol.run_plugin(image_path, "windows.dlllist.DllList")
+        malfind_rows = await asyncio.to_thread(
+            vol.run_plugin, image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir
+        )
+        thread_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.thrdscan.ThrdScan")
+        handle_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.handles.Handles")
+        module_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.dlllist.DllList")
 
         tool_errors = [e for e in (vol.tool_error_of(r) for r in (malfind_rows, thread_rows, handle_rows, module_rows)) if e]
 

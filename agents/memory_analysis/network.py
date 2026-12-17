@@ -34,6 +34,7 @@ _UNEXPECTED_NETWORK_PROCESSES = {
 _SUSPICIOUS_PORTS = {4444, 1337, 6666, 6667, 31337, 8081, 9001, 9999}
 
 _HIGH_PORT_THRESHOLD = 49152  # start of the dynamic/ephemeral range
+_NON_REMOTE_ADDRS = {"", "*", "0.0.0.0", "::", "127.0.0.1", "::1"}
 
 
 def _first(row: Dict[str, Any], *keys: str, default=None):
@@ -110,7 +111,11 @@ def correlate_sockets(
         process_name = (conn.owner_process or "").lower()
         reasons = []
 
-        if process_name in _UNEXPECTED_NETWORK_PROCESSES and conn.foreign_addr:
+        state_upper = (conn.state or "").strip().upper()
+        foreign_clean = (conn.foreign_addr or "").strip()
+        has_remote_peer = bool(foreign_clean) and foreign_clean not in _NON_REMOTE_ADDRS
+
+        if process_name in _UNEXPECTED_NETWORK_PROCESSES and state_upper != "LISTENING" and has_remote_peer:
             reasons.append(f"'{conn.owner_process}' has no legitimate reason to hold an outbound connection")
 
         if conn.foreign_port in _SUSPICIOUS_PORTS or conn.local_port in _SUSPICIOUS_PORTS:
@@ -166,7 +171,7 @@ class NetworkSocketCorrelatorAgent(BaseHITLAgent):
                 deterministic_analysis=deterministic_analysis,
             )
 
-        netscan_rows = vol.run_plugin(image_path, "windows.netscan.NetScan")
+        netscan_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.netscan.NetScan")
         netscan_error = vol.tool_error_of(netscan_rows)
         if netscan_error:
             # Never scanned != no suspicious sockets -- must not read as Clean.
@@ -185,7 +190,7 @@ class NetworkSocketCorrelatorAgent(BaseHITLAgent):
                 deterministic_analysis=deterministic_analysis,
             )
 
-        pslist_rows = vol.run_plugin(image_path, "windows.pslist.PsList")
+        pslist_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.pslist.PsList")
         pslist_error = vol.tool_error_of(pslist_rows)
         live_pids = None if pslist_error else {_as_int(_first(r, "PID", "Pid")) for r in pslist_rows} - {None}
         ioc_set = load_ioc_list()

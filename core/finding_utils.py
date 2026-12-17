@@ -8,8 +8,10 @@ endpoints, matching this project's existing "one flat routes.py" convention.
 import csv
 import hashlib
 import io
+import ipaddress
 import os
 import re
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -95,7 +97,11 @@ _DOMAIN_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}(\.[a-zA-Z0-9][a-zA-Z0-9
 
 def classify_pivot_value(value: str) -> str:
     if _IPV4_RE.match(value):
-        return "ip"
+        try:
+            ipaddress.IPv4Address(value)
+            return "ip"
+        except ValueError:
+            pass
     if _HASH_RE.match(value):
         return "file_hash"
     if _DOMAIN_RE.match(value):
@@ -129,11 +135,12 @@ def build_pivot_links(value: str) -> List[Dict[str, str]]:
     without SIEM_QUERY_URL_TEMPLATE configured this falls back to a clearly
     labeled placeholder."""
     kind = classify_pivot_value(value)
+    encoded_value = urllib.parse.quote(str(value), safe="")
     links: List[Dict[str, str]] = []
 
     siem_template = os.environ.get("SIEM_QUERY_URL_TEMPLATE", "").strip()
     if siem_template:
-        links.append({"label": "Query SIEM", "url": siem_template.replace("{value}", value)})
+        links.append({"label": "Query SIEM", "url": siem_template.replace("{value}", encoded_value)})
     else:
         links.append({
             "label": "Query SIEM (not configured)",
@@ -142,12 +149,12 @@ def build_pivot_links(value: str) -> List[Dict[str, str]]:
         })
 
     if kind == "file_hash":
-        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{value}"})
+        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{encoded_value}"})
     elif kind == "ip":
-        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{value}"})
-        links.append({"label": "Look up on AbuseIPDB", "url": f"https://www.abuseipdb.com/check/{value}"})
+        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{encoded_value}"})
+        links.append({"label": "Look up on AbuseIPDB", "url": f"https://www.abuseipdb.com/check/{encoded_value}"})
     elif kind == "domain":
-        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{value}"})
+        links.append({"label": "Look up on VirusTotal", "url": f"https://www.virustotal.com/gui/search/{encoded_value}"})
 
     return links
 
@@ -156,12 +163,12 @@ def build_pivot_links(value: str) -> List[Dict[str, str]]:
 # PII redaction (best-effort, regex-based -- for export only)
 # --------------------------------------------------------------------------
 
-_USERNAME_PATH_RE = re.compile(r"(Users|home)([\\/])([^\\/]+)", re.IGNORECASE)
+_USERNAME_PATH_RE = re.compile(r"(Users|home)([\\/])([^\\/\s'\"<>|]+)", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 
 
 def redact_pii(text: Optional[str]) -> Optional[str]:
-    if not text:
+    if not text or not isinstance(text, str):
         return text
     text = _USERNAME_PATH_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED_USER]", text)
     text = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
@@ -170,9 +177,12 @@ def redact_pii(text: Optional[str]) -> Optional[str]:
 
 def redact_finding(finding: Dict[str, Any]) -> Dict[str, Any]:
     redacted = dict(finding)
-    for field in ("filepath", "justification", "recommended_action"):
+    for field in ("filepath", "justification", "recommended_action", "artifact_note", "anomaly_type"):
         if field in redacted:
             redacted[field] = redact_pii(redacted.get(field))
+    for user_field in ("created_by", "assigned_to", "dismissed_by"):
+        if redacted.get(user_field):
+            redacted[user_field] = "[REDACTED_USER]"
     return redacted
 
 
@@ -240,14 +250,19 @@ def render_report_markdown(findings: List[Dict[str, Any]], template: str, case_l
     return "\n".join(lines)
 
 
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+_CSV_STRIPPED_FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 
 def csv_safe_value(value: Any) -> Any:
     """Neutralise spreadsheet formula/DDE injection: a string cell starting
-    with =, +, -, @ (or tab/CR) is prefixed with a single quote so Excel and
-    friends treat it as literal text instead of evaluating it."""
-    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+    with =, +, -, @ (or tab/CR/LF, or leading whitespace before =+-@) is
+    prefixed with a single quote so Excel and friends treat it as literal
+    text instead of evaluating it."""
+    if isinstance(value, str) and (
+        value.startswith(_CSV_FORMULA_PREFIXES)
+        or value.lstrip().startswith(_CSV_STRIPPED_FORMULA_PREFIXES)
+    ):
         return "'" + value
     return value
 
@@ -276,20 +291,35 @@ def render_report_csv(findings: List[Dict[str, Any]]) -> str:
 # STIX 2.1 / local-IOC export
 # --------------------------------------------------------------------------
 
+def _stix_escape(v: str) -> str:
+    """Escape backslashes and single quotes for STIX 2.1 string literals."""
+    return str(v).replace("\\", "\\\\").replace("'", "\\'")
+
+
 def _file_path_pattern(v: str) -> str:
-    basename = v.replace("/", "\\").rsplit("\\", 1)[-1]
-    return f"[file:name = '{basename}']"
+    basename = str(v).replace("/", "\\").rsplit("\\", 1)[-1]
+    return f"[file:name = '{_stix_escape(basename)}']"
+
+
+def _file_hash_pattern(v: str) -> str:
+    hv = str(v).strip()
+    escaped = _stix_escape(hv)
+    if len(hv) == 64:
+        return f"[file:hashes.'SHA-256' = '{escaped}']"
+    if len(hv) == 40:
+        return f"[file:hashes.'SHA-1' = '{escaped}']"
+    return f"[file:hashes.MD5 = '{escaped}']"
 
 
 _STIX_PATTERN_BUILDERS = {
-    "ip": lambda v: f"[ipv4-addr:value = '{v}']",
-    "domain": lambda v: f"[domain-name:value = '{v}']",
-    "url": lambda v: f"[url:value = '{v}']",
-    "file_hash": lambda v: f"[file:hashes.'SHA-256' = '{v}']" if len(v) == 64 else f"[file:hashes.MD5 = '{v}']",
-    "registry_key": lambda v: f"[windows-registry-key:key = '{v}']",
-    "process_name": lambda v: f"[process:name = '{v}']",
-    "mutex": lambda v: f"[mutex:name = '{v}']",
-    "email": lambda v: f"[email-addr:value = '{v}']",
+    "ip": lambda v: f"[ipv4-addr:value = '{_stix_escape(v)}']",
+    "domain": lambda v: f"[domain-name:value = '{_stix_escape(v)}']",
+    "url": lambda v: f"[url:value = '{_stix_escape(v)}']",
+    "file_hash": _file_hash_pattern,
+    "registry_key": lambda v: f"[windows-registry-key:key = '{_stix_escape(v)}']",
+    "process_name": lambda v: f"[process:name = '{_stix_escape(v)}']",
+    "mutex": lambda v: f"[mutex:name = '{_stix_escape(v)}']",
+    "email": lambda v: f"[email-addr:value = '{_stix_escape(v)}']",
     "file_path": _file_path_pattern,
 }
 
@@ -378,6 +408,21 @@ async def run_deep_analysis(agent_label: str, raw_data_parsed: Any, prior_ai_ana
         return {"error": "Failed to generate deep analysis", "raw_exception": str(e)}
 
 
+def _misp_attribute_type(ioc_type: str, value: str) -> str:
+    if ioc_type == "file_hash":
+        hv = str(value).strip()
+        if len(hv) == 32:
+            return "md5"
+        if len(hv) == 40:
+            return "sha1"
+        return "sha256"
+    return {
+        "ip": "ip-dst", "domain": "domain",
+        "registry_key": "regkey", "process_name": "text", "file_path": "filename",
+        "mutex": "mutex", "email": "email-src", "url": "url",
+    }.get(ioc_type, "text")
+
+
 def build_misp_shaped_json(iocs: List[Dict[str, Any]], event_info: str) -> Dict[str, Any]:
     """A MISP Event-shaped JSON document (Attributes list) -- importable into
     a real MISP instance via its 'Add Event from file' flow, without this app
@@ -390,9 +435,7 @@ def build_misp_shaped_json(iocs: List[Dict[str, Any]], event_info: str) -> Dict[
             "analysis": "1",
             "Attribute": [
                 {
-                    "type": {"file_hash": "sha256", "ip": "ip-dst", "domain": "domain",
-                              "registry_key": "regkey", "process_name": "text", "file_path": "filename",
-                              "mutex": "mutex", "email": "email-src", "url": "url"}.get(ioc["ioc_type"], "text"),
+                    "type": _misp_attribute_type(ioc["ioc_type"], ioc["value"]),
                     "category": "Network activity" if ioc["ioc_type"] in ("ip", "domain", "url") else "Artifacts dropped",
                     "value": ioc["value"],
                     "to_ids": True,

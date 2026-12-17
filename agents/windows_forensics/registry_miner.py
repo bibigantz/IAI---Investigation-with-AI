@@ -62,16 +62,40 @@ def _value_to_str(value) -> Optional[str]:
         return None
 
 
+def _candidate_hive_paths(key_path: str, hive_type: str) -> List[str]:
+    """Return candidate relative key paths for the given hive.
+    Inside an offline HKLM\\SOFTWARE hive file, keys live directly under
+    Microsoft\\... rather than Software\\Microsoft\\..., whereas NTUSER.DAT
+    uses Software\\Microsoft\\..."""
+    if key_path.lower().startswith("software\\"):
+        stripped = key_path[len("software\\"):]
+        if hive_type == "SOFTWARE":
+            return [stripped, key_path]
+        return [key_path, stripped]
+    return [key_path]
+
+
+def _navigate_first(root, key_path: str, hive_type: str):
+    """Try candidate relative paths for the hive and return (key, matched_path)."""
+    last_exc = None
+    for candidate in _candidate_hive_paths(key_path, hive_type):
+        try:
+            return _navigate(root, candidate), candidate
+        except Registry.RegistryKeyNotFoundException as exc:
+            last_exc = exc
+    raise last_exc or Registry.RegistryKeyNotFoundException(key_path)
+
+
 def extract_run_keys(root, hive_file: str, hive_type: str) -> List[RegistryPersistenceEntry]:
     entries: List[RegistryPersistenceEntry] = []
     for key_path, category, technique in _RUN_KEY_PATHS:
         try:
-            key = _navigate(root, key_path)
+            key, resolved_path = _navigate_first(root, key_path, hive_type)
         except Registry.RegistryKeyNotFoundException:
             continue
         for value in key.values():
             entries.append(RegistryPersistenceEntry(
-                hive_file=hive_file, hive_type=hive_type, key_path=key_path,
+                hive_file=hive_file, hive_type=hive_type, key_path=resolved_path,
                 value_name=value.name(), value_type=str(value.value_type_str()),
                 value_data=_value_to_str(value),
                 persistence_category=category, mitre_technique=technique,
@@ -82,7 +106,7 @@ def extract_run_keys(root, hive_file: str, hive_type: str) -> List[RegistryPersi
 def extract_winlogon(root, hive_file: str, hive_type: str) -> List[RegistryPersistenceEntry]:
     entries: List[RegistryPersistenceEntry] = []
     try:
-        key = _navigate(root, _WINLOGON_PATH)
+        key, resolved_path = _navigate_first(root, _WINLOGON_PATH, hive_type)
     except Registry.RegistryKeyNotFoundException:
         return entries
     for value_name in _WINLOGON_VALUES:
@@ -91,7 +115,7 @@ def extract_winlogon(root, hive_file: str, hive_type: str) -> List[RegistryPersi
         except Registry.RegistryValueNotFoundException:
             continue
         entries.append(RegistryPersistenceEntry(
-            hive_file=hive_file, hive_type=hive_type, key_path=_WINLOGON_PATH,
+            hive_file=hive_file, hive_type=hive_type, key_path=resolved_path,
             value_name=value.name(), value_type=str(value.value_type_str()),
             value_data=_value_to_str(value),
             persistence_category="Winlogon Shell/Userinit", mitre_technique="T1547.004",
@@ -103,7 +127,7 @@ def extract_appinit_dlls(root, hive_file: str, hive_type: str) -> List[RegistryP
     entries: List[RegistryPersistenceEntry] = []
     for key_path in _APPINIT_PATHS:
         try:
-            key = _navigate(root, key_path)
+            key, resolved_path = _navigate_first(root, key_path, hive_type)
             value = key.value("AppInit_DLLs")
         except (Registry.RegistryKeyNotFoundException, Registry.RegistryValueNotFoundException):
             continue
@@ -122,7 +146,7 @@ def extract_appinit_dlls(root, hive_file: str, hive_type: str) -> List[RegistryP
         except (TypeError, ValueError):
             load_enabled = False
         entries.append(RegistryPersistenceEntry(
-            hive_file=hive_file, hive_type=hive_type, key_path=key_path,
+            hive_file=hive_file, hive_type=hive_type, key_path=resolved_path,
             value_name="AppInit_DLLs", value_type=str(value.value_type_str()),
             value_data=data,
             persistence_category="AppInit_DLLs", mitre_technique="T1546.010",
@@ -293,11 +317,10 @@ class RegistryMinerAgent(BaseHITLAgent):
         entries, issues = self._mine_registry_category(staging_root)
 
         meta_dir = staging_root / "Registry" / "metadata"
+        existing_metadata = self._read_metadata_dir(meta_dir) if meta_dir.exists() else []
         if entries:
             meta_dir.mkdir(parents=True, exist_ok=True)
             self.write_records_csv(entries, meta_dir / "registry_persistence_entries.csv")
-
-        existing_metadata = self._read_metadata_dir(meta_dir)
 
         payload: Dict[str, Any] = {
             "category": "Registry",

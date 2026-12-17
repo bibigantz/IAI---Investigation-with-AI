@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <meta name="current-user-role" content="{{ current_user.role if current_user else '' }}">
     <title>IAI &middot; Investigate with AI</title>
     <script>(function(){try{document.documentElement.setAttribute("data-theme", localStorage.getItem("iai_theme") || "dark");}catch(e){}})();</script>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
@@ -40,14 +42,20 @@
                 <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="7" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.6" fill="currentColor" stroke="none"/></svg>
                 IOCs
             </a>
+            <a href="/sop" class="nav-link {% if request.path == '/sop' %}active{% endif %}">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                SOP / נוהל עבודה
+            </a>
         </div>
 
         <div class="status-controls">
             <div class="mode-badge">
                 <span id="mode-text">SUPERVISED</span>
+                {% if not current_user or current_user.role != 'viewer' %}
                 <button class="mode-toggle-btn active supervised" id="btn-toggle-mode" onclick="toggleMode()">
                     Switch
                 </button>
+                {% endif %}
             </div>
             <div class="pending-chip" id="pending-chip">
                 Pending HITL <strong id="nav-pending-badge">0</strong>
@@ -84,8 +92,13 @@
                             </button>
                         </div>
                     </div>
+                    <a href="/change-password" class="nav-user-dropdown-item">
+                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        Change Password
+                    </a>
                     <div class="nav-user-dropdown-divider"></div>
                     <form method="post" action="/logout" class="nav-user-dropdown-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <button type="submit" class="nav-user-dropdown-item nav-user-dropdown-logout">
                             <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
                             Sign out

@@ -141,21 +141,31 @@ def correlate(
             reasons[rel].append(f"+{HANDOFF_BONUS} independently flagged upstream by {rec.handoff_source_agent} (cross-agent handoff)")
 
     # Container propagation, deepest members first so a ZIP inside an ISO
-    # passes its score up before the ISO is scored.
+    # passes its score up before the ISO is scored. Iterates over ALL
+    # manifest.records (including deduplicated members) so a container holding
+    # a duplicate of an already-seen malicious payload still inherits its score.
+    all_records = {r.relative_path: r for r in manifest.records}
+
     def _depth(rec) -> int:
         d, cur = 0, rec
         while cur is not None and cur.parent_container and d < 10:
             d += 1
-            cur = records.get(cur.parent_container)
+            cur = all_records.get(cur.parent_container)
         return d
 
-    for rel, rec in sorted(records.items(), key=lambda kv: _depth(kv[1]), reverse=True):
+    for rec in sorted(manifest.records, key=_depth, reverse=True):
         parent = rec.parent_container
-        if parent and parent in scores and scores[rel] >= 20:
-            bonus = min(30, scores[rel] // 2)
-            scores[parent] += bonus
-            reasons[parent].append(f"+{bonus} contains '{rec.filename}' (member score {min(100, scores[rel])})")
-            techniques[parent].update(techniques[rel])
+        if not parent:
+            continue
+        parent_rec = all_records.get(parent)
+        parent_key = (parent_rec.duplicate_of or parent_rec.relative_path) if parent_rec else parent
+        member_key = rec.duplicate_of or rec.relative_path
+        member_score = scores.get(member_key, 0)
+        if parent_key in scores and member_score >= 20:
+            bonus = min(30, member_score // 2)
+            scores[parent_key] += bonus
+            reasons[parent_key].append(f"+{bonus} contains '{rec.filename}' (member score {min(100, member_score)})")
+            techniques[parent_key].update(techniques.get(member_key, set()))
 
     clusters: Dict[str, List[str]] = {}
     for rel, rep in static_reports.items():
@@ -197,7 +207,8 @@ def write_ioc_csv(verdicts: Iterable[FileVerdict], staging_root: Path) -> Option
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["type", "value", "source_file", "file_verdict", "file_score"])
-            w.writerows(rows)
+            for row in rows:
+                w.writerow([fc.sanitize_csv_cell(c) for c in row])
         return path
     except OSError:
         return None

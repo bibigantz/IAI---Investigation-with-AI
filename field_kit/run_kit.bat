@@ -1,14 +1,17 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+pushd "%~dp0"
 
-net session >nul 2>nul
+"%SystemRoot%\System32\net.exe" session >nul 2>nul
 if %errorlevel% neq 0 (
     echo [!] Not running as Administrator -- some artifacts ($MFT, SAM/SECURITY
     echo     hives, Autoruns^) will be skipped. Recommended: right-click this
     echo     file and choose "Run as administrator" instead.
     echo.
-    timeout /t 4 >nul
+    "%SystemRoot%\System32\timeout.exe" /t 4 >nul
 )
 
-run_kit.exe %*
+"%~dp0run_kit.exe" %*
+set "EXIT_CODE=%errorlevel%"
+popd
+exit /b %EXIT_CODE%

@@ -10,7 +10,6 @@ execute_sweep() only deletes the exact paths it's given (and re-validates
 each one is really evidence under this project's own staging folders before
 touching it) -- there is no unattended background sweep.
 """
-import glob
 import os
 import time
 from pathlib import Path
@@ -31,13 +30,24 @@ def _categorize(ext: str) -> str:
 
 
 def _iter_investigation_files(project_root: str):
-    for folder in glob.glob(os.path.join(project_root, "investigation_staging_*")):
-        if not os.path.isdir(folder):
+    root_path = Path(project_root)
+    if not root_path.is_dir():
+        return
+    try:
+        entries = list(root_path.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_dir():
             continue
-        folder_name = os.path.basename(folder)
-        for root, _, files in os.walk(folder):
+        if not entry.name.startswith("investigation_staging_"):
+            continue
+        folder_name = entry.name
+        for root, _, files in os.walk(str(entry)):
             for fname in files:
                 fpath = os.path.join(root, fname)
+                if os.path.islink(fpath):
+                    continue
                 try:
                     stat = os.stat(fpath)
                 except OSError:
@@ -87,7 +97,8 @@ def preview_sweep(project_root: str, category: str, max_age_days: int = None, ma
 
     if max_total_gb is not None:
         max_bytes = max_total_gb * (1024 ** 3)
-        remaining = [c for c in candidates if c not in flagged]
+        flagged_paths = {c["path"] for c in flagged}
+        remaining = [c for c in candidates if c["path"] not in flagged_paths]
         remaining.sort(key=lambda c: c["age_days"], reverse=True)  # oldest first
         running_total = sum(c["size_bytes"] for c in candidates) - sum(c["size_bytes"] for c in flagged)
         for c in remaining:
@@ -101,13 +112,24 @@ def preview_sweep(project_root: str, category: str, max_age_days: int = None, ma
 
 
 def _is_safe_evidence_path(path: str, project_root: str) -> bool:
-    root = os.path.abspath(project_root)
-    candidate = os.path.abspath(path)
-    if not candidate.startswith(root + os.sep):
+    if not path or os.path.islink(path):
         return False
-    rel = os.path.relpath(candidate, root)
+    try:
+        real_root = os.path.normcase(os.path.realpath(project_root))
+        real_candidate = os.path.normcase(os.path.realpath(path))
+        if real_candidate == real_root:
+            return False
+        if os.path.commonpath([real_root, real_candidate]) != real_root:
+            return False
+        rel = os.path.relpath(real_candidate, real_root)
+    except (OSError, ValueError):
+        return False
     top = rel.split(os.sep, 1)[0]
-    return top.startswith("investigation_staging_") and os.path.isfile(candidate)
+    return (
+        top.lower().startswith("investigation_staging_")
+        and not os.path.islink(real_candidate)
+        and os.path.isfile(real_candidate)
+    )
 
 
 def execute_sweep(project_root: str, paths: List[str]) -> Dict[str, Any]:

@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 _NUMERIC_TYPES = {"pid", "ppid", "port"}
 _TEXT_SEARCH_TYPES = {"file_hash", "ip", "domain", "port", "process_name", "pid", "ppid"}
+_MAX_REGEX_LENGTH = 500
 
 _lock = threading.Lock()
 _cache: Optional["ExclusionMatcher"] = None
@@ -76,13 +77,15 @@ class CompiledRule:
     def _build_matcher(self, row):
         if row.rule_type == "finding_category":
             return None  # handled structurally, not via a compiled text matcher
+        if not row.pattern_value or not str(row.pattern_value).strip():
+            return lambda _: False
         if row.rule_type == "file_path":
             return self._build_text_matcher(row.pattern_value, row.pattern_mode)
         if row.rule_type == "ip" and row.pattern_mode == "cidr":
             try:
                 network = ipaddress.ip_network(row.pattern_value, strict=False)
             except ValueError:
-                return None
+                return lambda _: False
             ip_token_re = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-fA-F:]{3,}\b")
 
             def matcher(text: str) -> bool:
@@ -102,15 +105,24 @@ class CompiledRule:
 
     @staticmethod
     def _build_text_matcher(pattern_value: str, pattern_mode: str):
+        if not pattern_value or not str(pattern_value).strip():
+            return lambda _: False
         if pattern_mode == "regex":
+            if len(pattern_value) > _MAX_REGEX_LENGTH:
+                return lambda _: False
             try:
                 compiled = re.compile(pattern_value, re.IGNORECASE)
             except re.error:
-                return lambda text: False
+                return lambda _: False
             return lambda text: bool(compiled.search(text))
         if pattern_mode == "glob":
-            compiled = re.compile(fnmatch.translate(pattern_value), re.IGNORECASE)
-            return lambda text: bool(compiled.match(text)) or bool(compiled.search(text))
+            if len(pattern_value) > _MAX_REGEX_LENGTH:
+                return lambda _: False
+            try:
+                compiled = re.compile(fnmatch.translate(pattern_value), re.IGNORECASE)
+            except re.error:
+                return lambda _: False
+            return lambda text: bool(compiled.match(text))
         # exact -- substring, case-insensitive (a full-path "exact" rule still
         # needs to match a finding whose filepath has different casing)
         needle = pattern_value.lower()
@@ -127,7 +139,7 @@ class CompiledRule:
                 rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
                 f_rank = rank.get((finding.get("severity") or "").upper(), 99)
                 min_rank = rank.get(self.min_severity_filter.upper(), 99)
-                if f_rank < min_rank:
+                if f_rank == 99 or min_rank == 99 or f_rank < min_rank:
                     return False
             return bool(self.source_agent_filter or self.min_severity_filter)
 

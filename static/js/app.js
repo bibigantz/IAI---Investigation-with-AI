@@ -1,3 +1,30 @@
+// Global CSRF-aware fetch wrapper: automatically attaches X-CSRFToken to
+// every mutating same-origin request and redirects on 401 session expiry.
+(function () {
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        const opts = Object.assign({}, init || {});
+        const method = (opts.method || "GET").toUpperCase();
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            const token = meta ? meta.getAttribute("content") : "";
+            if (token) {
+                const headers = new Headers(opts.headers || {});
+                if (!headers.has("X-CSRFToken")) {
+                    headers.set("X-CSRFToken", token);
+                }
+                opts.headers = headers;
+            }
+        }
+        return _origFetch(input, opts).then(res => {
+            if (res.status === 401 && !window.location.pathname.startsWith("/login")) {
+                window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
+            }
+            return res;
+        });
+    };
+})();
+
 // Global Platform State
 let currentState = {
     execution_mode: "SUPERVISED",
@@ -37,31 +64,41 @@ const ICONS = {
 
 // Initialize App
 document.addEventListener("DOMContentLoaded", () => {
-    // Deep-link support: /agents#<agent_id> (e.g. navigated from a Findings card)
-    // pre-selects that agent before fetchAgents()'s own auto-select logic runs.
+    // Deep-link support: /agents#<agent_id>
     if (window.location.hash) {
-        const hashId = decodeURIComponent(window.location.hash.slice(1));
-        if (hashId) currentState.selectedAgentId = hashId;
+        try {
+            const hashId = decodeURIComponent(window.location.hash.slice(1));
+            if (hashId) currentState.selectedAgentId = hashId;
+        } catch (e) {
+            // Ignore malformed percent-encoding in URL hash
+        }
     }
 
+    const hasLogs = !!document.getElementById("live-terminal-logs");
+    const hasTopology = !!document.getElementById("topology-svg") || !!document.getElementById("topology-canvas");
+    const hasAgents = !!document.getElementById("agent-sidebar-list");
+    const hasFindings = !!document.getElementById("findings-list") || !!document.getElementById("nav-findings-badge");
+    const hasSetup = !!document.getElementById("target-drive-select") || !!document.getElementById("existing-investigations-select");
+
     fetchStatus();
-    fetchLogs();
-    fetchTopology();
-    fetchAgents();
-    fetchFindings();
-    loadSetupData();
+    if (hasLogs) fetchLogs();
+    if (hasTopology) fetchTopology();
+    if (hasAgents) fetchAgents();
+    if (hasFindings) fetchFindings();
+    if (hasSetup) loadSetupData();
+    if (document.getElementById("host-investigation-zip-panel")) loadCollectorDownloadInfo();
     initCanvasInteraction();
     initFileHints();
     initAddFileInput();
     onScopeChange();
 
-    // Set up polling loop every 2 seconds
+    // Set up page-scoped polling loop every 2 seconds
     setInterval(() => {
         fetchStatus();
-        fetchLogs();
-        fetchTopology();
-        fetchAgents();
-        fetchFindings();
+        if (hasLogs) fetchLogs();
+        if (hasTopology) fetchTopology();
+        if (hasAgents) fetchAgents();
+        if (hasFindings) fetchFindings();
     }, 2000);
 });
 
@@ -618,7 +655,9 @@ async function launchNewSwarm() {
     // Validate required arguments based on scope
     if (driveLetter === "SKIP" && !folderPath && scope !== "MEMORY") {
         const fileUploader = document.getElementById("file-uploader");
-        const hasFiles = fileUploader && fileUploader.files.length > 0;
+        const extractorUploader = document.getElementById("extractor-uploader");
+        const hasFiles = (fileUploader && fileUploader.files.length > 0)
+            || (extractorUploader && extractorUploader.files.length > 0);
         if (scope === "FILE" && !hasFiles) {
             showToast("File / Malware Analysis scope requires a target drive, a custom folder, or file uploads.", "warning");
             return;
@@ -976,6 +1015,10 @@ async function fetchLogs() {
 
         lastFetchedLogs = data.logs || [];
         const visibleLogs = filterClearedLogs(lastFetchedLogs);
+        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 40;
+        const prevCount = parseInt(terminalStream.dataset.renderedCount || "0", 10);
+        if (visibleLogs.length === prevCount && prevCount > 0) return;
+        terminalStream.dataset.renderedCount = String(visibleLogs.length);
 
         terminalStream.innerHTML = "";
 
@@ -1009,7 +1052,9 @@ async function fetchLogs() {
             terminalStream.appendChild(div);
         });
 
-        terminalStream.scrollTop = terminalStream.scrollHeight;
+        if (wasNearBottom || prevCount === 0) {
+            terminalStream.scrollTop = terminalStream.scrollHeight;
+        }
     } catch (e) {
         console.error("Fetch logs error:", e);
     } finally {
@@ -1640,7 +1685,13 @@ function selectAgentInControlCenter(agentId) {
         stateBadge.appendChild(document.createTextNode(agent.state || "IDLE"));
     }
 
-    if (promptInput) promptInput.value = agent.system_prompt || "";
+    if (promptInput) {
+        const agentChanged = promptInput.dataset.agentId !== agent.id;
+        if (agentChanged || document.activeElement !== promptInput) {
+            promptInput.value = agent.system_prompt || "";
+            promptInput.dataset.agentId = agent.id;
+        }
+    }
     setViewerContent(rawViewer, agent.raw_data_parsed, "No raw tool data parsed yet.");
     setViewerContent(aiViewer, agent.ai_analysis, "No proposed AI analysis report yet.");
 
@@ -1656,11 +1707,16 @@ async function savePromptOverride() {
     if (!newPrompt) return;
 
     try {
-        await fetch(`/api/agents/${currentState.selectedAgentId}/prompt`, {
+        const res = await fetch(`/api/agents/${encodeURIComponent(currentState.selectedAgentId)}/prompt`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ system_prompt: newPrompt })
         });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Could not save the prompt override.", "error");
+            return;
+        }
         showToast("System prompt override saved.", "success");
     } catch (e) {
         console.error("Save prompt error:", e);
@@ -2579,10 +2635,21 @@ async function loadPivotLinks(value) {
         const data = await res.json();
         container.innerHTML = "";
         (data.links || []).forEach(link => {
-            const a = document.createElement(link.url ? "a" : "span");
-            a.className = "pivot-link" + (link.url ? "" : " pivot-link-disabled");
+            let safeUrl = null;
+            if (link.url) {
+                try {
+                    const parsed = new URL(link.url, window.location.origin);
+                    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                        safeUrl = parsed.href;
+                    }
+                } catch (e) {
+                    safeUrl = null;
+                }
+            }
+            const a = document.createElement(safeUrl ? "a" : "span");
+            a.className = "pivot-link" + (safeUrl ? "" : " pivot-link-disabled");
             a.textContent = link.label;
-            if (link.url) { a.href = link.url; a.target = "_blank"; a.rel = "noopener"; }
+            if (safeUrl) { a.href = safeUrl; a.target = "_blank"; a.rel = "noopener noreferrer"; }
             if (link.note) a.title = link.note;
             container.appendChild(a);
         });
@@ -2929,6 +2996,17 @@ function downloadActiveReport() {
 // ==========================================
 
 document.addEventListener("DOMContentLoaded", () => {
+    if (document.getElementById("server-status-cards")) {
+        loadServerOverview();
+        setInterval(loadServerOverview, 5000);
+    }
+    if (document.getElementById("mgmt-logs-viewer")) {
+        loadMgmtLogs();
+        setInterval(() => { if (mgmtLogsAutoRefresh) loadMgmtLogs(); }, 3000);
+    }
+    if (document.getElementById("mgmt-pending-users-badge")) {
+        refreshPendingUsersBadge();
+    }
     if (document.getElementById("exclusions-table-body")) fetchExclusions();
     if (document.getElementById("yara-table-body")) fetchYaraRules();
     if (document.getElementById("sigma-table-body")) fetchSigmaRules();
@@ -2937,6 +3015,229 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("retention-summary-cards")) { fetchRetentionSummary(); fetchRetentionPolicies(); }
     if (document.getElementById("users-table-body")) { fetchUsers(); fetchGlobalAuditLog(); }
 });
+
+let mgmtLogsAutoRefresh = true;
+let mgmtMaintenanceEnabled = false;
+
+function formatUptime(sec) {
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const parts = [];
+    if (d) parts.push(`${d}d`);
+    if (h || d) parts.push(`${h}h`);
+    parts.push(`${m}m`);
+    parts.push(`${s}s`);
+    return parts.join(" ");
+}
+
+async function refreshPendingUsersBadge() {
+    try {
+        const res = await fetch("/api/management/server-status");
+        if (!res.ok) return;
+        const data = await res.json();
+        const badge = document.getElementById("mgmt-pending-users-badge");
+        if (badge && data.users) {
+            badge.textContent = String(data.users.pending || 0);
+            badge.style.display = data.users.pending > 0 ? "inline-block" : "none";
+        }
+    } catch (e) {}
+}
+
+async function loadServerOverview() {
+    const cardsEl = document.getElementById("server-status-cards");
+    const detailsEl = document.getElementById("server-status-details");
+    if (!cardsEl) return;
+    try {
+        const res = await fetch("/api/management/server-status");
+        if (!res.ok) return;
+        const d = await res.json();
+        mgmtMaintenanceEnabled = !!d.maintenance_mode;
+
+        const maintBtn = document.getElementById("btn-toggle-maintenance");
+        if (maintBtn) {
+            maintBtn.textContent = mgmtMaintenanceEnabled ? "Disable Maintenance Mode (Active)" : "Enable Maintenance Mode";
+            maintBtn.className = mgmtMaintenanceEnabled ? "btn btn-danger btn-sm" : "btn btn-outline btn-sm";
+        }
+
+        const badge = document.getElementById("mgmt-pending-users-badge");
+        if (badge && d.users) {
+            badge.textContent = String(d.users.pending || 0);
+            badge.style.display = d.users.pending > 0 ? "inline-block" : "none";
+        }
+
+        const cards = [
+            { label: "Server Status", value: mgmtMaintenanceEnabled ? "MAINTENANCE" : "ONLINE", sub: `Uptime: ${formatUptime(d.uptime_seconds)} · PID ${d.pid}` },
+            { label: "Pipeline State", value: d.pipeline_status || "IDLE", sub: `${d.execution_mode} · ${d.investigations_count} case(s) · ${d.pending_hitl} HITL` },
+            { label: "User Access", value: `${d.users.approved} active`, sub: `${d.users.pending} pending · ${d.users.disabled} disabled` },
+            { label: "System RAM", value: `${d.memory.percent}%`, sub: d.memory.total_bytes ? `${humanBytes(d.memory.used_bytes)} / ${humanBytes(d.memory.total_bytes)}` : "Unavailable" },
+            { label: "Disk Usage", value: `${d.storage.disk_percent}%`, sub: `${humanBytes(d.storage.disk_free_bytes)} free · DB ${humanBytes(d.storage.db_bytes)}` },
+            { label: "LLM Provider", value: d.llm.api_key_set ? "Configured" : "Needs API Key", sub: `${d.llm.provider_label} (${d.llm.model_name || "n/a"})` },
+        ];
+
+        cardsEl.innerHTML = "";
+        cards.forEach(c => {
+            const card = document.createElement("div");
+            card.className = "panel";
+            card.style.margin = "0";
+            card.style.padding = "var(--sp-3)";
+            const lbl = document.createElement("div");
+            lbl.className = "form-hint";
+            lbl.textContent = c.label;
+            const val = document.createElement("div");
+            val.style.fontSize = "1.25rem";
+            val.style.fontWeight = "700";
+            val.style.margin = "0.2rem 0";
+            val.textContent = c.value;
+            const sub = document.createElement("div");
+            sub.className = "form-hint";
+            sub.textContent = c.sub;
+            card.appendChild(lbl);
+            card.appendChild(val);
+            card.appendChild(sub);
+            cardsEl.appendChild(card);
+        });
+
+        if (detailsEl) {
+            detailsEl.textContent = `IAI ${d.version} · Python ${d.python_version} · ${d.platform} · ${d.active_threads} threads · ${d.storage.uploads_count} temp upload(s) (${humanBytes(d.storage.uploads_bytes)}) · ${d.log_entries_count} buffered log entries`;
+        }
+    } catch (e) {
+        console.error("Load server overview error:", e);
+    }
+}
+
+async function toggleMaintenanceMode() {
+    const nextState = !mgmtMaintenanceEnabled;
+    try {
+        const res = await fetch("/api/management/operations/maintenance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: nextState }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Failed to update maintenance mode.", "error");
+            return;
+        }
+        showToast(nextState ? "Maintenance mode enabled." : "Maintenance mode disabled.", "warning");
+        loadServerOverview();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+async function forceResetPipeline() {
+    const ok = await showConfirm("Force-reset the investigation pipeline back to IDLE?", {
+        title: "Force Reset Pipeline",
+        confirmLabel: "Reset to IDLE",
+        tone: "danger",
+    });
+    if (!ok) return;
+    try {
+        const res = await fetch("/api/management/operations/reset-pipeline", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Failed to reset pipeline.", "error");
+            return;
+        }
+        showToast("Pipeline reset to IDLE.", "success");
+        loadServerOverview();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+async function clearTempUploads() {
+    try {
+        const res = await fetch("/api/management/operations/clear-uploads", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Failed to clear uploads.", "error");
+            return;
+        }
+        showToast(`Cleared ${data.removed} temporary upload item(s).`, "success");
+        loadServerOverview();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+function toggleMgmtLogsAutoRefresh() {
+    mgmtLogsAutoRefresh = !mgmtLogsAutoRefresh;
+    const btn = document.getElementById("btn-logs-autorefresh");
+    if (btn) btn.textContent = mgmtLogsAutoRefresh ? "Auto-refresh: ON" : "Auto-refresh: OFF";
+}
+
+async function loadMgmtLogs() {
+    const viewer = document.getElementById("mgmt-logs-viewer");
+    if (!viewer) return;
+    const level = (document.getElementById("mgmt-logs-level") || {}).value || "";
+    const sourceEl = document.getElementById("mgmt-logs-source");
+    const source = sourceEl ? sourceEl.value : "";
+    const q = (document.getElementById("mgmt-logs-search") || {}).value || "";
+    const params = new URLSearchParams();
+    if (level) params.set("level", level);
+    if (source) params.set("source", source);
+    if (q) params.set("q", q);
+    try {
+        const res = await fetch(`/api/management/logs?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (sourceEl && Array.isArray(data.sources)) {
+            const current = sourceEl.value;
+            const existing = new Set([...sourceEl.options].map(o => o.value));
+            data.sources.forEach(s => {
+                if (!existing.has(s)) {
+                    const opt = document.createElement("option");
+                    opt.value = s;
+                    opt.textContent = s;
+                    sourceEl.appendChild(opt);
+                }
+            });
+            sourceEl.value = current;
+        }
+        const countEl = document.getElementById("mgmt-logs-count");
+        if (countEl) {
+            countEl.textContent = `Showing ${(data.logs || []).length} of ${data.filtered_total || 0} matching entries (${data.total || 0} total in buffer).`;
+        }
+        const wasBottom = (viewer.scrollHeight - viewer.scrollTop - viewer.clientHeight) < 40;
+        viewer.innerHTML = "";
+        if (!data.logs || data.logs.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "form-hint";
+            empty.textContent = "No matching log entries.";
+            viewer.appendChild(empty);
+            return;
+        }
+        data.logs.forEach(entry => {
+            const row = document.createElement("div");
+            row.className = `log-line ${entry.level || ""}`;
+            row.textContent = `[${entry.timestamp || ""}] [${entry.level || "INFO"}] [${entry.source || "SYSTEM"}] ${entry.message || ""}`;
+            viewer.appendChild(row);
+        });
+        if (wasBottom) viewer.scrollTop = viewer.scrollHeight;
+    } catch (e) {
+        console.error("Load management logs error:", e);
+    }
+}
+
+async function clearMgmtLogs() {
+    const ok = await showConfirm("Clear the in-memory server log buffer?", {
+        title: "Clear Logs",
+        confirmLabel: "Clear",
+        tone: "danger",
+    });
+    if (!ok) return;
+    const res = await fetch("/api/management/logs/clear", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+        showToast(data.error || "Could not clear logs.", "error");
+        return;
+    }
+    showToast("Log buffer cleared.", "success");
+    loadMgmtLogs();
+}
 
 function humanBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
@@ -3671,69 +3972,225 @@ async function fetchUsers() {
 }
 
 function renderUsersTable(users) {
+    const pendingBody = document.getElementById("pending-users-table-body");
+    const pendingEmpty = document.getElementById("pending-users-empty");
+    const pendingSummary = document.getElementById("pending-users-summary");
     const body = document.getElementById("users-table-body");
     if (!body) return;
+
+    const pendingUsers = users.filter(u => u.approval_status === "pending");
+    const managedUsers = users.filter(u => u.approval_status !== "pending");
+
+    const badge = document.getElementById("mgmt-pending-users-badge");
+    if (badge) {
+        badge.textContent = String(pendingUsers.length);
+        badge.style.display = pendingUsers.length > 0 ? "inline-block" : "none";
+    }
+
+    if (pendingBody) {
+        pendingBody.innerHTML = "";
+        if (pendingSummary) pendingSummary.textContent = `${pendingUsers.length} pending`;
+        if (pendingEmpty) pendingEmpty.style.display = pendingUsers.length === 0 ? "block" : "none";
+        pendingUsers.forEach(u => {
+            const tr = document.createElement("tr");
+            const nameTd = document.createElement("td"); nameTd.textContent = u.username; tr.appendChild(nameTd);
+            const dateTd = document.createElement("td"); dateTd.textContent = (u.created_at || "").slice(0, 19).replace("T", " "); tr.appendChild(dateTd);
+
+            const roleTd = document.createElement("td");
+            const roleSel = document.createElement("select");
+            roleSel.className = "form-select";
+            ["analyst", "viewer"].forEach(r => {
+                const opt = document.createElement("option");
+                opt.value = r;
+                opt.textContent = r;
+                if (r === u.role) opt.selected = true;
+                roleSel.appendChild(opt);
+            });
+            roleTd.appendChild(roleSel);
+            tr.appendChild(roleTd);
+
+            const actTd = document.createElement("td");
+            const approveBtn = document.createElement("button");
+            approveBtn.className = "btn btn-primary btn-sm";
+            approveBtn.textContent = "Approve";
+            approveBtn.addEventListener("click", async () => {
+                const res = await fetch(`/api/management/users/${u.id}/approve`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ role: roleSel.value }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) { showToast(data.error || "Failed to approve.", "error"); return; }
+                showToast(`Approved ${u.username} as ${roleSel.value}.`, "success");
+                fetchUsers();
+            });
+            actTd.appendChild(approveBtn);
+
+            const rejectBtn = document.createElement("button");
+            rejectBtn.className = "btn btn-danger btn-sm";
+            rejectBtn.style.marginLeft = "0.4rem";
+            rejectBtn.textContent = "Reject";
+            rejectBtn.addEventListener("click", async () => {
+                const res = await fetch(`/api/management/users/${u.id}/reject`, { method: "POST" });
+                const data = await res.json();
+                if (!res.ok || !data.success) { showToast(data.error || "Failed to reject.", "error"); return; }
+                showToast(`Rejected ${u.username}.`, "warning");
+                fetchUsers();
+            });
+            actTd.appendChild(rejectBtn);
+            tr.appendChild(actTd);
+            pendingBody.appendChild(tr);
+        });
+    }
+
     body.innerHTML = "";
-    users.forEach(u => {
+    managedUsers.forEach(u => {
         const tr = document.createElement("tr");
         const nameTd = document.createElement("td"); nameTd.textContent = u.username; tr.appendChild(nameTd);
 
         const roleTd = document.createElement("td");
-        const roleSelect = document.createElement("select");
-        roleSelect.className = "form-select";
-        ["admin", "analyst", "viewer"].forEach(role => {
-            const opt = document.createElement("option");
-            opt.value = role;
-            opt.textContent = role;
-            if (role === u.role) opt.selected = true;
-            roleSelect.appendChild(opt);
-        });
-        roleSelect.addEventListener("change", async () => {
-            await fetch(`/api/management/users/${u.id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ role: roleSelect.value }),
+        if (u.role === "admin") {
+            const adminTag = document.createElement("span");
+            adminTag.className = "role-badge";
+            adminTag.textContent = "admin (primary)";
+            roleTd.appendChild(adminTag);
+        } else {
+            const roleSelect = document.createElement("select");
+            roleSelect.className = "form-select";
+            ["analyst", "viewer"].forEach(role => {
+                const opt = document.createElement("option");
+                opt.value = role;
+                opt.textContent = role;
+                if (role === u.role) opt.selected = true;
+                roleSelect.appendChild(opt);
             });
-            showToast("Role updated.", "success");
-        });
-        roleTd.appendChild(roleSelect);
+            roleSelect.addEventListener("change", async () => {
+                const res = await fetch(`/api/management/users/${u.id}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ role: roleSelect.value }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    showToast(data.error || "Failed to update role.", "error");
+                    fetchUsers();
+                    return;
+                }
+                showToast("Role updated.", "success");
+            });
+            roleTd.appendChild(roleSelect);
+        }
         tr.appendChild(roleTd);
 
         const statusTd = document.createElement("td");
-        statusTd.textContent = u.must_change_password ? "Password reset pending" : "Active";
+        if (u.approval_status === "disabled") {
+            statusTd.textContent = "Disabled (revoked)";
+        } else if (u.approval_status === "rejected") {
+            statusTd.textContent = "Rejected";
+        } else {
+            statusTd.textContent = u.must_change_password ? "Approved (pw reset pending)" : "Approved / Active";
+        }
         tr.appendChild(statusTd);
+
+        const loginTd = document.createElement("td");
+        loginTd.textContent = u.last_login_at ? u.last_login_at.slice(0, 19).replace("T", " ") : "Never";
+        tr.appendChild(loginTd);
 
         const actionsTd = document.createElement("td");
         const resetBtn = document.createElement("button");
         resetBtn.className = "btn btn-outline btn-sm";
         resetBtn.textContent = "Reset password";
-        resetBtn.addEventListener("click", async () => {
-            const newPw = window.prompt(`New temporary password for ${u.username} (8+ characters):`, "");
-            if (!newPw || newPw.length < 8) return;
-            await fetch(`/api/management/users/${u.id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ reset_password: newPw }),
-            });
-            showToast("Password reset.", "success");
-            fetchUsers();
-        });
+        resetBtn.addEventListener("click", () => openResetPasswordModal(u.id, u.username));
         actionsTd.appendChild(resetBtn);
 
-        const delBtn = document.createElement("button");
-        delBtn.className = "btn btn-ghost btn-sm";
-        delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", async () => {
-            const ok = await showConfirm(`Delete user ${u.username}?`, { title: "Delete user", confirmLabel: "Delete", tone: "danger" });
-            if (!ok) return;
-            const res = await fetch(`/api/management/users/${u.id}`, { method: "DELETE" });
-            const data = await res.json();
-            if (!data.success) showToast(data.error, "error");
-            fetchUsers();
-        });
-        actionsTd.appendChild(delBtn);
+        if (u.role !== "admin") {
+            if (u.approval_status === "approved") {
+                const disableBtn = document.createElement("button");
+                disableBtn.className = "btn btn-outline btn-sm";
+                disableBtn.style.marginLeft = "0.35rem";
+                disableBtn.textContent = "Revoke";
+                disableBtn.addEventListener("click", async () => {
+                    const ok = await showConfirm(`Revoke access and invalidate active sessions for ${u.username}?`, {
+                        title: "Revoke User Access", confirmLabel: "Revoke", tone: "danger"
+                    });
+                    if (!ok) return;
+                    const res = await fetch(`/api/management/users/${u.id}/disable`, { method: "POST" });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) showToast(data.error || "Failed.", "error");
+                    else showToast(`Revoked access for ${u.username}.`, "warning");
+                    fetchUsers();
+                });
+                actionsTd.appendChild(disableBtn);
+            } else {
+                const enableBtn = document.createElement("button");
+                enableBtn.className = "btn btn-primary btn-sm";
+                enableBtn.style.marginLeft = "0.35rem";
+                enableBtn.textContent = "Enable";
+                enableBtn.addEventListener("click", async () => {
+                    const res = await fetch(`/api/management/users/${u.id}/enable`, { method: "POST" });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) showToast(data.error || "Failed.", "error");
+                    else showToast(`Enabled ${u.username}.`, "success");
+                    fetchUsers();
+                });
+                actionsTd.appendChild(enableBtn);
+            }
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn btn-ghost btn-sm";
+            delBtn.style.marginLeft = "0.35rem";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", async () => {
+                const ok = await showConfirm(`Delete user ${u.username}?`, { title: "Delete user", confirmLabel: "Delete", tone: "danger" });
+                if (!ok) return;
+                const res = await fetch(`/api/management/users/${u.id}`, { method: "DELETE" });
+                const data = await res.json();
+                if (!res.ok || !data.success) showToast(data.error || "Delete failed.", "error");
+                else showToast(`Deleted ${u.username}.`, "success");
+                fetchUsers();
+            });
+            actionsTd.appendChild(delBtn);
+        }
         tr.appendChild(actionsTd);
 
         body.appendChild(tr);
     });
+}
+
+function openResetPasswordModal(userId, username) {
+    document.getElementById("rp-user-id").value = String(userId);
+    document.getElementById("rp-username").textContent = username;
+    document.getElementById("rp-password").value = "";
+    document.getElementById("reset-pw-modal-overlay").classList.add("open");
+}
+
+function closeResetPasswordModal() {
+    document.getElementById("reset-pw-modal-overlay").classList.remove("open");
+}
+
+async function submitResetPassword() {
+    const userId = document.getElementById("rp-user-id").value;
+    const newPw = document.getElementById("rp-password").value;
+    if (!newPw || newPw.length < 8) {
+        showToast("Password must be at least 8 characters.", "warning");
+        return;
+    }
+    try {
+        const res = await fetch(`/api/management/users/${encodeURIComponent(userId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reset_password: newPw }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Failed to reset password.", "error");
+            return;
+        }
+        showToast("Password reset and active sessions invalidated.", "success");
+        closeResetPasswordModal();
+        fetchUsers();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
 }
 
 function openCreateUserModal() {
@@ -3800,6 +4257,14 @@ function initHelpCenter() {
     if (!document.getElementById("help-content")) return; // not on the /help pages
 
     initHelpScrollSpy();
+
+    const tagBar = document.getElementById("help-tag-bar");
+    if (tagBar) {
+        tagBar.addEventListener("click", (e) => {
+            const btn = e.target.closest(".help-tag-chip");
+            if (btn && btn.dataset.tag) toggleHelpTagFilter(btn.dataset.tag);
+        });
+    }
 
     document.addEventListener("click", (e) => {
         const results = document.getElementById("help-search-results");
@@ -3892,7 +4357,8 @@ async function onHelpSearchInput(query) {
 }
 
 function toggleHelpTagFilter(tag) {
-    const chip = document.querySelector(`.help-tag-chip[data-tag="${tag}"]`);
+    const escapedTag = (window.CSS && CSS.escape) ? CSS.escape(tag) : tag.replace(/["\\]/g, "\\$&");
+    const chip = document.querySelector(`.help-tag-chip[data-tag="${escapedTag}"]`);
     if (helpActiveTagFilters.has(tag)) {
         helpActiveTagFilters.delete(tag);
         if (chip) chip.classList.remove("active");
@@ -3927,4 +4393,89 @@ function initHelpScrollSpy() {
     }, { rootMargin: "-10% 0px -70% 0px" });
 
     headingEls.forEach(el => observer.observe(el));
+}
+
+// ==========================================
+// HOST INVESTIGATION ("חקירת עמדה") ZIP UPLOAD & COLLECTOR INFO
+// ==========================================
+
+async function loadCollectorDownloadInfo() {
+    const hint = document.getElementById("collector-meta-hint");
+    const topBtn = document.getElementById("btn-download-collector-top");
+    const cardBtn = document.getElementById("btn-download-collector-card");
+    try {
+        const res = await fetch("/api/collector/info");
+        if (!res.ok) return;
+        const info = await res.json();
+        if (info.available) {
+            if (hint) {
+                hint.style.display = "block";
+                hint.textContent = `Pre-built Collector ready: ${info.filename} (${info.size_mb} MB) · SHA-256: ${info.sha256}`;
+            }
+        } else {
+            if (hint) {
+                hint.style.display = "block";
+                hint.textContent = "Collector .exe not built yet -- run python build_collector_exe.py on the build machine.";
+            }
+            [topBtn, cardBtn].forEach(b => { if (b) b.classList.add("disabled"); });
+        }
+    } catch (e) {
+        console.error("Load collector info error:", e);
+    }
+}
+
+async function uploadHostInvestigationZip() {
+    const fileInput = document.getElementById("host-zip-uploader");
+    const scopeEl = document.getElementById("host-zip-scope");
+    const contextEl = document.getElementById("host-zip-context");
+    const autoEl = document.getElementById("host-zip-autostart");
+    const btn = document.getElementById("btn-upload-host-zip");
+    const statusEl = document.getElementById("host-zip-status");
+
+    if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+        showToast("Please select a .zip host collection archive first.", "warning");
+        return;
+    }
+    const file = fileInput.files[0];
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+        showToast("Only .zip archives are supported for Host Investigation upload.", "warning");
+        return;
+    }
+
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("scope", scopeEl ? scopeEl.value : "ALL");
+    fd.append("context_text", contextEl ? contextEl.value.trim() : "");
+    fd.append("auto_start", autoEl && autoEl.checked ? "true" : "false");
+
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = `Uploading and safely extracting ${file.name} (${humanBytes(file.size)})...`;
+
+    try {
+        const res = await fetch("/api/investigation/upload-host-zip", {
+            method: "POST",
+            body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            const msg = data.error || "Failed to upload and extract host ZIP archive.";
+            if (statusEl) statusEl.textContent = `Error: ${msg}`;
+            showToast(msg, "error");
+            return;
+        }
+
+        const msg = `Created investigation ${data.staging_dir} (${data.extracted_count} files extracted).`
+            + (data.auto_started ? " AI Swarm analysis started!" : " Ready in Existing Staging Sessions.");
+        if (statusEl) statusEl.textContent = msg;
+        showToast(msg, "success");
+        fileInput.value = "";
+        if (typeof loadExistingInvestigations === "function") loadExistingInvestigations(true);
+        fetchStatus();
+    } catch (e) {
+        console.error("Host ZIP upload error:", e);
+        if (statusEl) statusEl.textContent = "Upload request failed.";
+        showToast("Host ZIP upload request failed.", "error");
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }

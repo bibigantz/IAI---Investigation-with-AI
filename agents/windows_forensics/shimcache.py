@@ -31,7 +31,10 @@ class ShimcacheAgent(BaseHITLAgent):
 
     async def process_task(self, staging_root: Path):
         meta_dir = staging_root / "Registry" / "metadata"
-        csvs = sorted(meta_dir.glob("*.csv")) if meta_dir.exists() else []
+        csvs = [
+            p for p in sorted(meta_dir.glob("*.csv"))
+            if not p.name.lower().endswith("_execution_artifacts.csv")
+        ] if meta_dir.exists() else []
 
         artifacts = []
         issues = []

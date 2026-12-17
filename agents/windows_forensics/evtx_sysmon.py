@@ -1,9 +1,10 @@
 import asyncio
+import collections
 import json
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from Evtx.Evtx import Evtx
 
@@ -34,6 +35,9 @@ ALLOWED_EVENTS: Dict[Tuple[str, int], str] = {
 }
 
 
+_MAX_EVTX_RECORD_XML_BYTES = 1_048_576  # 1 MiB per record XML cap
+
+
 def _strip_ns(tag: str) -> str:
     return tag.split("}", 1)[1] if "}" in tag else tag
 
@@ -44,22 +48,27 @@ def parse_evtx_file(
     max_events: int = 300,
 ) -> Tuple[List[CorrelatedSecurityEvent], Optional[str]]:
     """Stream one .evtx file record-by-record via python-evtx, keeping only
-    events matching the pre-filtered (Provider, EventID) allow-list.
+    the most recent events matching the pre-filtered (Provider, EventID) allow-list.
     Returns (events, error)."""
     allowed_events = allowed_events if allowed_events is not None else ALLOWED_EVENTS
-    events: List[CorrelatedSecurityEvent] = []
+    events_buf: Deque[CorrelatedSecurityEvent] = collections.deque(maxlen=max_events)
     # Individually corrupt/tampered records are skipped so one bad record
     # doesn't sink the whole file -- but counted, so the skip is visible.
     skipped_record_count = 0
-    capped = False
+    matched_count = 0
     try:
         with Evtx(str(evtx_path)) as log:
             for record in log.records():
-                if len(events) >= max_events:
-                    capped = True
-                    break
                 try:
-                    root = ET.fromstring(record.xml())
+                    xml_str = record.xml()
+                    if (
+                        len(xml_str.encode("utf-8", errors="ignore")) > _MAX_EVTX_RECORD_XML_BYTES
+                        or "<!doctype" in xml_str.lower()
+                        or "<!entity" in xml_str.lower()
+                    ):
+                        skipped_record_count += 1
+                        continue
+                    root = ET.fromstring(xml_str)
                 except Exception:
                     skipped_record_count += 1
                     continue
@@ -112,7 +121,8 @@ def parse_evtx_file(
                         elif value:
                             key_fields.setdefault("_data", []).append(value)
 
-                events.append(CorrelatedSecurityEvent(
+                matched_count += 1
+                events_buf.append(CorrelatedSecurityEvent(
                     event_id=event_id,
                     provider=provider,
                     time_created_utc=time_created,
@@ -126,7 +136,10 @@ def parse_evtx_file(
         error = str(e)
         if skipped_record_count:
             error += f" (additionally, {skipped_record_count} record(s) failed XML parsing before the file-level failure)"
-        return events, error
+        return list(events_buf), error
+
+    events = list(events_buf)
+    capped = matched_count > max_events
     if skipped_record_count:
         # Same event_id=-1 placeholder convention as the file-level
         # "Parse Error" entry -- excluded from Sigma evaluation and ignored
@@ -152,8 +165,8 @@ def parse_evtx_file(
             source_file=evtx_path.name,
             key_fields={
                 "warning": (
-                    f"Reached the {max_events}-matching-event cap while reading {evtx_path.name}; "
-                    f"this file may contain additional allow-listed events that were not processed."
+                    f"Matched {matched_count} allow-listed events in {evtx_path.name}; "
+                    f"retained the most recent {max_events} (per-file cap)."
                 ),
             },
         ))
@@ -244,23 +257,24 @@ class EvtxSysmonAgent(BaseHITLAgent):
                 key_fields={
                     "warning": (
                         f"{total_before_cap} allow-listed events were collected across all .evtx files; "
-                        f"only the earliest {max_total} are included below (global cap)."
+                        f"only the most recent {max_total} are included below (global cap)."
                     ),
                 },
             ))
-        return real_events[:max_total] + diagnostics
+        return real_events[-max_total:] + diagnostics
 
     async def process_task(self, staging_root: Path):
         events = self._load_allowed_events(staging_root)
 
         meta_dir = staging_root / "Logs" / "metadata"
+        # Fold in whatever EvtxECmd CSV metadata the collector already produced
+        # BEFORE writing our own correlated_events.csv so we never self-ingest.
+        existing_metadata = self._read_metadata_dir(meta_dir) if meta_dir.exists() else []
         if events:
             meta_dir.mkdir(parents=True, exist_ok=True)
             self.write_records_csv(events, meta_dir / "correlated_events.csv")
 
-        # Fold in whatever EvtxECmd CSV metadata the collector already produced,
-        # so the LLM also sees anything the tool-based parser surfaced.
-        existing_metadata = self._read_metadata_dir(meta_dir)
+        sigma_anomalies = _evaluate_sigma_rules(events)
 
         payload: Dict[str, Any] = {
             "category": "Logs",
@@ -273,32 +287,26 @@ class EvtxSysmonAgent(BaseHITLAgent):
             "correlated_events": [e.dict() for e in events],
             "metadata": existing_metadata,
         }
+        if sigma_anomalies:
+            payload["deterministic_findings"] = sigma_anomalies
         if not (staging_root / "Logs" / "raw").exists():
             payload["raw_inventory_note"] = "No Logs/raw/ folder present -- no .evtx files were collected."
 
         parsed_json_data = self._truncate_payload(json.dumps(payload, default=str))
-        response = await self.run_with_hitl(parsed_tool_data=parsed_json_data)
 
-        sigma_anomalies = _evaluate_sigma_rules(events)
         if sigma_anomalies:
-            # Compute the merged list once and assign that SAME list to both
-            # targets below. If response.ai_analysis and
-            # bridge.agent_states[...]["ai_analysis"] ever turn out to be the
-            # same underlying dict (pydantic's .dict()/model_dump() does not
-            # guarantee a deep copy of a plain Dict-typed field), doing two
-            # independent "existing + sigma_anomalies" computations would
-            # double-append; assigning one shared result avoids that either way.
-            existing = list(response.ai_analysis.get("anomalies_found") or [])
-            merged_anomalies = existing + sigma_anomalies
-            response.ai_analysis["anomalies_found"] = merged_anomalies
+            deterministic_analysis = {
+                "agent_name": self.agent_name,
+                "status": "Suspicious",
+                "anomalies_found": sigma_anomalies,
+                "summary": f"{len(sigma_anomalies)} Sigma rule match(es) detected across pre-filtered EVTX events.",
+            }
+            return await self.run_hybrid_with_hitl(
+                parsed_tool_data=parsed_json_data,
+                deterministic_analysis=deterministic_analysis,
+            )
 
-            from bridge.hitl_bridge import bridge
-            state = bridge.agent_states.get(self.agent_name)
-            if state and isinstance(state.get("ai_analysis"), dict):
-                state["ai_analysis"]["anomalies_found"] = merged_anomalies
-                bridge.save_snapshot(force=True)
-
-        return response
+        return await self.run_with_hitl(parsed_tool_data=parsed_json_data)
 
 
 if __name__ == "__main__":

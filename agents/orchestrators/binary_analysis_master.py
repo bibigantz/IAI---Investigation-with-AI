@@ -82,7 +82,13 @@ class BinaryAnalysisSubMaster:
             capa_result = await self.capability_mapper.process_task(staging_root, targets=targets, static_reports=static_reports)
             results[self.capability_mapper.agent_name] = capa_result
             for rel, maps in (capa_result.ai_analysis.get("_capabilities_by_file", {}) or {}).items():
-                capabilities[rel] = [MitreMapping(**m) for m in maps]
+                parsed_maps = []
+                for m in (maps or []):
+                    try:
+                        parsed_maps.append(MitreMapping(**m))
+                    except Exception:
+                        continue
+                capabilities[rel] = parsed_maps
         except Exception as e:
             errors[self.capability_mapper.agent_name] = str(e)
             _log(self.master_name, f"Capability mapping failed: {e}", "ERROR")
@@ -146,9 +152,15 @@ class BinaryAnalysisSubMaster:
             if result is None:
                 continue
             report["detailed_agent_reports"].append(result.dict())
-            for a in result.ai_analysis.get("anomalies_found", []) or []:
+            ai_analysis = result.ai_analysis if isinstance(result.ai_analysis, dict) else {}
+            anomalies = ai_analysis.get("anomalies_found", [])
+            if not isinstance(anomalies, list):
+                anomalies = []
+            for a in anomalies:
+                if not isinstance(a, dict):
+                    continue
                 report["total_anomalies_flagged"] += 1
-                if isinstance(a, dict) and str(a.get("severity", "")).upper() in ("HIGH", "CRITICAL"):
+                if str(a.get("severity") or "").upper() in ("HIGH", "CRITICAL"):
                     report["critical_findings"].append({"agent": name, "finding": a})
         try:
             with open(staging_root / "Binary_Analysis_Report.json", "w", encoding="utf-8") as f:

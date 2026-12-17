@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Request Access &middot; IAI</title>
+    <script>(function(){try{document.documentElement.setAttribute("data-theme", localStorage.getItem("iai_theme") || "dark");}catch(e){}})();</script>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="auth-page">
+        <div class="auth-card">
+            <div class="brand-logo" style="margin: 0 auto var(--sp-4);">IAI</div>
+            <h1 class="auth-title">Request Access</h1>
+            <p class="auth-sub">Register a new account. The administrator must approve your request before you can sign in.</p>
+
+            {% if error %}
+            <div class="auth-error">{{ error }}</div>
+            {% endif %}
+
+            {% if success %}
+            <div class="callout callout-info" style="margin-bottom: var(--sp-4);">{{ success }}</div>
+            <a href="/login" class="btn btn-primary btn-block btn-lg" style="text-align:center; display:block;">Back to Sign in</a>
+            {% else %}
+            <form method="post" class="auth-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="form-group">
+                    <label class="form-label">Username (3-32 chars: letters, numbers, . _ -)</label>
+                    <input type="text" name="username" class="form-input" autofocus required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Password (min. 8 characters)</label>
+                    <input type="password" name="password" class="form-input" required minlength="8" autocomplete="new-password">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Confirm Password</label>
+                    <input type="password" name="confirm_password" class="form-input" required minlength="8" autocomplete="new-password">
+                </div>
+                <button type="submit" class="btn btn-primary btn-block btn-lg">Submit Registration</button>
+            </form>
+            <p class="auth-hint" style="margin-top: var(--sp-4);">Already have an approved account? <a href="/login">Sign in</a></p>
+            {% endif %}
+        </div>
+    </div>
+</body>
+</html>

@@ -95,11 +95,22 @@ class FileAnalysisMaster:
         staging_root = locate_staging_directory(search_root=search_root, explicit_path=staging_dir)
         _mark(self.master_name, "GREEN")
         errors: Dict[str, str] = {}
+        direct_errors: Dict[str, str] = {}
+        stage0_failed = False
 
         # ---- Stage 0 ----
-        intake_result = await self.intake.process_task(staging_root)
-        manifest = fc.load_intake_manifest(staging_root) or FileIntakeManifest(
-            staging_root=str(staging_root), timestamp=datetime.now().isoformat())
+        intake_result = None
+        try:
+            intake_result = await self.intake.process_task(staging_root)
+            manifest = fc.load_intake_manifest(staging_root) or FileIntakeManifest(
+                staging_root=str(staging_root), timestamp=datetime.now().isoformat())
+        except Exception as e:
+            stage0_failed = True
+            errors[self.intake.agent_name] = str(e)
+            direct_errors[self.intake.agent_name] = str(e)
+            _mark(self.master_name, "RED")
+            _log(self.master_name, f"Stage 0 (File Intake) failed: {e}", "ERROR")
+            manifest = FileIntakeManifest(staging_root=str(staging_root), timestamp=datetime.now().isoformat())
 
         # ---- Stage 1 ----
         binary_targets = fc.targets_for(manifest, route="binary")
@@ -111,11 +122,14 @@ class FileAnalysisMaster:
             return_exceptions=True,
         )
 
-        agent_results: Dict[str, Any] = {self.intake.agent_name: intake_result}
+        agent_results: Dict[str, Any] = {}
+        if intake_result is not None:
+            agent_results[self.intake.agent_name] = intake_result
         binary_report = document_report = None
         binary_ctx: Dict[str, Any] = {"static_reports": {}, "capabilities": {}, "re_skipped_reason": None}
         if isinstance(binary_out, Exception):
             errors[self.binary_master.master_name] = str(binary_out)
+            direct_errors[self.binary_master.master_name] = str(binary_out)
             _log(self.master_name, f"Binary Analysis sub-master failed: {binary_out}", "ERROR")
         else:
             binary_report, binary_ctx = binary_out
@@ -123,6 +137,7 @@ class FileAnalysisMaster:
             errors.update(binary_ctx["errors"])
         if isinstance(document_out, Exception):
             errors[self.document_master.master_name] = str(document_out)
+            direct_errors[self.document_master.master_name] = str(document_out)
             _log(self.master_name, f"Document & Script sub-master failed: {document_out}", "ERROR")
         else:
             document_report, doc_ctx = document_out
@@ -130,6 +145,7 @@ class FileAnalysisMaster:
             errors.update(doc_ctx["errors"])
         if isinstance(yara_out, Exception):
             errors[self.yara.agent_name] = str(yara_out)
+            direct_errors[self.yara.agent_name] = str(yara_out)
         else:
             agent_results[self.yara.agent_name] = yara_out
 
@@ -141,23 +157,30 @@ class FileAnalysisMaster:
                 static_reports=binary_ctx.get("static_reports"), capabilities=binary_ctx.get("capabilities"))
         except Exception as e:
             errors[self.verdict.agent_name] = str(e)
+            direct_errors[self.verdict.agent_name] = str(e)
             _log(self.master_name, f"Verdict correlation failed: {e}", "ERROR")
 
         report = self._compile_master_report(
             staging_root, manifest, agent_results, intake_result, yara_out, verdict_result,
-            binary_report, document_report, binary_ctx, errors)
-        _mark(self.master_name, "BLUE")
+            binary_report, document_report, binary_ctx, errors, direct_errors)
+        if not stage0_failed:
+            _mark(self.master_name, "BLUE")
         return report
 
     def _compile_master_report(self, staging_root: Path, manifest: FileIntakeManifest, agent_results: Dict[str, Any],
                                intake_result, yara_out, verdict_result, binary_report, document_report,
-                               binary_ctx: Dict[str, Any], errors: Dict[str, str]) -> dict:
+                               binary_ctx: Dict[str, Any], errors: Dict[str, str],
+                               direct_errors: Optional[Dict[str, str]] = None) -> dict:
         def analysis(name: str) -> Dict[str, Any]:
             r = agent_results.get(name)
-            return r.ai_analysis if r is not None and not isinstance(r, Exception) else {}
+            return r.ai_analysis if r is not None and not isinstance(r, Exception) and isinstance(r.ai_analysis, dict) else {}
 
         # Each child response appears exactly once in this list (see module docstring).
-        detailed: List[Dict[str, Any]] = [intake_result.dict()]
+        # Sub-master child errors are already recorded inside binary_report / document_report,
+        # so only direct_errors are appended here to avoid duplicating them.
+        detailed: List[Dict[str, Any]] = []
+        if intake_result is not None:
+            detailed.append(intake_result.dict())
         if binary_report is not None:
             detailed.append({"source": self.binary_master.master_name, "report": binary_report})
         if document_report is not None:
@@ -166,17 +189,21 @@ class FileAnalysisMaster:
             detailed.append(yara_out.dict())
         if verdict_result is not None:
             detailed.append(verdict_result.dict())
-        for name, err in errors.items():
+        for name, err in (direct_errors if direct_errors is not None else errors).items():
             detailed.append({"agent_name": name, "status": "ERROR", "error": err})
 
         all_anomalies = []
         for name, r in list(agent_results.items()) + [(self.verdict.agent_name, verdict_result)]:
             if r is None or isinstance(r, Exception):
                 continue
-            for a in r.ai_analysis.get("anomalies_found", []) or []:
+            ai_analysis = r.ai_analysis if isinstance(r.ai_analysis, dict) else {}
+            raw_anoms = ai_analysis.get("anomalies_found", [])
+            if not isinstance(raw_anoms, list):
+                continue
+            for a in raw_anoms:
                 if isinstance(a, dict):
                     all_anomalies.append((name, a))
-        critical = [{"agent": n, "finding": a} for n, a in all_anomalies if str(a.get("severity", "")).upper() in ("HIGH", "CRITICAL")]
+        critical = [{"agent": n, "finding": a} for n, a in all_anomalies if str(a.get("severity") or "").upper() in ("HIGH", "CRITICAL")]
 
         verdicts = _typed((verdict_result.ai_analysis.get("_file_verdicts") if verdict_result else []), FileVerdict)
         aggregated = ExtractedIOCSet(**(verdict_result.ai_analysis.get("_aggregated_iocs") or {})) if verdict_result else ExtractedIOCSet()

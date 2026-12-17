@@ -1,23 +1,100 @@
 import asyncio
+import ctypes
+import ipaddress
 import os
+import platform
+import shutil
+import sqlite3
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
-from flask import render_template, jsonify, request
+from urllib.parse import urlparse
+from flask import render_template, jsonify, request, redirect, Response, send_file
 from werkzeug.security import generate_password_hash
 
 from bridge.hitl_bridge import bridge
 from core import exclusion_engine, yara_engine, retention, sigma_engine
 from web.auth import current_user
-from db.database import get_session
+from db.database import get_session, get_project_root, DB_PATH
 from db.models import (
-    ExclusionRule, User, LlmProviderConfig, YaraRule, SigmaRule, RetentionPolicy, AuditLogEntry,
+    ExclusionRule, User, LlmProviderConfig, YaraRule, SigmaRule, RetentionPolicy,
+    AuditLogEntry, EnrichmentJob,
 )
 
-MANAGEMENT_TABS = ["exclusions", "yara-sigma", "baselines", "llm", "retention", "access"]
+MANAGEMENT_TABS = [
+    "overview",
+    "logs",
+    "access",
+    "exclusions",
+    "yara-sigma",
+    "baselines",
+    "llm",
+    "retention",
+]
+
+
+def _validate_llm_url(url: str):
+    """Validate LLM base_url: require http/https and block cloud metadata
+    link-local addresses (169.254.0.0/16)."""
+    if not url or not isinstance(url, str):
+        return "base_url is required."
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return "base_url must be a valid http:// or https:// URL."
+    host = parsed.hostname.strip().lower()
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_multicast:
+            return "Link-local / metadata IP addresses are not permitted."
+    except ValueError:
+        pass
+    return None
+
+
+def _get_memory_stats():
+    """Return system RAM stats without requiring psutil (Windows ctypes
+    GlobalMemoryStatusEx with graceful fallback)."""
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        return {
+            "total_bytes": vm.total,
+            "used_bytes": vm.used,
+            "percent": round(vm.percent, 1),
+        }
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                used = stat.ullTotalPhys - stat.ullAvailPhys
+                return {
+                    "total_bytes": int(stat.ullTotalPhys),
+                    "used_bytes": int(used),
+                    "percent": float(stat.dwMemoryLoad),
+                }
+        except Exception:
+            pass
+    return {"total_bytes": 0, "used_bytes": 0, "percent": 0.0}
 
 
 def register_management_routes(app):
-    PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    PROJECT_ROOT = app.config.get("PROJECT_ROOT") or get_project_root()
 
     # ==========================================================================
     # PAGE ROUTES
@@ -25,14 +102,208 @@ def register_management_routes(app):
 
     @app.route("/management")
     def management_default():
-        from flask import redirect
-        return redirect("/management/exclusions")
+        return redirect("/management/overview")
 
     @app.route("/management/<tab>")
     def management_page(tab):
         if tab not in MANAGEMENT_TABS:
-            tab = "exclusions"
+            tab = "overview"
         return render_template("management.html", active_tab=tab)
+
+    # ==========================================================================
+    # SERVER STATUS, OPERATIONAL CONTROLS & LIVE LOGS VIEWER
+    # ==========================================================================
+
+    @app.route("/api/management/server-status", methods=["GET"])
+    def management_server_status():
+        start_time = app.config.get("SERVER_START_TIME", time.time())
+        uptime_seconds = max(0, int(time.time() - start_time))
+        disk = shutil.disk_usage(PROJECT_ROOT)
+        mem = _get_memory_stats()
+        db_size = os.path.getsize(DB_PATH) if os.path.isfile(DB_PATH) else 0
+
+        upload_dir = app.config.get("UPLOAD_FOLDER", os.path.join(PROJECT_ROOT, "uploads"))
+        upload_count = 0
+        upload_bytes = 0
+        if os.path.isdir(upload_dir):
+            for root_dir, _dirs, files in os.walk(upload_dir):
+                for fname in files:
+                    upload_count += 1
+                    try:
+                        upload_bytes += os.path.getsize(os.path.join(root_dir, fname))
+                    except OSError:
+                        pass
+
+        with get_session() as session:
+            users = session.query(User).all()
+            user_counts = {
+                "total": len(users),
+                "pending": sum(1 for u in users if u.approval_status == "pending"),
+                "approved": sum(1 for u in users if u.approval_status == "approved"),
+                "disabled": sum(1 for u in users if u.approval_status == "disabled"),
+                "rejected": sum(1 for u in users if u.approval_status == "rejected"),
+            }
+            llm_row = session.get(LlmProviderConfig, 1)
+            llm_summary = {
+                "provider_label": llm_row.provider_label if llm_row else "Unconfigured",
+                "base_url": llm_row.base_url if llm_row else "",
+                "model_name": llm_row.model_name if llm_row else "",
+                "api_key_set": bool(llm_row and llm_row.api_key and llm_row.api_key != "replace-with-your-openwebui-api-key"),
+            }
+            active_jobs = session.query(EnrichmentJob).filter(
+                EnrichmentJob.status.in_(["queued", "running"])
+            ).count()
+
+        investigations = bridge.get_existing_investigations(search_root=PROJECT_ROOT)
+        return jsonify({
+            "version": app.config.get("APP_VERSION", "2.0.0-offline"),
+            "uptime_seconds": uptime_seconds,
+            "python_version": platform.python_version(),
+            "platform": f"{platform.system()} {platform.release()}",
+            "pid": os.getpid(),
+            "active_threads": threading.active_count(),
+            "maintenance_mode": bool(app.config.get("MAINTENANCE_MODE", False)),
+            "pipeline_status": bridge.pipeline_status,
+            "execution_mode": bridge.execution_mode,
+            "active_investigation_id": bridge.active_investigation_id,
+            "pending_hitl": len(bridge.pending_approvals),
+            "active_enrichment_jobs": active_jobs,
+            "investigations_count": len(investigations),
+            "log_entries_count": len(bridge.logs),
+            "users": user_counts,
+            "llm": llm_summary,
+            "storage": {
+                "disk_total_bytes": disk.total,
+                "disk_used_bytes": disk.used,
+                "disk_free_bytes": disk.free,
+                "disk_percent": round((disk.used / disk.total) * 100, 1) if disk.total else 0.0,
+                "db_bytes": db_size,
+                "uploads_count": upload_count,
+                "uploads_bytes": upload_bytes,
+            },
+            "memory": mem,
+        })
+
+    @app.route("/api/management/operations/maintenance", methods=["POST"])
+    def toggle_maintenance_mode():
+        data = request.get_json(silent=True) or {}
+        enabled = bool(data.get("enabled", False))
+        app.config["MAINTENANCE_MODE"] = enabled
+        state_str = "ENABLED" if enabled else "DISABLED"
+        bridge.log_event("MANAGEMENT", f"Maintenance mode {state_str} by {current_user()['username']}", level="WARN")
+        return jsonify({"success": True, "maintenance_mode": enabled})
+
+    @app.route("/api/management/operations/reset-pipeline", methods=["POST"])
+    def force_reset_pipeline():
+        if hasattr(bridge, "cancel_event"):
+            bridge.cancel_event.set()
+        bridge.save_snapshot(force=True)
+        bridge.pipeline_status = "IDLE"
+        bridge.active_investigation_id = None
+        bridge.set_pause_state(False, announce=False)
+        bridge.reset_state()
+        bridge.log_event("MANAGEMENT", f"Pipeline force-reset to IDLE by {current_user()['username']}", level="WARN")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/operations/clear-uploads", methods=["POST"])
+    def clear_temp_uploads():
+        upload_dir = app.config.get("UPLOAD_FOLDER", os.path.join(PROJECT_ROOT, "uploads"))
+        removed = 0
+        if os.path.isdir(upload_dir):
+            for entry in os.listdir(upload_dir):
+                full = os.path.join(upload_dir, entry)
+                try:
+                    if os.path.isdir(full) and not os.path.islink(full):
+                        shutil.rmtree(full)
+                    else:
+                        os.remove(full)
+                    removed += 1
+                except OSError:
+                    pass
+        bridge.log_event("MANAGEMENT", f"Cleared {removed} temporary upload item(s) by {current_user()['username']}", level="INFO")
+        return jsonify({"success": True, "removed": removed})
+
+    @app.route("/api/management/operations/backup-db", methods=["GET"])
+    def download_db_backup():
+        """Create a consistent SQLite online backup and stream it to the admin."""
+        if not os.path.isfile(DB_PATH):
+            return jsonify({"success": False, "error": "Database file not found"}), 404
+        fd, tmp_path = tempfile.mkstemp(prefix="iai_backup_", suffix=".db")
+        os.close(fd)
+        try:
+            src_conn = sqlite3.connect(DB_PATH)
+            dst_conn = sqlite3.connect(tmp_path)
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+                src_conn.close()
+            with open(tmp_path, "rb") as f:
+                data = f.read()
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        bridge.log_event("MANAGEMENT", f"Database backup downloaded by {current_user()['username']}", level="INFO")
+        return Response(
+            data,
+            mimetype="application/octet-stream",
+            headers={"Content-Disposition": f"attachment; filename=iai_backup_{stamp}.db"},
+        )
+
+    @app.route("/api/management/logs", methods=["GET"])
+    def management_logs():
+        level_filter = (request.args.get("level") or "").strip().upper()
+        source_filter = (request.args.get("source") or "").strip().upper()
+        query = (request.args.get("q") or "").strip().lower()
+        try:
+            limit = max(1, min(int(request.args.get("limit", 500)), 2000))
+        except (TypeError, ValueError):
+            limit = 500
+
+        logs_snapshot = list(bridge.logs)
+        sources = sorted({str(e.get("source", "")) for e in logs_snapshot if e.get("source")})
+        filtered = []
+        for entry in logs_snapshot:
+            if level_filter and str(entry.get("level", "")).upper() != level_filter:
+                continue
+            if source_filter and str(entry.get("source", "")).upper() != source_filter:
+                continue
+            if query:
+                hay = f"{entry.get('source', '')} {entry.get('level', '')} {entry.get('message', '')}".lower()
+                if query not in hay:
+                    continue
+            filtered.append(entry)
+        return jsonify({
+            "logs": filtered[-limit:],
+            "total": len(logs_snapshot),
+            "filtered_total": len(filtered),
+            "sources": sources,
+        })
+
+    @app.route("/api/management/logs/clear", methods=["POST"])
+    def management_clear_logs():
+        if hasattr(bridge, "clear_logs"):
+            bridge.clear_logs()
+        else:
+            bridge.logs = []
+        bridge.log_event("MANAGEMENT", f"Live log buffer cleared by {current_user()['username']}", level="WARN")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/logs/download", methods=["GET"])
+    def management_download_logs():
+        lines = [
+            f"[{e.get('timestamp', '')}] [{e.get('level', 'INFO')}] [{e.get('source', 'SYSTEM')}] {e.get('message', '')}"
+            for e in list(bridge.logs)
+        ]
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        return Response(
+            "\n".join(lines) + "\n",
+            mimetype="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=iai_server_logs_{stamp}.log"},
+        )
 
     # ==========================================================================
     # EXCLUSION RULES
@@ -46,12 +317,18 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions", methods=["POST"])
     def create_exclusion_rule():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         rule_type = data.get("rule_type")
         pattern_value = (data.get("pattern_value") or "").strip()
+        pattern_mode = data.get("pattern_mode", "exact")
         description_reason = (data.get("description_reason") or "").strip()
         if not rule_type or not pattern_value or not description_reason:
             return jsonify({"success": False, "error": "rule_type, pattern_value, and description_reason are required"}), 400
+        if rule_type == "ip" and pattern_mode == "cidr":
+            try:
+                ipaddress.ip_network(pattern_value, strict=False)
+            except ValueError:
+                return jsonify({"success": False, "error": f"Invalid CIDR network: {pattern_value}"}), 400
 
         rule_id = exclusion_engine.new_rule_id()
         with get_session() as session:
@@ -59,7 +336,7 @@ def register_management_routes(app):
                 rule_id=rule_id,
                 rule_type=rule_type,
                 pattern_value=pattern_value,
-                pattern_mode=data.get("pattern_mode", "exact"),
+                pattern_mode=pattern_mode,
                 matching_action=data.get("matching_action", "mark_excluded"),
                 description_reason=description_reason,
                 source_agent_filter=data.get("source_agent_filter") or None,
@@ -75,7 +352,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/<rule_id>", methods=["PATCH"])
     def update_exclusion_rule(rule_id):
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         with get_session() as session:
             row = session.get(ExclusionRule, rule_id)
             if not row:
@@ -101,7 +378,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/test", methods=["POST"])
     def test_exclusion_rule():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         try:
             result = exclusion_engine.test_rule(
                 data.get("rule_type"), data.get("pattern_value", ""),
@@ -122,9 +399,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/import-baseline", methods=["POST"])
     def import_baseline_hashes():
-        """Bulk-create file_hash exclusion rules from a golden-image hash list
-        (one hash per line, or a hash_manifest.csv-shaped list of hash strings)."""
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         hashes = data.get("hashes") or []
         reason = (data.get("description_reason") or "Golden-image baseline import").strip()
         clean_hashes = sorted({h.strip() for h in hashes if h and h.strip()})
@@ -154,6 +429,10 @@ def register_management_routes(app):
     def get_llm_config():
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
+            if row is None:
+                row = LlmProviderConfig(id=1)
+                session.add(row)
+                session.flush()
             return jsonify({
                 "provider_label": row.provider_label, "base_url": row.base_url,
                 "api_key_set": bool(row.api_key), "model_name": row.model_name,
@@ -162,17 +441,26 @@ def register_management_routes(app):
 
     @app.route("/api/management/llm-config", methods=["POST"])
     def update_llm_config():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
+        if "base_url" in data:
+            url_err = _validate_llm_url(data.get("base_url"))
+            if url_err:
+                return jsonify({"success": False, "error": url_err}), 400
         context_limit = None
         if "context_limit" in data:
             try:
                 context_limit = int(data["context_limit"])
+                if context_limit < 1000 or context_limit > 2_000_000:
+                    return jsonify({"success": False, "error": "context_limit must be between 1,000 and 2,000,000"}), 400
             except (TypeError, ValueError):
                 return jsonify({"success": False, "error": "context_limit must be an integer"}), 400
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
+            if row is None:
+                row = LlmProviderConfig(id=1)
+                session.add(row)
             row.provider_label = data.get("provider_label", row.provider_label)
-            row.base_url = data.get("base_url", row.base_url)
+            row.base_url = (data.get("base_url") or row.base_url).strip()
             if data.get("api_key"):
                 row.api_key = data["api_key"]
             row.model_name = data.get("model_name", row.model_name)
@@ -184,21 +472,34 @@ def register_management_routes(app):
 
     @app.route("/api/management/llm-config/test", methods=["POST"])
     def test_llm_config():
-        """Sends one minimal real chat completion request to the configured
-        (or not-yet-saved candidate, if provided) endpoint -- so an admin can
-        verify an offline LLM provider is actually reachable before, or
-        after, saving, rather than discovering a broken endpoint only when
-        an agent run fails partway through an investigation."""
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
-            base_url = data.get("base_url") or row.base_url
-            api_key = data.get("api_key") or row.api_key
-            model_name = data.get("model_name") or row.model_name
+            saved_url = row.base_url if row else ""
+            saved_key = row.api_key if row else ""
+            saved_model = row.model_name if row else ""
+
+        candidate_url = (data.get("base_url") or saved_url or "").strip()
+        url_err = _validate_llm_url(candidate_url)
+        if url_err:
+            return jsonify({"success": False, "error": url_err}), 400
+
+        # Never forward the stored API key to a different (unsaved) base_url.
+        if data.get("api_key"):
+            api_key = data["api_key"]
+        elif candidate_url == (saved_url or "").strip():
+            api_key = saved_key
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Provide an API key when testing a different Base URL (stored keys are never forwarded to unsaved endpoints).",
+            }), 400
+
+        model_name = data.get("model_name") or saved_model
 
         async def _probe():
             from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client = AsyncOpenAI(api_key=api_key, base_url=candidate_url)
             response = await asyncio.wait_for(
                 client.chat.completions.create(
                     model=model_name,
@@ -216,7 +517,7 @@ def register_management_routes(app):
         except asyncio.TimeoutError:
             return jsonify({"success": False, "error": "Timed out after 15s -- endpoint unreachable or model too slow to respond."}), 502
         except Exception as e:
-            return jsonify({"success": False, "error": str(e)}), 502
+            return jsonify({"success": False, "error": f"LLM probe failed: {type(e).__name__}"}), 502
 
     # ==========================================================================
     # YARA RULES
@@ -235,7 +536,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-rules", methods=["POST"])
     def create_yara_rule():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         name = (data.get("name") or "").strip()
         rule_text = data.get("rule_text") or ""
         if not name or not rule_text.strip():
@@ -255,7 +556,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-rules/<rule_id>", methods=["PATCH"])
     def update_yara_rule(rule_id):
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         with get_session() as session:
             row = session.get(YaraRule, rule_id)
             if not row:
@@ -269,7 +570,7 @@ def register_management_routes(app):
             if "name" in data:
                 row.name = data["name"]
             if "is_active" in data:
-                row.is_active = data["is_active"]
+                row.is_active = bool(data["is_active"])
         yara_engine.invalidate()
         return jsonify({"success": True})
 
@@ -284,9 +585,7 @@ def register_management_routes(app):
         return jsonify({"success": True})
 
     # ==========================================================================
-    # SIGMA RULES -- executed against EVTX_Sysmon_Correlator's pre-filtered
-    # events on every run (core/sigma_engine.py). See that module's docstring
-    # for exactly which subset of the Sigma spec is supported.
+    # SIGMA RULES
     # ==========================================================================
 
     @app.route("/api/management/sigma-rules", methods=["GET"])
@@ -301,7 +600,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules", methods=["POST"])
     def create_sigma_rule():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         name = (data.get("name") or "").strip()
         rule_yaml = data.get("rule_yaml") or ""
         if not name or not rule_yaml.strip():
@@ -325,7 +624,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules/<rule_id>", methods=["PATCH"])
     def update_sigma_rule(rule_id):
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         with get_session() as session:
             row = session.get(SigmaRule, rule_id)
             if not row:
@@ -340,7 +639,7 @@ def register_management_routes(app):
                     return jsonify({"success": False, "error": "Rule YAML must have a top-level 'detection' block."}), 400
                 row.rule_yaml = data["rule_yaml"]
             if "is_active" in data:
-                row.is_active = data["is_active"]
+                row.is_active = bool(data["is_active"])
             if "name" in data:
                 row.name = data["name"]
         sigma_engine.invalidate()
@@ -358,7 +657,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules/test", methods=["POST"])
     def test_sigma_rule():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         rule_yaml = data.get("rule_yaml") or ""
         sample_fields = data.get("sample_fields") or {}
         try:
@@ -393,14 +692,31 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/policies", methods=["POST"])
     def set_retention_policy():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         category = data.get("category")
         if category not in retention.CATEGORIES:
             return jsonify({"success": False, "error": "Invalid category"}), 400
+        max_age = data.get("max_age_days")
+        max_gb = data.get("max_total_gb")
+        if max_age is not None:
+            try:
+                max_age = int(max_age)
+                if max_age < 1:
+                    return jsonify({"success": False, "error": "max_age_days must be >= 1"}), 400
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "max_age_days must be an integer"}), 400
+        if max_gb is not None:
+            try:
+                max_gb = float(max_gb)
+                if max_gb <= 0:
+                    return jsonify({"success": False, "error": "max_total_gb must be > 0"}), 400
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "max_total_gb must be a number"}), 400
+
         with get_session() as session:
             row = session.get(RetentionPolicy, category) or RetentionPolicy(category=category)
-            row.max_age_days = data.get("max_age_days")
-            row.max_total_gb = data.get("max_total_gb")
+            row.max_age_days = max_age
+            row.max_total_gb = max_gb
             row.auto_archive_enabled = bool(data.get("auto_archive_enabled", False))
             row.updated_at = datetime.now(timezone.utc).isoformat()
             session.merge(row)
@@ -408,7 +724,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/sweep-preview", methods=["POST"])
     def retention_sweep_preview():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         category = data.get("category")
         if category not in retention.CATEGORIES:
             return jsonify({"success": False, "error": "Invalid category"}), 400
@@ -421,7 +737,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/sweep-execute", methods=["POST"])
     def retention_sweep_execute():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         paths = data.get("paths") or []
         if not paths:
             return jsonify({"success": False, "error": "No paths provided"}), 400
@@ -431,12 +747,15 @@ def register_management_routes(app):
         return jsonify({"success": True, **result})
 
     # ==========================================================================
-    # AUDIT LOG + USER MANAGEMENT
+    # AUDIT LOG + USER ACCESS MANAGEMENT (Single-Admin + Approval Workflow)
     # ==========================================================================
 
     @app.route("/api/management/audit-log", methods=["GET"])
     def global_audit_log():
-        limit = min(int(request.args.get("limit", 200)), 1000)
+        try:
+            limit = max(1, min(int(request.args.get("limit", 200)), 1000))
+        except (TypeError, ValueError):
+            limit = 200
         with get_session() as session:
             finding_entries = [
                 {"timestamp": r.timestamp, "actor": r.actor, "action": r.action, "reason": r.reason,
@@ -446,7 +765,7 @@ def register_management_routes(app):
         pipeline_entries = [
             {"timestamp": e["timestamp"], "actor": e["source"], "action": e["level"], "reason": e["message"],
              "source": "pipeline", "context": None}
-            for e in bridge.logs[-limit:]
+            for e in list(bridge.logs)[-limit:]
         ]
         combined = sorted(finding_entries + pipeline_entries, key=lambda e: e["timestamp"], reverse=True)
         return jsonify({"entries": combined[:limit]})
@@ -456,31 +775,117 @@ def register_management_routes(app):
         with get_session() as session:
             rows = session.query(User).order_by(User.created_at.asc()).all()
             return jsonify({"users": [
-                {"id": r.id, "username": r.username, "role": r.role, "created_at": r.created_at,
-                 "must_change_password": r.must_change_password}
+                {
+                    "id": r.id,
+                    "username": r.username,
+                    "role": r.role,
+                    "approval_status": r.approval_status,
+                    "created_at": r.created_at,
+                    "approved_by": r.approved_by,
+                    "approved_at": r.approved_at,
+                    "last_login_at": r.last_login_at,
+                    "must_change_password": r.must_change_password,
+                }
                 for r in rows
             ]})
 
     @app.route("/api/management/users", methods=["POST"])
     def create_user():
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         username = (data.get("username") or "").strip()
         password = data.get("password") or ""
         role = data.get("role", "analyst")
-        if not username or len(password) < 8 or role not in ("admin", "analyst", "viewer"):
-            return jsonify({"success": False, "error": "username, an 8+ char password, and a valid role are required"}), 400
+        # Single-ADMIN invariant: admin-created users can only be analyst or viewer.
+        if role == "admin":
+            return jsonify({"success": False, "error": "Only a single ADMIN account is permitted in this platform."}), 400
+        if not username or len(password) < 8 or role not in ("analyst", "viewer"):
+            return jsonify({"success": False, "error": "username, an 8+ char password, and a valid role (analyst/viewer) are required"}), 400
+        now = datetime.now(timezone.utc).isoformat()
+        admin_name = current_user()["username"]
         with get_session() as session:
             if session.query(User).filter(User.username == username).first():
                 return jsonify({"success": False, "error": "Username already exists"}), 400
             session.add(User(
-                username=username, password_hash=generate_password_hash(password), role=role,
-                created_at=datetime.now(timezone.utc).isoformat(), must_change_password=True,
+                username=username,
+                password_hash=generate_password_hash(password),
+                role=role,
+                approval_status="approved",
+                session_version=1,
+                created_at=now,
+                approved_by=admin_name,
+                approved_at=now,
+                must_change_password=True,
             ))
+        bridge.log_event("AUTH", f"User '{username}' ({role}) created and approved by {admin_name}", level="INFO")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/users/<int:user_id>/approve", methods=["POST"])
+    def approve_user(user_id):
+        data = request.get_json(silent=True) or {}
+        role = data.get("role")
+        if role is not None and role not in ("analyst", "viewer"):
+            return jsonify({"success": False, "error": "Role must be 'analyst' or 'viewer'"}), 400
+        admin_name = current_user()["username"]
+        with get_session() as session:
+            row = session.get(User, user_id)
+            if not row:
+                return jsonify({"success": False, "error": "User not found"}), 404
+            row.approval_status = "approved"
+            if role and row.role != "admin":
+                row.role = role
+            row.approved_by = admin_name
+            row.approved_at = datetime.now(timezone.utc).isoformat()
+            uname = row.username
+        bridge.log_event("AUTH", f"User '{uname}' approved by {admin_name}", level="INFO")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/users/<int:user_id>/reject", methods=["POST"])
+    def reject_user(user_id):
+        admin_name = current_user()["username"]
+        with get_session() as session:
+            row = session.get(User, user_id)
+            if not row:
+                return jsonify({"success": False, "error": "User not found"}), 404
+            if row.role == "admin":
+                return jsonify({"success": False, "error": "Cannot reject the administrator account"}), 400
+            row.approval_status = "rejected"
+            row.session_version = (row.session_version or 1) + 1
+            uname = row.username
+        bridge.log_event("AUTH", f"User registration '{uname}' rejected by {admin_name}", level="WARN")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/users/<int:user_id>/disable", methods=["POST"])
+    def disable_user(user_id):
+        admin_name = current_user()["username"]
+        with get_session() as session:
+            row = session.get(User, user_id)
+            if not row:
+                return jsonify({"success": False, "error": "User not found"}), 404
+            if row.role == "admin" or row.id == current_user()["id"]:
+                return jsonify({"success": False, "error": "Cannot disable the administrator account"}), 400
+            row.approval_status = "disabled"
+            row.session_version = (row.session_version or 1) + 1
+            uname = row.username
+        bridge.log_event("AUTH", f"User '{uname}' disabled (access revoked) by {admin_name}", level="WARN")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/users/<int:user_id>/enable", methods=["POST"])
+    def enable_user(user_id):
+        admin_name = current_user()["username"]
+        with get_session() as session:
+            row = session.get(User, user_id)
+            if not row:
+                return jsonify({"success": False, "error": "User not found"}), 404
+            row.approval_status = "approved"
+            row.approved_by = admin_name
+            row.approved_at = datetime.now(timezone.utc).isoformat()
+            uname = row.username
+        bridge.log_event("AUTH", f"User '{uname}' re-enabled by {admin_name}", level="INFO")
         return jsonify({"success": True})
 
     @app.route("/api/management/users/<int:user_id>", methods=["PATCH"])
     def update_user(user_id):
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         reset_password = data.get("reset_password")
         if reset_password and (not isinstance(reset_password, str) or len(reset_password) < 8):
             return jsonify({"success": False, "error": "Reset password must be at least 8 characters"}), 400
@@ -488,11 +893,20 @@ def register_management_routes(app):
             row = session.get(User, user_id)
             if not row:
                 return jsonify({"success": False, "error": "User not found"}), 404
-            if "role" in data and data["role"] in ("admin", "analyst", "viewer"):
-                row.role = data["role"]
+            if "role" in data:
+                new_role = data["role"]
+                if row.role == "admin" and new_role != "admin":
+                    return jsonify({"success": False, "error": "Cannot demote the single administrator account"}), 400
+                if row.role != "admin" and new_role == "admin":
+                    return jsonify({"success": False, "error": "Only a single ADMIN account is permitted"}), 400
+                if new_role in ("analyst", "viewer"):
+                    row.role = new_role
             if reset_password:
                 row.password_hash = generate_password_hash(reset_password)
                 row.must_change_password = True
+                row.session_version = (row.session_version or 1) + 1
+            uname = row.username
+        bridge.log_event("AUTH", f"User '{uname}' updated by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
 
     @app.route("/api/management/users/<int:user_id>", methods=["DELETE"])
@@ -503,7 +917,11 @@ def register_management_routes(app):
             row = session.get(User, user_id)
             if not row:
                 return jsonify({"success": False, "error": "User not found"}), 404
+            if row.role == "admin":
+                return jsonify({"success": False, "error": "Cannot delete the administrator account"}), 400
+            uname = row.username
             session.delete(row)
+        bridge.log_event("AUTH", f"User '{uname}' deleted by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
 
 

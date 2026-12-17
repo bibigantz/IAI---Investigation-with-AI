@@ -1,5 +1,13 @@
 __pycache__/
 *.pyc
 dist/
+build/
 iai.db
+iai.db-wal
+iai.db-shm
 instance/
+uploads/
+.env
+*.log
+.claude/
+investigation_staging_*/

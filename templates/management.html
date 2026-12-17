@@ -13,6 +13,16 @@
 
 <div class="agent-layout">
     <div class="panel mgmt-nav-panel" style="padding: var(--sp-3);">
+        <div class="mgmt-nav-group-label">Server &amp; Operations</div>
+        <a href="/management/overview" class="mgmt-nav-item {% if active_tab == 'overview' %}selected{% endif %}">Server Status &amp; Controls</a>
+        <a href="/management/logs" class="mgmt-nav-item {% if active_tab == 'logs' %}selected{% endif %}">Live Logs Viewer</a>
+
+        <div class="mgmt-nav-group-label">Auditability &amp; Access Control</div>
+        <a href="/management/access" class="mgmt-nav-item {% if active_tab == 'access' %}selected{% endif %}">
+            User Access &amp; Approvals
+            <span class="role-badge" id="mgmt-pending-users-badge" style="display:none; margin-left:0.4rem;">0</span>
+        </a>
+
         <div class="mgmt-nav-group-label">Rule &amp; Detection Management</div>
         <a href="/management/exclusions" class="mgmt-nav-item {% if active_tab == 'exclusions' %}selected{% endif %}">Findings Exclusion Rules</a>
         <a href="/management/yara-sigma" class="mgmt-nav-item {% if active_tab == 'yara-sigma' %}selected{% endif %}">YARA &amp; Sigma Rules</a>
@@ -23,13 +33,81 @@
 
         <div class="mgmt-nav-group-label">Data Lifecycle &amp; Retention</div>
         <a href="/management/retention" class="mgmt-nav-item {% if active_tab == 'retention' %}selected{% endif %}">Evidence Storage &amp; Retention</a>
-
-        <div class="mgmt-nav-group-label">Auditability &amp; Access Control</div>
-        <a href="/management/access" class="mgmt-nav-item {% if active_tab == 'access' %}selected{% endif %}">Audit Log &amp; User Management</a>
     </div>
 
     <div>
-        {% if active_tab == 'exclusions' %}
+        {% if active_tab == 'overview' %}
+        <div class="panel" id="mgmt-overview-panel">
+            <div class="panel-header">
+                <div class="panel-title">Server &amp; Application Status</div>
+                <button class="btn btn-outline btn-sm" onclick="loadServerOverview()">Refresh</button>
+            </div>
+            <div class="retention-summary-cards" id="server-status-cards" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4);"></div>
+            <div id="server-status-details" class="panel-meta"></div>
+        </div>
+
+        <div class="panel" id="mgmt-operations-panel">
+            <div class="panel-title">Operational Controls</div>
+            <p class="panel-meta">Direct server-side controls for offline operations, maintenance windows, pipeline recovery, and backups.</p>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3);">
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Maintenance Mode</div>
+                    <p class="form-hint" style="margin-bottom:0.75rem;">Blocks non-admin users with a 503 maintenance notice while keeping the admin console active.</p>
+                    <button class="btn btn-outline btn-sm" id="btn-toggle-maintenance" onclick="toggleMaintenanceMode()">Toggle Maintenance Mode</button>
+                </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Pipeline Recovery</div>
+                    <p class="form-hint" style="margin-bottom:0.75rem;">Force-reset a stuck or interrupted investigation pipeline back to IDLE.</p>
+                    <button class="btn btn-outline btn-sm" onclick="forceResetPipeline()">Force Reset Pipeline</button>
+                </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Database Backup</div>
+                    <p class="form-hint" style="margin-bottom:0.75rem;">Download a consistent SQLite online backup of users, rules, IOCs, and audit logs.</p>
+                    <a href="/api/management/operations/backup-db" class="btn btn-primary btn-sm">Download DB Backup</a>
+                </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Temporary Uploads Cleanup</div>
+                    <p class="form-hint" style="margin-bottom:0.75rem;">Purge temporary files in the <code>uploads/</code> buffer without touching staged cases.</p>
+                    <button class="btn btn-outline btn-sm" onclick="clearTempUploads()">Clear Temp Uploads</button>
+                </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Host Collector Binary (.exe)</div>
+                    <p class="form-hint" style="margin-bottom:0.75rem;">Download the pre-built standalone <code>IAI_Collector.exe</code> (auto-ZIPs triage output) for remote hosts.</p>
+                    <a href="/api/collector/download" class="btn btn-primary btn-sm">Download IAI_Collector.exe</a>
+                    <a href="/sop" class="btn btn-outline btn-sm" style="margin-left:0.35rem;">Hebrew SOP</a>
+                </div>
+            </div>
+        </div>
+
+        {% elif active_tab == 'logs' %}
+        <div class="panel" id="mgmt-logs-panel">
+            <div class="panel-header">
+                <div class="panel-title">Live Server &amp; Pipeline Logs</div>
+                <div class="flex gap-2">
+                    <button class="btn btn-outline btn-sm" id="btn-logs-autorefresh" onclick="toggleMgmtLogsAutoRefresh()">Auto-refresh: ON</button>
+                    <button class="btn btn-outline btn-sm" onclick="loadMgmtLogs()">Refresh</button>
+                    <a href="/api/management/logs/download" class="btn btn-outline btn-sm">Download .log</a>
+                    <button class="btn btn-danger btn-sm" onclick="clearMgmtLogs()">Clear</button>
+                </div>
+            </div>
+            <div class="flex gap-2" style="margin-bottom: var(--sp-3); flex-wrap:wrap;">
+                <select id="mgmt-logs-level" class="form-select" style="width:auto; min-width:130px;" onchange="loadMgmtLogs()">
+                    <option value="">All Levels</option>
+                    <option value="INFO">INFO</option>
+                    <option value="WARN">WARN</option>
+                    <option value="ERROR">ERROR</option>
+                    <option value="HITL">HITL</option>
+                </select>
+                <select id="mgmt-logs-source" class="form-select" style="width:auto; min-width:160px;" onchange="loadMgmtLogs()">
+                    <option value="">All Sources</option>
+                </select>
+                <input type="text" id="mgmt-logs-search" class="form-input" style="flex:1; min-width:200px;" placeholder="Filter log messages..." oninput="loadMgmtLogs()">
+            </div>
+            <div class="form-hint" id="mgmt-logs-count" style="margin-bottom:0.5rem;"></div>
+            <div id="mgmt-logs-viewer" class="mono" style="background: var(--bg-subtle, #0d1117); border: 1px solid var(--border, #2b3440); border-radius: 8px; padding: var(--sp-3); max-height: 560px; overflow-y: auto; font-size: 0.82rem; line-height: 1.5;"></div>
+        </div>
+
+        {% elif active_tab == 'exclusions' %}
         <div class="panel" id="mgmt-exclusions-panel">
             <div class="panel-header">
                 <div class="panel-title">Findings Exclusion Rules</div>
@@ -154,13 +232,27 @@
         </div>
 
         {% elif active_tab == 'access' %}
+        <div class="panel" id="mgmt-pending-users-panel">
+            <div class="panel-header">
+                <div class="panel-title">Pending Registration Approvals</div>
+                <span class="form-hint" id="pending-users-summary"></span>
+            </div>
+            <p class="panel-meta">Self-registered accounts cannot sign in until you explicitly approve them here.</p>
+            <table class="mgmt-table" id="pending-users-table">
+                <thead><tr><th>Username</th><th>Requested At</th><th>Assign Role</th><th>Decision</th></tr></thead>
+                <tbody id="pending-users-table-body"></tbody>
+            </table>
+            <div class="empty-state" id="pending-users-empty" style="display:none;">No pending registration requests.</div>
+        </div>
+
         <div class="panel" id="mgmt-users-panel">
             <div class="panel-header">
-                <div class="panel-title">Users</div>
+                <div class="panel-title">Active &amp; Managed Users</div>
                 <button class="btn btn-primary" onclick="openCreateUserModal()">+ Create User</button>
             </div>
+            <p class="panel-meta">Single-admin policy is enforced: only the primary administrator account can hold the <code>admin</code> role. Revoking/disabling a user immediately invalidates their active session.</p>
             <table class="mgmt-table" id="users-table">
-                <thead><tr><th>Username</th><th>Role</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead>
                 <tbody id="users-table-body"></tbody>
             </table>
         </div>
@@ -330,20 +422,36 @@
         </div>
         <div class="form-group">
             <label class="form-label">Temporary password (8+ characters)</label>
-            <input type="text" id="cu-password" class="form-input">
+            <input type="password" id="cu-password" class="form-input" autocomplete="new-password">
         </div>
         <div class="form-group">
             <label class="form-label">Role</label>
             <select id="cu-role" class="form-select">
                 <option value="analyst">Analyst</option>
-                <option value="admin">Admin</option>
                 <option value="viewer">Viewer</option>
             </select>
         </div>
-        <p class="form-hint">The new user will be required to set their own password on first sign-in.</p>
+        <p class="form-hint">The new user will be immediately approved and required to set their own password on first sign-in.</p>
         <div class="confirm-actions">
             <button class="btn btn-outline" onclick="closeCreateUserModal()">Cancel</button>
             <button class="btn btn-primary" onclick="submitCreateUser()">Create</button>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== RESET PASSWORD MODAL ===================== -->
+<div class="modal-overlay" id="reset-pw-modal-overlay" onclick="if(event.target===this) closeResetPasswordModal()">
+    <div class="modal-box">
+        <div class="modal-title">Reset Password for <span id="rp-username"></span></div>
+        <input type="hidden" id="rp-user-id">
+        <div class="form-group">
+            <label class="form-label">New temporary password (8+ characters)</label>
+            <input type="password" id="rp-password" class="form-input" autocomplete="new-password">
+        </div>
+        <p class="form-hint">Existing sessions for this user will be invalidated immediately and they must choose a new password on next sign-in.</p>
+        <div class="confirm-actions">
+            <button class="btn btn-outline" onclick="closeResetPasswordModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitResetPassword()">Reset Password</button>
         </div>
     </div>
 </div>

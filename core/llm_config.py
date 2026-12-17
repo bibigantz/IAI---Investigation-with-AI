@@ -7,7 +7,47 @@ against the offline AI stack Open WebUI provides. The fallback below only
 matters if the DB row is somehow missing (e.g. a hand-rolled DB not created
 via db.database.init_db()) -- the real, admin-editable defaults live on the
 LlmProviderConfig model itself."""
+import ipaddress
+import sys
+import urllib.parse
 from typing import Dict
+
+_BLOCKED_METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata.goog"}
+_LINK_LOCAL_V4 = ipaddress.ip_network("169.254.0.0/16")
+_LINK_LOCAL_V6 = ipaddress.ip_network("fe80::/10")
+
+
+def validate_llm_base_url(url: str) -> str:
+    """Validate an LLM provider base URL: require http/https scheme and a
+    hostname, and block cloud link-local metadata IPs (169.254.0.0/16,
+    169.254.169.254, fe80::/10) while still allowing localhost/LAN endpoints
+    for offline Open WebUI deployments."""
+    if not url or not isinstance(url, str):
+        raise ValueError("LLM base_url must be a non-empty string.")
+    cleaned = url.strip()
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported LLM base_url scheme '{parsed.scheme}': only http and https are allowed.")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("LLM base_url must include a hostname.")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"LLM base_url host '{host}' is blocked (link-local/metadata endpoint).")
+    try:
+        ip = ipaddress.ip_address(host)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (
+            ip.is_link_local
+            or (isinstance(ip, ipaddress.IPv4Address) and ip in _LINK_LOCAL_V4)
+            or (isinstance(ip, ipaddress.IPv6Address) and ip in _LINK_LOCAL_V6)
+        ):
+            raise ValueError(f"LLM base_url IP '{host}' is blocked (link-local metadata range).")
+    except ValueError as exc:
+        if "is blocked" in str(exc):
+            raise
+        # Not an IP literal (regular hostname) -- allowed as long as not in blocked hosts.
+    return cleaned
 
 
 def get_active_llm_config() -> Dict[str, object]:
@@ -17,15 +57,20 @@ def get_active_llm_config() -> Dict[str, object]:
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
             if row:
+                base_url = validate_llm_base_url(row.base_url)
                 return {
                     "provider_label": row.provider_label,
-                    "base_url": row.base_url,
+                    "base_url": base_url,
                     "api_key": row.api_key,
                     "model_name": row.model_name,
                     "context_limit": row.context_limit,
                 }
-    except Exception:
-        pass
+    except Exception as exc:
+        print(
+            f"[LLM_CONFIG][WARN] Falling back to default LLM config ({type(exc).__name__}: {exc})",
+            file=sys.stderr,
+            flush=True,
+        )
     return {
         "provider_label": "Open WebUI (offline)",
         "base_url": "http://localhost:3000/api",

@@ -17,8 +17,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_PLUGIN_NAME_RE = re.compile(r"^[a-zA-Z0-9_.]+$")
+_MAX_VOL_STDOUT_BYTES = 100 * 1024 * 1024  # 100 MiB cap to avoid OOM
 
 MEMORY_IMAGE_EXTENSIONS = (".raw", ".dmp", ".vmem", ".mem", ".lime")
 
@@ -71,17 +76,24 @@ def find_malfind_dump(output_dir: Path, pid: int, virtual_address: str) -> Optio
     """windows.malfind.Malfind --dump writes files named like
     pid.<pid>.vad.<hex-start>-<hex-end>.dmp into the -o output directory.
     Matches by PID first (cheap, always present in the filename) then by the
-    VA appearing anywhere in the name, since exact separator formatting has
-    drifted across Volatility3 releases."""
+    hex VA appearing anywhere in the name, since Volatility3 JSON may report
+    Start VPN as a decimal integer while dump filenames always use hex."""
     if not output_dir.is_dir():
         return None
-    va_clean = virtual_address.lower().replace("0x", "")
-    for candidate in output_dir.glob(f"pid.{pid}.*.dmp"):
-        if va_clean in candidate.name.lower():
-            return candidate
-    # Fall back to PID-only match if the VA formatting didn't line up.
-    pid_matches = list(output_dir.glob(f"pid.{pid}.*.dmp"))
-    return pid_matches[0] if pid_matches else None
+    pid_matches = sorted(output_dir.glob(f"pid.{pid}.*.dmp"))
+    if not pid_matches:
+        return None
+    try:
+        va_int = int(str(virtual_address).strip(), 0)
+        va_hex = f"{va_int:x}"
+    except (ValueError, TypeError):
+        va_hex = str(virtual_address).strip().lower().replace("0x", "")
+    if va_hex:
+        for candidate in pid_matches:
+            if va_hex in candidate.name.lower():
+                return candidate
+    # Fall back to PID-only match only when unambiguous (a single dump for this PID).
+    return pid_matches[0] if len(pid_matches) == 1 else None
 
 
 def sniff_pe_header(path: Path, sniff_bytes: int = 64) -> bool:
@@ -160,6 +172,8 @@ class SubprocessVolatilityBackend(VolatilityBackend):
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
                     output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
+        if not isinstance(plugin, str) or not _PLUGIN_NAME_RE.match(plugin):
+            raise VolatilityError(f"Invalid Volatility3 plugin name: {plugin!r}")
         if self.vol_binary == "__module__":
             cmd = [sys.executable, "-c", "from volatility3.cli import main; main()"]
         else:
@@ -171,25 +185,62 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         # on an air-gapped analyst machine). Falls back to whatever symbols
         # are already cached locally, same as every other external tool in
         # this codebase degrading gracefully instead of calling out.
-        cmd += ["-q", "-r", "json", "--offline", "-f", str(image_path)]
+        cmd += ["-q", "-r", "json", "--offline", "-f", str(image_path.resolve())]
         if output_dir:
             output_dir.mkdir(parents=True, exist_ok=True)
-            cmd += ["-o", str(output_dir)]
+            cmd += ["-o", str(output_dir.resolve())]
         cmd.append(plugin)
         if args:
             cmd += args
 
+        timed_out = False
+        stdout_chunks: List[bytes] = []
+        total_bytes = 0
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            with tempfile.TemporaryFile() as stderr_file:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=stderr_file)
+
+                def _kill_on_timeout():
+                    nonlocal timed_out
+                    timed_out = True
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+
+                timer = threading.Timer(timeout, _kill_on_timeout)
+                timer.daemon = True
+                timer.start()
+                try:
+                    assert proc.stdout is not None
+                    while True:
+                        chunk = proc.stdout.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > _MAX_VOL_STDOUT_BYTES:
+                            proc.kill()
+                            proc.wait()
+                            raise VolatilityError(
+                                f"{plugin} stdout exceeded {_MAX_VOL_STDOUT_BYTES // (1024 * 1024)} MiB safety cap"
+                            )
+                        stdout_chunks.append(chunk)
+                    proc.wait()
+                finally:
+                    timer.cancel()
+
+                if timed_out:
+                    raise VolatilityError(f"{plugin} timed out after {timeout}s")
+
+                stderr_file.seek(0)
+                stderr_text = stderr_file.read().decode("utf-8", errors="replace")
         except FileNotFoundError as e:
             raise VolatilityError(f"Volatility3 binary not found ({self.vol_binary}): {e}") from e
-        except subprocess.TimeoutExpired as e:
-            raise VolatilityError(f"{plugin} timed out after {timeout}s") from e
 
-        if result.returncode != 0:
-            raise VolatilityError(f"{plugin} exited {result.returncode}: {result.stderr[-2000:]}")
+        if proc.returncode != 0:
+            raise VolatilityError(f"{plugin} exited {proc.returncode}: {stderr_text[-2000:]}")
 
-        stdout = result.stdout.strip()
+        stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace").strip()
         if not stdout:
             return []
         try:

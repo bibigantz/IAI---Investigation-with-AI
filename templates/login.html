@@ -19,19 +19,28 @@
             <div class="auth-error">{{ error }}</div>
             {% endif %}
 
+            {% if info %}
+            <div class="callout callout-info" style="margin-bottom: var(--sp-4);">{{ info }}</div>
+            {% endif %}
+
             <form method="post" class="auth-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="form-group">
                     <label class="form-label">Username</label>
-                    <input type="text" name="username" class="form-input" autofocus required>
+                    <input type="text" name="username" class="form-input" autofocus required autocomplete="username">
                 </div>
                 <div class="form-group">
                     <label class="form-label">Password</label>
-                    <input type="password" name="password" class="form-input" required>
+                    <input type="password" name="password" class="form-input" required autocomplete="current-password">
                 </div>
                 <button type="submit" class="btn btn-primary btn-block btn-lg">Sign in</button>
             </form>
 
-            <p class="auth-hint">Default first-run account: <code>admin</code> / <code>changeme</code> -- you'll be required to set a new password immediately after signing in.</p>
+            <p class="auth-hint" style="margin-top: var(--sp-4);">Need an account? <a href="/register">Request access (requires admin approval)</a></p>
+
+            {% if show_default_hint %}
+            <p class="auth-hint">Default first-run admin account: <code>admin</code> / <code>changeme</code> &mdash; you'll be required to set a new password immediately after signing in.</p>
+            {% endif %}
         </div>
     </div>
 </body>

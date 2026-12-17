@@ -1,31 +1,43 @@
 """
-IAI Field Collection Kit -- standalone entry point.
+IAI Standalone Host Collector (IAI_Collector.exe) -- entry point.
 
-Runs the exact same collection engine the main IAI platform uses
-(collectors/collector.py), with no Flask/agents/OpenAI dependency, so it can
-be copied onto a target machine and run there on its own. The staging folder
-it produces is byte-for-byte the same layout IAI already expects, so it can
-be copied back and loaded as a resumed investigation with zero conversion.
+Runs the exact same forensic collection engine as the main IAI platform
+(collectors/collector.py), with zero external dependencies (no Python, Flask,
+or OpenAI needed on the target host).
+
+Workflow for SOC Analysts:
+  1. Copy IAI_Collector.exe to the target remote machine.
+  2. Right-click -> "Run as administrator" (or run from an elevated shell).
+  3. It collects all forensic/triage artifacts into a clean output folder:
+       IAI_Collection_<HOSTNAME>_<YYYYMMDD_HHMMSS>\
+     and automatically compresses it into a single portable archive:
+       IAI_Collection_<HOSTNAME>_<YYYYMMDD_HHMMSS>.zip
+  4. Copy-paste the .zip file back to your workstation and upload it in the
+     IAI web app under "Host Investigation" (חקירת עמדה).
 """
-import os
-import sys
-import socket
 import argparse
+import hashlib
+import os
+import re
+import socket
+import sys
+import zipfile
 from datetime import datetime
 
 if getattr(sys, "frozen", False):
-    # Running as the PyInstaller-built run_kit.exe: collectors.collector is
-    # bundled inside the exe itself, and tools/ + collector_paths.json live
-    # next to the exe on disk.
     KIT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
     KIT_ROOT = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, KIT_ROOT)
+    _repo_root = os.path.dirname(KIT_ROOT)
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    if KIT_ROOT not in sys.path:
+        sys.path.insert(0, KIT_ROOT)
 
 from collectors.collector import run_collection, select_drive  # noqa: E402
 
 
-def _is_admin():
+def _is_admin() -> bool:
     try:
         import ctypes
         return ctypes.windll.shell32.IsUserAnAdmin() != 0
@@ -33,61 +45,123 @@ def _is_admin():
         return False
 
 
-def _sanitize_label(label):
-    return "".join(c for c in label if c.isalnum() or c in ("-", "_")) or "kit"
+def _sanitize_label(label: str) -> str:
+    return "".join(c for c in label if c.isalnum() or c in ("-", "_")) or "host"
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def package_collection_to_zip(staging_dir: str, zip_path: str) -> dict:
+    """Compress the collected staging folder into a clean portable .zip archive
+    with POSIX forward-slash paths and symlink skipping."""
+    staging_abs = os.path.abspath(staging_dir)
+    folder_name = os.path.basename(staging_abs)
+    file_count = 0
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for root, _dirs, files in os.walk(staging_abs, followlinks=False):
+            for fname in files:
+                full = os.path.join(root, fname)
+                if os.path.islink(full):
+                    continue
+                rel = os.path.relpath(full, staging_abs).replace("\\", "/")
+                arcname = f"{folder_name}/{rel}"
+                try:
+                    zf.write(full, arcname)
+                    file_count += 1
+                except OSError as e:
+                    print(f"[!] Skipping unreadable file during ZIP packaging ({rel}): {e}")
+
+    size_bytes = os.path.getsize(zip_path) if os.path.isfile(zip_path) else 0
+    sha256 = _sha256_file(zip_path) if os.path.isfile(zip_path) else ""
+    return {
+        "zip_path": zip_path,
+        "file_count": file_count,
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+    }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="IAI Field Collection Kit")
+    parser = argparse.ArgumentParser(description="IAI Standalone Host Collector")
     parser.add_argument("--drive", help="Target drive letter, e.g. C: or D: (omit to choose interactively)")
     parser.add_argument("--scope", choices=["ALL", "WINDOWS", "FILE", "MEMORY"], default="ALL",
-                         help="Collection scope filter (default: ALL)")
-    parser.add_argument("--label", help="Label appended to the output folder name (default: this machine's hostname)")
+                        help="Collection scope filter (default: ALL)")
+    parser.add_argument("--label", help="Label appended to output name (default: this machine's hostname)")
+    parser.add_argument("--output", help="Explicit output staging directory path (overrides default folder)")
+    parser.add_argument("--no-zip", action="store_true", help="Skip automatic .zip archive creation")
+    parser.add_argument("--no-pause", action="store_true", help="Do not wait for Enter before exiting")
     args = parser.parse_args()
 
-    print("=" * 70)
-    print("  IAI FIELD COLLECTION KIT")
-    print("  Standalone offline evidence acquisition -- no installation required.")
-    print("=" * 70)
+    print("=" * 72)
+    print("  IAI STANDALONE HOST COLLECTOR")
+    print("  Offline forensic/triage acquisition with automatic .zip packaging")
+    print("=" * 72)
 
     if os.name == "nt" and not _is_admin():
-        print("\n[!] WARNING: not running as Administrator.")
-        print("    $MFT, SAM/SECURITY hives, and Autoruns extraction will be skipped.")
-        print("    Right-click run_kit.bat -> 'Run as administrator' for a full capture.\n")
+        print("\n[!] WARNING: Not running as Administrator!")
+        print("    Protected artifacts ($MFT, SAM/SECURITY hives, VSS, Autoruns) may be skipped.")
+        print("    Right-click IAI_Collector.exe -> 'Run as administrator' for a complete capture.\n")
 
-    target_drive = args.drive if args.drive else select_drive()
+    target_drive = args.drive.strip() if args.drive else select_drive()
+    if not re.fullmatch(r"[A-Za-z]:\\?", target_drive):
+        print(f"[-] ERROR: Invalid drive letter {target_drive!r} (expected e.g. 'C:' or 'D:\\').", file=sys.stderr)
+        sys.exit(2)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     label = _sanitize_label(args.label) if args.label else _sanitize_label(socket.gethostname())
-    staging_dir = os.path.join(KIT_ROOT, f"investigation_staging_{timestamp}_{label}")
+    folder_name = f"IAI_Collection_{label}_{timestamp}"
+    staging_dir = os.path.abspath(args.output) if args.output else os.path.join(KIT_ROOT, folder_name)
 
-    print(f"\n[+] Target drive : {target_drive}")
-    print(f"[+] Scope        : {args.scope}")
-    print(f"[+] Staging to   : {staging_dir}\n")
+    print(f"\n[+] Target drive  : {target_drive}")
+    print(f"[+] Scope         : {args.scope}")
+    print(f"[+] Output folder : {staging_dir}\n")
 
     run_collection(target_drive=target_drive, staging_root=staging_dir, scope=args.scope)
 
-    print("\n" + "=" * 70)
+    zip_info = None
+    if not args.no_zip:
+        zip_path = f"{staging_dir.rstrip(os.sep)}.zip"
+        print(f"\n[*] Compressing collected artifacts into ZIP archive:\n    {zip_path}")
+        zip_info = package_collection_to_zip(staging_dir, zip_path)
+
+    print("\n" + "=" * 72)
     print("  COLLECTION COMPLETE")
-    print("=" * 70)
-    print(f"  Evidence staged at:\n    {staging_dir}")
-    print("\n  NEXT STEPS")
-    print("  1. Copy that folder onto removable media / a secure transfer channel.")
-    print("  2. On the IAI analyst workstation, paste it directly into the IAI")
-    print("     project root -- the same folder that contains app.py.")
-    print("  3. In the Launch Hub, click the 'Existing Staging Sessions' heading")
-    print("     to re-scan, select it, then click 'Resume Selected Session'.")
-    print("=" * 70)
+    print("=" * 72)
+    print(f"  Output folder : {staging_dir}")
+    if zip_info:
+        size_mb = zip_info["size_bytes"] / (1024 * 1024)
+        print(f"  READY-TO-UPLOAD ZIP : {zip_info['zip_path']}")
+        print(f"  Files archived      : {zip_info['file_count']}")
+        print(f"  Archive size        : {size_mb:.2f} MB")
+        print(f"  Archive SHA-256     : {zip_info['sha256']}")
+    print("\n  NEXT STEPS FOR SOC ANALYST:")
+    print("  1. Copy-paste the .zip file shown above to your analyst workstation.")
+    print("  2. Open the IAI web dashboard -> Host Investigation (חקירת עמדה).")
+    print("  3. Upload the .zip file -- the server will automatically create a")
+    print("     New Investigation, safely extract the evidence, and begin analysis.")
+    print("=" * 72)
 
 
 if __name__ == "__main__":
+    no_pause = "--no-pause" in sys.argv[1:]
     try:
         main()
     except KeyboardInterrupt:
         print("\n[-] Aborted by user.")
+    except SystemExit:
+        raise
     except Exception as e:
         print(f"\n[-] FATAL: {e}")
     finally:
-        # Keep the console window open when double-clicked directly instead
-        # of via run_kit.bat, so the report doesn't vanish on exit.
-        input("\nPress Enter to close this window...")
+        if not no_pause and sys.stdin and sys.stdin.isatty():
+            try:
+                input("\nPress Enter to close this window...")
+            except EOFError:
+                pass

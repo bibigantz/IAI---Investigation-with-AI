@@ -50,8 +50,9 @@ _NAME_RE = re.compile(rb"/[^\s/<>\[\]()%{}]{1,64}")
 _HEX_ESCAPE_RE = re.compile(rb"#([0-9A-Fa-f]{2})")
 _STREAM_RE = re.compile(rb"stream\r?\n(.*?)endstream", re.S)
 _LITERAL = rb"\((?:\\.|[^\\)]){0,20000}\)"
-_JS_LITERAL_RE = re.compile(rb"/JS\s*(" + _LITERAL + rb")", re.S)
+_JS_LITERAL_START_RE = re.compile(rb"/JS\s*\(")
 _JS_REF_RE = re.compile(rb"/JS\s+(\d+)\s+(\d+)\s+R")
+MAX_JS_REFS = 50
 _URI_RE = re.compile(rb"/URI\s*(" + _LITERAL + rb")", re.S)
 _LAUNCH_RE = re.compile(rb"/Launch.{0,400}?/F\s*(" + _LITERAL + rb")(?:.{0,200}?/P\s*(" + _LITERAL + rb"))?", re.S)
 _FILESPEC_RE = re.compile(rb"/(?:UF|F)\s*(" + _LITERAL + rb")")
@@ -72,6 +73,49 @@ PDF_SYSTEM_PROMPT = (
 def _decode_name(raw: bytes) -> Tuple[str, bool]:
     decoded = _HEX_ESCAPE_RE.sub(lambda m: bytes([int(m.group(1), 16)]), raw)
     return decoded.decode("latin-1"), decoded != raw
+
+
+def _normalize_pdf_names(blob: bytes) -> bytes:
+    """Apply hex-escape decoding ONLY to PDF /Name tokens, never globally
+    across compressed binary streams (which would corrupt FlateDecode data)."""
+    return _NAME_RE.sub(
+        lambda m: _HEX_ESCAPE_RE.sub(lambda hm: bytes([int(hm.group(1), 16)]), m.group(0)),
+        blob,
+    )
+
+
+def _extract_balanced_literal(blob: bytes, open_pos: int, max_len: int = 100_000) -> Optional[bytes]:
+    """Balanced-parenthesis PDF literal string scanner starting at `open_pos`
+    (which must point to '('). Handles nested unescaped parens and backslash
+    escapes per PDF 1.7 §7.3.4.2."""
+    n = len(blob)
+    if open_pos >= n or blob[open_pos:open_pos + 1] != b"(":
+        return None
+    depth = 0
+    i = open_pos
+    end_limit = min(n, open_pos + max_len)
+    while i < end_limit:
+        ch = blob[i]
+        if ch == 0x5C:  # backslash escape
+            i += 2
+            continue
+        if ch == 0x28:  # '('
+            depth += 1
+        elif ch == 0x29:  # ')'
+            depth -= 1
+            if depth == 0:
+                return blob[open_pos:i + 1]
+        i += 1
+    return None
+
+
+def _find_js_literals(blob: bytes) -> List[str]:
+    out: List[str] = []
+    for m in _JS_LITERAL_START_RE.finditer(blob):
+        lit = _extract_balanced_literal(blob, m.end() - 1)
+        if lit:
+            out.append(_unescape_literal(lit))
+    return out
 
 
 def _unescape_literal(lit: bytes) -> str:
@@ -136,12 +180,11 @@ def analyze_pdf(record: FileIntakeRecord) -> PdfDocumentReport:
     report.obfuscated_names = obfuscated
     report.encrypted = counts.get("/Encrypt", 0) > 0
 
-    # Normalise escaped names in every blob so extraction regexes see them.
-    norm_blobs = [_HEX_ESCAPE_RE.sub(lambda m: bytes([int(m.group(1), 16)]), b) for b in blobs]
+    # Normalise hex-escaped PDF /Name tokens only (never globally across raw binary streams).
+    norm_blobs = [_normalize_pdf_names(b) for b in blobs]
     js, uris, launches, files = [], [], [], []
     for b in norm_blobs:
-        for m in _JS_LITERAL_RE.finditer(b):
-            js.append(_unescape_literal(m.group(1)))
+        js.extend(_find_js_literals(b))
         for m in _URI_RE.finditer(b):
             uris.append(_unescape_literal(m.group(1)))
         for m in _LAUNCH_RE.finditer(b):
@@ -151,10 +194,18 @@ def analyze_pdf(record: FileIntakeRecord) -> PdfDocumentReport:
         if b"/EmbeddedFile" in b or b"/Filespec" in b:
             for m in _FILESPEC_RE.finditer(b):
                 files.append(_unescape_literal(m.group(1)))
-    # /JS n 0 R -> the referenced object's (inflated) stream body
+    # /JS n 0 R -> the referenced object's (inflated) stream body (search raw `data`
+    # so FlateDecode stream bytes are untouched; deduplicate and cap refs).
+    seen_refs = set()
     for m in _JS_REF_RE.finditer(norm_blobs[0]):
+        ref_key = (m.group(1), m.group(2))
+        if ref_key in seen_refs:
+            continue
+        seen_refs.add(ref_key)
+        if len(seen_refs) > MAX_JS_REFS:
+            break
         obj_re = re.compile(rb"(?<!\d)" + m.group(1) + rb"\s+" + m.group(2) + rb"\s+obj(.*?)endobj", re.S)
-        o = obj_re.search(norm_blobs[0])
+        o = obj_re.search(data)
         if o:
             sm = _STREAM_RE.search(o.group(1))
             body = (_inflate(sm.group(1)) or sm.group(1)) if sm else o.group(1)

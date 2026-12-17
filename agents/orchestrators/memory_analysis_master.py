@@ -28,12 +28,44 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import Any, List, Optional, Tuple
 
 from core.models import (
     InjectedMemoryRegion, MalfindCorrelation, MalwareHandoffPayload, MemoryAnalysisReport,
     ProcessAnomaly, ProcessTreeFinding, SocketCorrelation,
 )
+
+
+def _safe_model(model_cls, data: Any):
+    if not isinstance(data, dict):
+        return None
+    try:
+        return model_cls(**data)
+    except Exception:
+        return None
+
+
+def _safe_models(model_cls, items: Any) -> list:
+    if not isinstance(items, list):
+        return []
+    out = []
+    for item in items:
+        obj = _safe_model(model_cls, item)
+        if obj is not None:
+            out.append(obj)
+    return out
+
+
+_PID_VA_RE = re.compile(r"PID\s+(\d+)\b.*?@\s*(0x[0-9a-fA-F]+|\d+)", re.IGNORECASE)
+
+
+def _extract_pid_va(filepath: Any) -> Optional[Tuple[int, str]]:
+    if not isinstance(filepath, str):
+        return None
+    m = _PID_VA_RE.search(filepath)
+    if not m:
+        return None
+    return (int(m.group(1)), m.group(2).lower())
 from core.utils import locate_staging_directory
 from ..memory_analysis import volatility_runner as vol
 from ..memory_analysis.malfind import InjectedCodeAnalyzerAgent
@@ -108,7 +140,7 @@ class MemoryAnalysisMaster:
         raw = malfind_result.raw_data_parsed
         if not isinstance(raw, dict):
             return []
-        return [MalfindCorrelation(**row) for row in raw.get("correlations", [])]
+        return _safe_models(MalfindCorrelation, raw.get("correlations", []))
 
     def _compile_master_report(
         self, staging_root: Path, image_path, malfind_result,
@@ -117,6 +149,18 @@ class MemoryAnalysisMaster:
         detailed_reports = []
         total_anomalies = 0
         critical_findings = []
+
+        # Collect Stage 2 (MalFind_Injected_Code_Analyzer) (pid, va) keys first so
+        # Stage 1 (Malfind_Correlator) hits for the same region are not double-counted.
+        stage2_malfind_keys = set()
+        if not isinstance(injected_result, Exception) and isinstance(injected_result.ai_analysis, dict):
+            s2_anoms = injected_result.ai_analysis.get("anomalies_found", [])
+            if isinstance(s2_anoms, list):
+                for a in s2_anoms:
+                    if isinstance(a, dict):
+                        key = _extract_pid_va(a.get("filepath"))
+                        if key is not None:
+                            stage2_malfind_keys.add(key)
 
         agent_results = {
             "Malfind_Correlator": malfind_result,
@@ -130,10 +174,19 @@ class MemoryAnalysisMaster:
                 continue
             report_dict = result.dict()
             detailed_reports.append(report_dict)
-            anomalies = result.ai_analysis.get("anomalies_found", []) if isinstance(result.ai_analysis, dict) else []
-            total_anomalies += len(anomalies)
+            ai_analysis = result.ai_analysis if isinstance(result.ai_analysis, dict) else {}
+            anomalies = ai_analysis.get("anomalies_found", [])
+            if not isinstance(anomalies, list):
+                anomalies = []
             for anomaly in anomalies:
-                if isinstance(anomaly, dict) and str(anomaly.get("severity", "")).upper() in ("HIGH", "CRITICAL"):
+                if not isinstance(anomaly, dict):
+                    continue
+                if agent_name == "Malfind_Correlator" and stage2_malfind_keys:
+                    key = _extract_pid_va(anomaly.get("filepath"))
+                    if key is not None and key in stage2_malfind_keys:
+                        continue
+                total_anomalies += 1
+                if str(anomaly.get("severity") or "").upper() in ("HIGH", "CRITICAL"):
                     critical_findings.append({"agent": result.agent_name, "finding": anomaly})
 
         process_tree = self._build_process_tree_finding(process_result)
@@ -170,32 +223,37 @@ class MemoryAnalysisMaster:
         except (TypeError, ValueError):
             return None
 
-        anomalies = [ProcessAnomaly(**a) for a in payload.get("automation_flagged_parent_anomalies", [])]
+        anomalies = _safe_models(ProcessAnomaly, payload.get("automation_flagged_parent_anomalies", []))
         # Fold in anything the LLM caught that the fixed rule table didn't --
         # ForensicAnomaly has no 'pid' field, so best-effort-parse it back out
         # of the filepath text the LLM was asked to report against.
-        llm_anomalies = process_result.ai_analysis.get("anomalies_found", []) if isinstance(process_result.ai_analysis, dict) else []
+        ai_analysis = process_result.ai_analysis if isinstance(process_result.ai_analysis, dict) else {}
+        llm_anomalies = ai_analysis.get("anomalies_found", [])
+        if not isinstance(llm_anomalies, list):
+            llm_anomalies = []
         for a in llm_anomalies:
             if not isinstance(a, dict):
                 continue
             filepath = str(a.get("filepath", ""))
             match = re.search(r"PID\s+(\d+)\s*(?:\(([^)]*)\))?", filepath, re.IGNORECASE)
-            anomalies.append(ProcessAnomaly(
-                pid=int(match.group(1)) if match else -1,
-                process_name=match.group(2) if match and match.group(2) else None,
-                ppid=None,
-                anomaly_type=a.get("anomaly_type", "LLM-Flagged Anomaly"),
-                detail=a.get("justification", ""),
-                severity=a.get("severity", "Medium"),
-            ))
+            proc_anom = _safe_model(ProcessAnomaly, {
+                "pid": int(match.group(1)) if match else -1,
+                "process_name": match.group(2) if match and match.group(2) else None,
+                "ppid": None,
+                "anomaly_type": a.get("anomaly_type", "LLM-Flagged Anomaly"),
+                "detail": a.get("justification", ""),
+                "severity": a.get("severity", "Medium"),
+            })
+            if proc_anom is not None:
+                anomalies.append(proc_anom)
 
-        return ProcessTreeFinding(
-            total_processes=payload.get("total_processes", 0),
-            hidden_or_unlinked_pids=payload.get("automation_flagged_hidden_pids", []),
-            anomalies=anomalies,
-            anomaly_score=payload.get("automation_anomaly_score", 0.0),
-            process_tree=payload.get("process_tree", []),
-        )
+        return _safe_model(ProcessTreeFinding, {
+            "total_processes": payload.get("total_processes", 0),
+            "hidden_or_unlinked_pids": payload.get("automation_flagged_hidden_pids", []),
+            "anomalies": anomalies,
+            "anomaly_score": payload.get("automation_anomaly_score", 0.0),
+            "process_tree": payload.get("process_tree", []),
+        })
 
     @staticmethod
     def _build_socket_correlation(network_result):
@@ -204,21 +262,25 @@ class MemoryAnalysisMaster:
         raw = network_result.raw_data_parsed
         if not isinstance(raw, dict) or "socket_correlation" not in raw:
             return None
-        return SocketCorrelation(**raw["socket_correlation"])
+        return _safe_model(SocketCorrelation, raw["socket_correlation"])
 
     @staticmethod
     def _extract_handoffs(injected_result) -> List[MalwareHandoffPayload]:
         if isinstance(injected_result, Exception):
             return []
-        regions = injected_result.ai_analysis.get("_injected_regions", []) if isinstance(injected_result.ai_analysis, dict) else []
-        return [MalwareHandoffPayload(**r["handoff"]) for r in regions if r.get("handoff")]
+        ai_analysis = injected_result.ai_analysis if isinstance(injected_result.ai_analysis, dict) else {}
+        regions = ai_analysis.get("_injected_regions", [])
+        if not isinstance(regions, list):
+            return []
+        return _safe_models(MalwareHandoffPayload, [r.get("handoff") for r in regions if isinstance(r, dict) and r.get("handoff")])
 
     @staticmethod
     def _extract_injected_regions(injected_result):
         if isinstance(injected_result, Exception):
             return []
-        regions = injected_result.ai_analysis.get("_injected_regions", []) if isinstance(injected_result.ai_analysis, dict) else []
-        return [InjectedMemoryRegion(**r) for r in regions]
+        ai_analysis = injected_result.ai_analysis if isinstance(injected_result.ai_analysis, dict) else {}
+        regions = ai_analysis.get("_injected_regions", [])
+        return _safe_models(InjectedMemoryRegion, regions)
 
 
 if __name__ == "__main__":

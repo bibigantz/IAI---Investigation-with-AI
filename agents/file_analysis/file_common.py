@@ -36,6 +36,7 @@ import struct
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from core.models import ExtractedIOCSet, FileHashSet, FileIntakeManifest, FileIntakeRecord
 
@@ -378,7 +379,20 @@ def route_for_family(family: str) -> str:
     return _ROUTE_BY_FAMILY.get(family, "none")
 
 
+def sanitize_csv_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula injection (=, +, -, @, tab, CR, LF)."""
+    if not isinstance(val, str):
+        return val
+    cleaned = val.replace("\r", " ").replace("\n", " ")
+    if (val and val[0] in ("=", "+", "-", "@", "\t", "\r", "\n")) or (
+        cleaned and cleaned[0] in ("=", "+", "-", "@", "\t")
+    ):
+        return "'" + cleaned
+    return cleaned
+
+
 _RTLO = "\u202e"
+_BIDI_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 
 
 def name_deception_indicators(filename: str, family: str, detected_type: str) -> List[Dict[str, str]]:
@@ -389,9 +403,12 @@ def name_deception_indicators(filename: str, family: str, detected_type: str) ->
     lower = filename.lower()
     ext = Path(lower).suffix
 
-    if _RTLO in filename:
-        indicators.append({"type": "Right-to-Left Override in Filename", "severity": "Critical",
-                           "detail": f"Filename contains U+202E (RTLO) to visually reverse its extension (T1036.002): {filename!r}"})
+    bidi_match = _BIDI_RE.search(filename)
+    if bidi_match:
+        codepoints = ", ".join(f"U+{ord(c):04X}" for c in sorted(set(_BIDI_RE.findall(filename))))
+        ind_type = "Right-to-Left Override in Filename" if _RTLO in filename else "Bidirectional Control Character in Filename"
+        indicators.append({"type": ind_type, "severity": "Critical",
+                           "detail": f"Filename contains Unicode bidi control character(s) ({codepoints}) to visually spoof its extension (T1036.002): {filename!r}"})
 
     parts = lower.rsplit(".", 2)
     if len(parts) == 3:
@@ -428,8 +445,8 @@ _TLDS = (
     "xyz|top|club|online|site|tk|ml|ga|cf|gq|pw|cc|ws|to|ly|onion|shop|live|icu|vip|app|dev|cloud|"
     "link|click|space|website|fun|store|tech|pro|work|rest|buzz|monster|cyou|sbs|lol|zip|mov"
 )
-_DOMAIN_RE = re.compile(r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:%s)\b" % _TLDS, re.IGNORECASE)
-_EMAIL_RE = re.compile(r"\b[a-z0-9._%+-]{1,64}@(?:[a-z0-9-]+\.)+[a-z]{2,24}\b", re.IGNORECASE)
+_DOMAIN_RE = re.compile(r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,12}(?:%s)\b" % _TLDS, re.IGNORECASE)
+_EMAIL_RE = re.compile(r"\b[a-z0-9._%+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,12}[a-z]{2,24}\b", re.IGNORECASE)
 _REG_RE = re.compile(r"\b(?:HKLM|HKCU|HKCR|HKU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_CLASSES_ROOT|HKEY_USERS)(?::)?\\[^\s\"'<>|*]{3,200}", re.IGNORECASE)
 _WINPATH_RE = re.compile(r"(?:\b[A-Za-z]:\\|%[A-Za-z_]+%\\|\\\\[A-Za-z0-9._-]+\\)[^\s\"'<>|*?\r\n]{2,200}")
 _WALLET_RE = re.compile(r"\b(?:bc1[ac-hj-np-z02-9]{25,59}|4[0-9AB][1-9A-HJ-NP-Za-km-z]{93})\b")
@@ -476,7 +493,10 @@ def extract_iocs(texts: Iterable[str], cap: int = 50) -> ExtractedIOCSet:
             continue
         for m in _URL_RE.finditer(text):
             url = m.group(0)
-            host = re.sub(r"^[a-z]+://", "", url, flags=re.I).split("/")[0].split(":")[0]
+            try:
+                host = urlparse(url).hostname or ""
+            except ValueError:
+                host = ""
             if not _is_benign_domain(host):
                 _add(urls, "u", url)
         for m in _DOMAIN_RE.finditer(text):
@@ -698,7 +718,10 @@ class Iso9660Reader:
         if vd is None:
             raise ValueError("No ISO9660 primary volume descriptor")
         self.joliet = vd is joliet
-        self.block_size = struct.unpack_from("<H", vd, 128)[0] or self.SECTOR
+        raw_block_size = struct.unpack_from("<H", vd, 128)[0] or self.SECTOR
+        if raw_block_size not in (512, 1024, 2048, 4096):
+            raise ValueError(f"Invalid ISO9660 block size: {raw_block_size}")
+        self.block_size = raw_block_size
         root = vd[156:156 + 34]
         self.root_extent = struct.unpack_from("<I", root, 2)[0]
         self.root_size = struct.unpack_from("<I", root, 10)[0]
@@ -710,19 +733,26 @@ class Iso9660Reader:
             name = raw.decode("ascii", errors="ignore")
         return name.split(";")[0].rstrip(".") or name
 
-    def walk(self, max_entries: int = 2000, max_depth: int = 8) -> List[Dict[str, Any]]:
+    def walk(self, max_entries: int = 2000, max_depth: int = 8,
+             max_dirs: int = 500, max_dir_bytes: int = 32 * 1024 * 1024) -> List[Dict[str, Any]]:
         """[{path, size, extent, is_dir}] for every file (directories not
         returned), bounded so a malformed/cyclic image can't hang triage."""
         out: List[Dict[str, Any]] = []
         visited = set()
+        dirs_read = 0
+        dir_bytes_read = 0
         with open(self.path, "rb") as f:
             stack = [("", self.root_extent, self.root_size, 0)]
-            while stack and len(out) < max_entries:
+            while stack and len(out) < max_entries and dirs_read < max_dirs:
                 prefix, extent, size, depth = stack.pop()
                 if extent in visited or depth > max_depth or size > 16 * 1024 * 1024:
                     continue
+                if dir_bytes_read + size > max_dir_bytes:
+                    continue
                 visited.add(extent)
+                dirs_read += 1
                 data = self._read(f, extent * self.block_size, size)
+                dir_bytes_read += len(data)
                 pos = 0
                 while pos < len(data) and len(out) < max_entries:
                     rec_len = data[pos]

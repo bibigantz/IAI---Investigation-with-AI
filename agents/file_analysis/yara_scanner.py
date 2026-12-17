@@ -110,7 +110,11 @@ def scan_record(record: FileIntakeRecord, dir_rules: Any) -> Tuple[List[Dict[str
     engine = _db_rules()
     if engine is not None:
         try:
-            for m in engine.scan_file(record.staged_path):
+            try:
+                db_matches = engine.scan_file(record.staged_path, raise_on_error=True)
+            except TypeError:
+                db_matches = engine.scan_file(record.staged_path)
+            for m in db_matches:
                 matches.append({"rule": m["rule_name"], "tags": m.get("tags", []), "meta": m.get("meta", {}), "source": "management-db"})
         except Exception as e:
             err = f"management-db scan failed: {type(e).__name__}: {str(e)[:200]}"

@@ -25,7 +25,8 @@ from typing import Any, Dict, List, Optional
 _lock = threading.Lock()
 _cache: Optional[List["CompiledSigmaRule"]] = None
 
-_MODIFIER_RE = re.compile(r"^(.*?)\|(contains|startswith|endswith|re)$")
+_SUPPORTED_MATCH_MODIFIERS = {"contains", "startswith", "endswith", "re"}
+_MAX_SIGMA_REGEX_LEN = 500
 
 
 def invalidate():
@@ -34,56 +35,84 @@ def invalidate():
         _cache = None
 
 
-def _value_matches(event_value: Any, rule_value: Any, modifier: Optional[str]) -> bool:
-    if event_value is None:
+def _compile_field_spec(field: str, rule_value: Any):
+    """Parse a Sigma field key (supporting chained modifiers such as
+    `CommandLine|contains|all`) and pre-compile any `|re` patterns once."""
+    parts = str(field).split("|")
+    base_field = parts[0]
+    raw_mods = [p.strip().lower() for p in parts[1:] if p.strip()]
+    require_all = "all" in raw_mods
+    match_mod = None
+    for m in raw_mods:
+        if m in _SUPPORTED_MATCH_MODIFIERS:
+            match_mod = m
+
+    raw_values = rule_value if isinstance(rule_value, list) else [rule_value]
+    if match_mod == "re":
+        compiled_values = []
+        for v in raw_values:
+            s = str(v)
+            if len(s) > _MAX_SIGMA_REGEX_LEN:
+                compiled_values.append(None)
+                continue
+            try:
+                compiled_values.append(re.compile(s))
+            except re.error:
+                compiled_values.append(None)
+    else:
+        compiled_values = [str(v).lower() for v in raw_values]
+
+    return (base_field, match_mod, require_all, compiled_values)
+
+
+def _compile_block(block: Any):
+    """Pre-compile a detection block (dict or list of dicts) into a fast
+    internal representation with pre-compiled regexes and parsed modifiers."""
+    if isinstance(block, list):
+        return ("or_list", [_compile_block(b) for b in block])
+    if isinstance(block, dict):
+        return ("and_dict", [_compile_field_spec(k, v) for k, v in block.items()])
+    return ("invalid", None)
+
+
+def _compiled_value_matches(event_value: Any, match_mod: Optional[str], require_all: bool, compiled_values: List[Any]) -> bool:
+    if event_value is None or not compiled_values:
         return False
     ev = str(event_value)
-    values = rule_value if isinstance(rule_value, list) else [rule_value]
-    for v in values:
-        v = str(v)
-        if modifier == "contains":
-            if v.lower() in ev.lower():
-                return True
-        elif modifier == "startswith":
-            if ev.lower().startswith(v.lower()):
-                return True
-        elif modifier == "endswith":
-            if ev.lower().endswith(v.lower()):
-                return True
-        elif modifier == "re":
-            try:
-                if re.search(v, ev):
-                    return True
-            except re.error:
-                continue
-        else:
-            if ev.lower() == v.lower():
-                return True
+    ev_lower = ev.lower()
+
+    def _single_match(v: Any) -> bool:
+        if match_mod == "re":
+            return v is not None and bool(v.search(ev))
+        if match_mod == "contains":
+            return v in ev_lower
+        if match_mod == "startswith":
+            return ev_lower.startswith(v)
+        if match_mod == "endswith":
+            return ev_lower.endswith(v)
+        return ev_lower == v
+
+    if require_all:
+        return all(_single_match(v) for v in compiled_values)
+    return any(_single_match(v) for v in compiled_values)
+
+
+def _compiled_block_matches(compiled_block: Any, event_fields: Dict[str, Any]) -> bool:
+    kind, payload = compiled_block
+    if kind == "or_list":
+        return any(_compiled_block_matches(b, event_fields) for b in payload)
+    if kind == "and_dict":
+        for base_field, match_mod, require_all, compiled_values in payload:
+            if not _compiled_value_matches(event_fields.get(base_field), match_mod, require_all, compiled_values):
+                return False
+        return True
     return False
 
 
-def _block_matches(block: Any, event_fields: Dict[str, Any]) -> bool:
-    """A detection block is either a dict (AND across its fields) or a list
-    of dicts (OR across the list -- Sigma's shorthand for multiple selection
-    variants under one name)."""
-    if isinstance(block, list):
-        return any(_block_matches(b, event_fields) for b in block)
-    if not isinstance(block, dict):
-        return False
-    for field, rule_value in block.items():
-        m = _MODIFIER_RE.match(field)
-        base_field, modifier = (m.group(1), m.group(2)) if m else (field, None)
-        if not _value_matches(event_fields.get(base_field), rule_value, modifier):
-            return False
-    return True
-
-
-def _is_safe_bool_expr(node) -> bool:
+def _is_safe_bool_expr(node: ast.AST) -> bool:
     """Restricts the compiled condition AST to boolean logic only (BoolOp,
-    Not, bare Name, bare bool Constant) -- rejects anything else so a
-    malicious/malformed rule's condition string can never execute arbitrary
-    Python, even though we do run it through ast/eval."""
-    if isinstance(node, ast.BoolOp):
+    Not, bare Name, bare bool Constant)."""
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
         return all(_is_safe_bool_expr(v) for v in node.values)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
         return _is_safe_bool_expr(node.operand)
@@ -94,6 +123,23 @@ def _is_safe_bool_expr(node) -> bool:
     return False
 
 
+def _eval_bool_ast(node: ast.AST, env: Dict[str, bool]) -> bool:
+    """Recursively evaluate a validated boolean AST without calling eval()."""
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            return all(_eval_bool_ast(v, env) for v in node.values)
+        if isinstance(node.op, ast.Or):
+            return any(_eval_bool_ast(v, env) for v in node.values)
+        return False
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return not _eval_bool_ast(node.operand, env)
+    if isinstance(node, ast.Name):
+        return bool(env.get(node.id, False))
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return node.value
+    return False
+
+
 class CompiledSigmaRule:
     def __init__(self, rule_id: str, name: str, detection: Dict[str, Any]):
         self.rule_id = rule_id
@@ -101,47 +147,77 @@ class CompiledSigmaRule:
         self.detection = detection
         self.condition = str(detection.get("condition") or "").strip()
         self.block_names = [k for k in detection.keys() if k != "condition"]
+        # Map arbitrary block names (including hyphenated ones like
+        # `selection-1`) to guaranteed-valid Python identifiers `b0`, `b1`, ...
+        self._name_to_id = {bname: f"b{idx}" for idx, bname in enumerate(self.block_names)}
+        self._compiled_blocks = {
+            self._name_to_id[bname]: _compile_block(detection[bname])
+            for bname in self.block_names
+        }
+        self._condition_ast = self._parse_condition_ast()
 
     def _resolve_quantifiers(self, expr: str) -> str:
         def repl(pattern: str, all_of: bool) -> str:
-            matched = [b for b in self.block_names if fnmatch.fnmatch(b, pattern)]
+            if pattern == "them":
+                matched = list(self.block_names)
+            else:
+                matched = [b for b in self.block_names if fnmatch.fnmatch(b, pattern)]
             if not matched:
                 return "False"
             joiner = " and " if all_of else " or "
-            return "(" + joiner.join(f"__{b}__" for b in matched) + ")"
+            return "(" + joiner.join(self._name_to_id[b] for b in matched) + ")"
 
-        expr = re.sub(r"\b(?:1|any)\s+of\s+([A-Za-z0-9_*]+)", lambda m: repl(m.group(1), False), expr)
-        expr = re.sub(r"\ball\s+of\s+([A-Za-z0-9_*]+)", lambda m: repl(m.group(1), True), expr)
+        expr = re.sub(
+            r"\b(?:1|any)\s+of\s+([A-Za-z0-9_*-]+)",
+            lambda m: repl(m.group(1), False),
+            expr,
+        )
+        expr = re.sub(
+            r"\ball\s+of\s+([A-Za-z0-9_*-]+)",
+            lambda m: repl(m.group(1), True),
+            expr,
+        )
         return expr
+
+    def _parse_condition_ast(self) -> Optional[ast.AST]:
+        if not self.block_names or not self.condition:
+            return None
+        expr = self._resolve_quantifiers(self.condition)
+        for bname in sorted(self.block_names, key=len, reverse=True):
+            safe_id = self._name_to_id[bname]
+            expr = re.sub(
+                rf"(?<![A-Za-z0-9_-]){re.escape(bname)}(?![A-Za-z0-9_-])",
+                safe_id,
+                expr,
+            )
+        try:
+            tree = ast.parse(expr, mode="eval")
+        except SyntaxError:
+            return None
+        if not _is_safe_bool_expr(tree.body):
+            return None
+        return tree.body
 
     def evaluate(self, event_fields: Dict[str, Any]) -> bool:
         if not self.block_names:
             return False
-        block_results = {name: _block_matches(self.detection[name], event_fields) for name in self.block_names}
 
         if not self.condition:
             # Sigma default with no explicit condition: match if the single
             # block present matches.
             if len(self.block_names) == 1:
-                return block_results[self.block_names[0]]
+                only_id = self._name_to_id[self.block_names[0]]
+                return _compiled_block_matches(self._compiled_blocks[only_id], event_fields)
             return False
 
-        expr = self._resolve_quantifiers(self.condition)
-        for name in sorted(self.block_names, key=len, reverse=True):
-            expr = re.sub(rf"\b{re.escape(name)}\b", f"__{name}__", expr)
-
-        try:
-            tree = ast.parse(expr, mode="eval")
-        except SyntaxError:
-            return False
-        if not _is_safe_bool_expr(tree.body):
+        if self._condition_ast is None:
             return False
 
-        local_vars = {f"__{n}__": v for n, v in block_results.items()}
-        try:
-            return bool(eval(compile(tree, "<sigma-condition>", "eval"), {"__builtins__": {}}, local_vars))
-        except Exception:
-            return False
+        block_results = {
+            safe_id: _compiled_block_matches(cblock, event_fields)
+            for safe_id, cblock in self._compiled_blocks.items()
+        }
+        return _eval_bool_ast(self._condition_ast, block_results)
 
 
 def _load_active_rules() -> List[CompiledSigmaRule]:
@@ -186,7 +262,10 @@ def evaluate_event(event_fields: Dict[str, Any]) -> List[Dict[str, str]]:
 def test_rule(rule_yaml: str, sample_fields: Dict[str, Any]) -> Dict[str, Any]:
     """Dry-run for the Management page's 'test before saving' action."""
     import yaml
-    parsed = yaml.safe_load(rule_yaml)
+    try:
+        parsed = yaml.safe_load(rule_yaml)
+    except yaml.YAMLError as e:
+        return {"matches": False, "error": f"Invalid YAML: {e}"}
     detection = parsed.get("detection") if isinstance(parsed, dict) else None
     if not isinstance(detection, dict):
         return {"matches": False, "error": "No 'detection' block found in rule YAML."}

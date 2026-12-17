@@ -34,6 +34,9 @@ STAGING_ROOT = os.path.join(PROJECT_ROOT, f"investigation_staging_{datetime.now(
 EXTRA_CATEGORIES = ["ProgramDataList", "AlternateDataStreams", "VSS_Shadows", "SysinternalsAutoruns",
     "CommonMalwarePaths", "MFT", "Timeline"]
 APPDATA_PUBLIC_MAX_FILE_BYTES = 25 * 1024 * 1024  # 25MB cap on a single top-level dropped file
+DOWNLOADS_TEMP_MAX_FILE_BYTES = 100 * 1024 * 1024  # 100MB cap per file in Downloads / TempFolder
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_TOOLS_MANIFEST_CACHE = None
 
 FILE_CATEGORIES = ["Downloads", "TempFolder", "Shortcuts", "ProgramDataList",
     "AlternateDataStreams", "BrowserHistory", "StartupFolders", "ScheduledTasks",
@@ -121,12 +124,25 @@ def load_progress(staging_root, drive_letter, scope):
 
 def save_progress(staging_root, progress):
     progress["last_updated"] = datetime.now().isoformat()
+    target_path = _progress_path(staging_root)
+    tmp_path = target_path + ".tmp"
     try:
         os.makedirs(staging_root, exist_ok=True)
-        with open(_progress_path(staging_root), "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(progress, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target_path)
     except Exception as e:
         log_error("Failed to save collection_progress.json", e)
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
 
 def is_stop_requested(staging_root):
     return os.path.isfile(_stop_flag_path(staging_root))
@@ -167,6 +183,7 @@ def resolve_config_path(config_arg=None):
         return config_arg
     candidates = [
         os.path.join(PROJECT_ROOT, "collector_paths.json"),
+        os.path.join(getattr(sys, "_MEIPASS", PROJECT_ROOT), "collector_paths.json"),
         os.path.join(os.getcwd(), "collector_paths.json"),
     ]
     for c in candidates:
@@ -236,13 +253,82 @@ def setup_staging_env(categories):
 
 def _username_prefix(path_str):
     parts = path_str.split(os.sep)
-    if "Users" in parts:
-        try:
-            idx = parts.index("Users")
+    for idx, part in enumerate(parts):
+        if part.lower() == "users" and idx + 1 < len(parts):
             return f"{parts[idx + 1]}_"
-        except IndexError:
-            pass
     return ""
+
+
+def _path_disambiguator(path_str):
+    norm = os.path.normcase(os.path.abspath(path_str))
+    return hashlib.sha256(norm.encode("utf-8", errors="ignore")).hexdigest()[:8]
+
+
+def _is_reparse_or_symlink(path):
+    try:
+        if os.path.islink(path):
+            return True
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+            get_attrs = ctypes.windll.kernel32.GetFileAttributesW
+            get_attrs.argtypes = [wintypes.LPCWSTR]
+            get_attrs.restype = wintypes.DWORD
+            attrs = get_attrs(str(path))
+            if attrs != 0xFFFFFFFF and (attrs & _FILE_ATTRIBUTE_REPARSE_POINT):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _load_tools_manifest():
+    global _TOOLS_MANIFEST_CACHE
+    if _TOOLS_MANIFEST_CACHE is not None:
+        return _TOOLS_MANIFEST_CACHE
+    manifest_path = os.path.join(TOOLS_DIR, "tools_manifest.json")
+    if not os.path.isfile(manifest_path):
+        _TOOLS_MANIFEST_CACHE = {}
+        return _TOOLS_MANIFEST_CACHE
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            mapping = raw.get("tools", raw) if isinstance(raw.get("tools"), dict) else raw
+            _TOOLS_MANIFEST_CACHE = {k.lower(): str(v).lower() for k, v in mapping.items() if isinstance(k, str)}
+            return _TOOLS_MANIFEST_CACHE
+    except Exception as e:
+        log_warning(f"Failed to read tools_manifest.json: {e}")
+    _TOOLS_MANIFEST_CACHE = {}
+    return _TOOLS_MANIFEST_CACHE
+
+
+def _verify_tool_integrity(tool_path):
+    """Verify a tool binary against tools/tools_manifest.json when present.
+    Blocks execution on SHA-256 mismatch; warns if manifest exists without an entry."""
+    manifest = _load_tools_manifest()
+    if not manifest:
+        return True
+    exe_name = os.path.basename(tool_path).lower()
+    expected = manifest.get(exe_name)
+    if not expected:
+        log_warning(f"Tool '{exe_name}' is not listed in tools_manifest.json -- blocking unverified binary.")
+        return False
+    try:
+        actual = compute_file_hash(tool_path, "sha256").lower()
+    except Exception as e:
+        log_error(f"Could not hash tool '{tool_path}' for integrity check", e)
+        return False
+    if actual != expected:
+        log_error(
+            f"Tool integrity check FAILED for {exe_name}: expected sha256={expected[:16]}..., "
+            f"got {actual[:16]}... -- refusing to execute."
+        )
+        return False
+    return True
+
 
 def compute_file_hash(path, algorithm=HASH_ALGORITHM, chunk_size=4 * 1024 * 1024):
     hasher = hashlib.new(algorithm)
@@ -256,6 +342,9 @@ def compute_file_hash(path, algorithm=HASH_ALGORITHM, chunk_size=4 * 1024 * 1024
 
 def copy_file_verified(src, dest_file, algorithm=HASH_ALGORITHM):
     result = {"success": False, "verified": False, "src_hash": None, "dest_hash": None, "size_bytes": None, "error": None}
+    if _is_reparse_or_symlink(src):
+        result["error"] = "Skipped symlink or Windows reparse point"
+        return result
     try:
         result["src_hash"] = compute_file_hash(src, algorithm)
     except Exception as e:
@@ -275,6 +364,10 @@ def copy_file_verified(src, dest_file, algorithm=HASH_ALGORITHM):
         result["size_bytes"] = os.path.getsize(dest_file)
     except Exception as e:
         result["error"] = f"Failed to hash destination after copy: {e}"
+        try:
+            os.remove(dest_file)
+        except OSError:
+            pass
         return result
     if result["src_hash"] == result["dest_hash"]:
         result["verified"] = True
@@ -309,11 +402,31 @@ def record_manifest_entry(category, src, dest_file, verify_result):
         hv["failures"].append(entry)
         log_error(f"Hash verification FAILED for {src} -> {dest_file} | {verify_result['error']}")
 
+def _exceeds_category_size_cap(src, category):
+    if category in ("Downloads", "TempFolder"):
+        try:
+            size = os.path.getsize(src)
+            if size > DOWNLOADS_TEMP_MAX_FILE_BYTES:
+                log_warning(
+                    f"[{category}] Skipping oversized file ({size // (1024 * 1024)}MB > "
+                    f"{DOWNLOADS_TEMP_MAX_FILE_BYTES // (1024 * 1024)}MB cap): {src}"
+                )
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def copy_preserving_context(src, dest_dir, category="Unknown"):
     if not os.path.isfile(src):
         return False
-    filename = _username_prefix(src) + os.path.basename(src)
-    dest_file = os.path.join(dest_dir, filename)
+    if _exceeds_category_size_cap(src, category):
+        return False
+    prefix = _username_prefix(src)
+    base = os.path.basename(src)
+    dest_file = os.path.join(dest_dir, prefix + base)
+    if os.path.exists(dest_file):
+        dest_file = os.path.join(dest_dir, f"{prefix}{_path_disambiguator(src)}_{base}")
     result = copy_file_verified(src, dest_file)
     record_manifest_entry(category, src, dest_file, result)
     return result["verified"]
@@ -339,6 +452,9 @@ def copy_matched_path(src, dest_dir, category="Unknown"):
                 continue
             for fname in files:
                 full_src = os.path.join(root, fname)
+                if _exceeds_category_size_cap(full_src, category):
+                    failed += 1
+                    continue
                 dest_file = os.path.join(target_root, fname)
                 result = copy_file_verified(full_src, dest_file)
                 record_manifest_entry(category, full_src, dest_file, result)
@@ -422,6 +538,9 @@ def extract_sysinternals_autoruns(target_drive):
         log_warning("autorunsc.exe not found in tools folder. Skipping Sysinternals extraction.")
         execution_report["Parsing"]["SysinternalsAutoruns"] = {"status": "skipped", "detail": "autorunsc.exe missing"}
         return
+    if not _verify_tool_integrity(autorunsc_tool):
+        execution_report["Parsing"]["SysinternalsAutoruns"] = {"status": "failed", "detail": "tool integrity check failed"}
+        return
     sys_root = os.path.join(target_drive, "Windows")
     if not os.path.exists(sys_root):
         log_error(f"Target Windows directory not found at {sys_root}. Cannot run offline Autoruns.")
@@ -468,23 +587,41 @@ def extract_sysinternals_autoruns(target_drive):
                 f.write(content)
             reader = csv.DictReader(io.StringIO(content))
             binaries_extracted = 0
+            resolved_drive = os.path.abspath(target_drive)
             for row in reader:
                 try:
-                    image_path = row.get("Image Path", "")
+                    image_path = (row.get("Image Path", "") or "").strip().strip('"')
                     if not image_path or image_path.lower() == "file not found":
                         continue
+                    if image_path.startswith("\\\\"):
+                        log_warning(f"[SysinternalsAutoruns] Skipping UNC image path: {image_path}")
+                        continue
                     actual_path = ""
-                    if image_path[1:3] == ":\\":
-                        actual_path = target_drive + image_path[3:]
+                    if len(image_path) >= 3 and image_path[1:3] == ":\\":
+                        actual_path = os.path.join(target_drive, image_path[3:])
                     elif image_path.lower().startswith("\\systemroot\\"):
                         actual_path = os.path.join(sys_root, image_path[12:])
                     else:
                         actual_path = image_path
-                    if os.path.exists(actual_path) and os.path.isfile(actual_path):
-                        dest_file = os.path.join(bin_dest, f"{prof_name}_{os.path.basename(actual_path)}")
+                    if actual_path.startswith("\\\\"):
+                        log_warning(f"[SysinternalsAutoruns] Skipping UNC resolved path: {actual_path}")
+                        continue
+                    resolved_actual = os.path.abspath(actual_path)
+                    try:
+                        if os.path.commonpath([resolved_actual, resolved_drive]) != resolved_drive:
+                            log_warning(f"[SysinternalsAutoruns] Skipping path outside target drive: {resolved_actual}")
+                            continue
+                    except ValueError:
+                        log_warning(f"[SysinternalsAutoruns] Skipping cross-drive path: {resolved_actual}")
+                        continue
+                    if os.path.exists(resolved_actual) and os.path.isfile(resolved_actual):
+                        dest_file = os.path.join(
+                            bin_dest,
+                            f"{prof_name}_{_path_disambiguator(resolved_actual)}_{os.path.basename(resolved_actual)}",
+                        )
                         if not os.path.exists(dest_file):
-                            verify_result = copy_file_verified(actual_path, dest_file)
-                            record_manifest_entry("SysinternalsAutoruns", actual_path, dest_file, verify_result)
+                            verify_result = copy_file_verified(resolved_actual, dest_file)
+                            record_manifest_entry("SysinternalsAutoruns", resolved_actual, dest_file, verify_result)
                             if verify_result["verified"]:
                                 binaries_extracted += 1
                 except Exception as loop_e:
@@ -578,7 +715,7 @@ def extract_high_risk_appdata_and_public(target_drive):
                     cat_stats["files_failed"] += 1
                 else:
                     prefix = _username_prefix(entry.path)
-                    dest_file = os.path.join(raw_dest, f"{label}_{prefix}{entry.name}")
+                    dest_file = os.path.join(raw_dest, f"{label}_{prefix}{_path_disambiguator(entry.path)}_{entry.name}")
                     result = copy_file_verified(entry.path, dest_file)
                     record_manifest_entry(category, entry.path, dest_file, result)
                     manifest_entry["copied"] = result["verified"]
@@ -650,8 +787,9 @@ def check_volume_shadow_copies(target_drive):
     meta_dir = os.path.join(STAGING_ROOT, "VSS_Shadows", "metadata")
     os.makedirs(meta_dir, exist_ok=True)
     output_file = os.path.join(meta_dir, "vss_shadow_list.txt")
+    vssadmin_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "vssadmin.exe")
     try:
-        result = subprocess.run(["vssadmin", "list", "shadows", f"/for={drive_letter}"],
+        result = subprocess.run([vssadmin_exe, "list", "shadows", f"/for={drive_letter}"],
                                  capture_output=True, text=True, timeout=30)
         with open(output_file, "w", encoding="utf-8") as f:
             f.write(result.stdout or "")
@@ -692,6 +830,10 @@ def scan_for_alternate_data_streams(target_drive):
     # so INVALID_HANDLE_VALUE must be compared in its pointer-sized form.
     INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
     walk_onerror = _make_walk_onerror("AlternateDataStreams")
+
+    class WIN32_FIND_STREAM_DATA(ctypes.Structure):
+        _fields_ = [("StreamSize", ctypes.c_longlong), ("cStreamName", ctypes.c_wchar * 296)]
+
     try:
         with open(output_file, "w", encoding="utf-8") as out_f:
             out_f.write("--- ALTERNATE DATA STREAM SCAN REPORT ---\n\n")
@@ -700,8 +842,6 @@ def scan_for_alternate_data_streams(target_drive):
                     for root, _, files in os.walk(directory, onerror=walk_onerror):
                         for file in files:
                             full_path = os.path.join(root, file)
-                            class WIN32_FIND_STREAM_DATA(ctypes.Structure):
-                                _fields_ = [("StreamSize", ctypes.c_longlong), ("cStreamName", ctypes.c_wchar * 296)]
                             find_data = WIN32_FIND_STREAM_DATA()
                             handle = kernel32.FindFirstStreamW(full_path, 0, ctypes.byref(find_data), 0)
                             if handle and handle != INVALID_HANDLE_VALUE:
@@ -727,6 +867,9 @@ def run_tool_parser(tool_name, tool_exe, raw_target, meta_dir, arg_tokens):
         detail = f"{tool_exe} not found in tools directory"
         log_warning(f"Skipping {tool_name}: {detail}")
         execution_report["Parsing"][tool_name] = {"status": "skipped", "detail": detail}
+        return
+    if not _verify_tool_integrity(tool_path):
+        execution_report["Parsing"][tool_name] = {"status": "failed", "detail": "tool integrity check failed"}
         return
     raw_exists = os.path.exists(raw_target)
     raw_has_content = raw_exists and (os.path.isfile(raw_target) or bool(os.listdir(raw_target)))
@@ -814,6 +957,8 @@ def run_parsing_automation(scope="ALL"):
         if not os.path.exists(rip_tool):
             log_warning("Skipping RegRipper: rip.exe not found.")
             execution_report["Parsing"]["RegRipper"] = {"status": "skipped", "detail": "rip.exe not found"}
+        elif not _verify_tool_integrity(rip_tool):
+            execution_report["Parsing"]["RegRipper"] = {"status": "failed", "detail": "tool integrity check failed"}
         elif not os.path.exists(registry_raw) or not os.listdir(registry_raw):
             log_warning("Skipping RegRipper: no registry hives collected.")
             execution_report["Parsing"]["RegRipper"] = {"status": "skipped", "detail": "no hives collected"}
@@ -1018,6 +1163,9 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
     Returns:
         The execution_report dict with collection results
     """
+    target_drive = (target_drive or "").strip()
+    if not re.fullmatch(r"[A-Za-z]:\\?", target_drive):
+        raise ValueError(f"Invalid target drive: {target_drive!r} (expected e.g. 'C:' or 'D:\\')")
     if not target_drive.endswith("\\"):
         target_drive += "\\"
 

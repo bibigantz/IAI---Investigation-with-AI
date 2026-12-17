@@ -1,0 +1,14 @@
+{
+  "amcacheparser.exe": "3ab9272679fa970f95f2193ad39b1fe75d026edd9a621f5e3e716e09fe737d52",
+  "appcompatcacheparser.exe": "8ceed372c76e7b92266dc5863af4b9f2abffcfbabe3f35a09e81c84a9d3d57ba",
+  "autorunsc.exe": "a2394a11272ae38e7fb6ea862e783daa6d704a3d9c73a51dfe978b7692df6b1f",
+  "capa.exe": "edda89c65a445ce45b35959459932880d78b9f886065336eb3d1e38152b6c01f",
+  "evtxecmd.exe": "1c10a9a5fc9142430eb1cbf88bdbb846a9b7677be54e343692e413803e420114",
+  "floss.exe": "944d876e3ce4b4190a58cce6a0c96a5cdc47db40b75d86d717ffe612bde88ca3",
+  "jlecmd.exe": "79f9b6456d7df05e6632a4c26b90f84e005dfe18d9597ca08200474c737a2a7d",
+  "lecmd.exe": "6c86eb747cffaec1160da12d9c4ca60d6c5a0be2c97a7cc0909e97900083a64d",
+  "mftecmd.exe": "0b6deda2f7b147dc8d1efdfa3ae77f9e6570a91a5d78e5f03d8711bb4273e51b",
+  "pecmd.exe": "cc33aa9715da4138ef581d78c03e2857df4c9796c52d0303aeb5e5c3acf55008",
+  "rbcmd.exe": "1ab52723cb48776d2a00c1f06a46d05304215405036b5d16729d24e4dd6610a0",
+  "rip.exe": "3fbbc1edecc53449734e7335982ad7cc0d7da300c1b62ea6b1f6e4ecaf25207b"
+}

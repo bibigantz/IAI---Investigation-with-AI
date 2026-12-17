@@ -114,21 +114,40 @@ def _build_tree(pslist: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
     by_ppid = _children_by_ppid(pslist)
     visited = set()
 
-    def _node(pid: int) -> Dict[str, Any]:
-        visited.add(pid)
-        info = pslist[pid]
-        return {
-            "pid": pid, "name": info["name"], "ppid": info["ppid"],
-            "children": [_node(child) for child in by_ppid.get(pid, []) if child not in visited],
+    def _build_subtree(root_pid: int) -> Dict[str, Any]:
+        visited.add(root_pid)
+        info = pslist[root_pid]
+        root_node: Dict[str, Any] = {
+            "pid": root_pid,
+            "name": info["name"],
+            "ppid": info["ppid"],
+            "children": [],
         }
+        stack: List[Dict[str, Any]] = [root_node]
+        while stack:
+            node = stack.pop()
+            for child_pid in by_ppid.get(node["pid"], []):
+                if child_pid in visited:
+                    continue
+                visited.add(child_pid)
+                cinfo = pslist[child_pid]
+                child_node: Dict[str, Any] = {
+                    "pid": child_pid,
+                    "name": cinfo["name"],
+                    "ppid": cinfo["ppid"],
+                    "children": [],
+                }
+                node["children"].append(child_node)
+                stack.append(child_node)
+        return root_node
 
-    tree = [_node(pid) for pid in _tree_roots(pslist)]
+    tree = [_build_subtree(pid) for pid in _tree_roots(pslist) if pid not in visited]
     # Anything not reached from a genuine root sits in (or under) a PPID
     # cycle -- render each cycle as its own flagged pseudo-root instead of
-    # dropping it (the visited guard above stops the cycle recursing forever).
+    # dropping it (the visited guard above stops the cycle looping forever).
     for pid in find_ppid_cycle_pids(pslist):
         if pid not in visited:
-            node = _node(pid)
+            node = _build_subtree(pid)
             node["anomaly"] = "PPID Cycle"
             tree.append(node)
     return tree
@@ -225,10 +244,9 @@ class ProcessTreeMapperAgent(BaseHITLAgent):
     async def process_task(self, staging_root: Path):
         image_path = vol.locate_memory_image(staging_root)
         if image_path is None:
-            parsed_json_data = json.dumps({"error": "No memory image found under MemoryDumps/raw/"})
-            return await self.run_with_hitl(parsed_tool_data=parsed_json_data)
+            return await self.submit_skipped("No memory image found under MemoryDumps/raw/.")
 
-        pslist_rows = vol.run_plugin(image_path, "windows.pslist.PsList")
+        pslist_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.pslist.PsList")
         pslist_error = vol.tool_error_of(pslist_rows)
         if pslist_error:
             # Without pslist there is no process list to analyze -- report the
@@ -247,9 +265,8 @@ class ProcessTreeMapperAgent(BaseHITLAgent):
                     ),
                 },
             )
-        pstree_rows = vol.run_plugin(image_path, "windows.pstree.PsTree")
-        psxview_rows = vol.run_plugin(image_path, "windows.psxview.PsXView")
-        volatility_errors = [e for e in (vol.tool_error_of(pstree_rows), vol.tool_error_of(psxview_rows)) if e]
+        psxview_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.psxview.PsXView")
+        volatility_errors = [e for e in (vol.tool_error_of(psxview_rows),) if e]
 
         pslist = _normalize_pslist(pslist_rows)
         hidden_pids = compute_hidden_pids(pslist_rows, psxview_rows)
@@ -268,7 +285,6 @@ class ProcessTreeMapperAgent(BaseHITLAgent):
             "memory_image": str(image_path),
             "total_processes": len(pslist),
             "process_tree": tree,
-            "pstree_raw_row_count": len(pstree_rows),
             "automation_flagged_hidden_pids": hidden_pids,
             "automation_flagged_parent_anomalies": parent_anomalies,
             "automation_anomaly_score": anomaly_score,

@@ -7,13 +7,17 @@ philosophy, and cheap enough (~50KB of markdown total) that caching would be
 premature. If that ever changes, this module is the one place to add a
 cache.
 """
+import copy
+import html as _html
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 import markdown as md
 
-HELP_DIR = Path(__file__).resolve().parent.parent / "docs" / "help-center"
+_BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+HELP_DIR = _BASE_DIR / "docs" / "help-center"
 
 # Order here is the left-sidebar order -- matches how an analyst actually
 # encounters this platform: launch an investigation, then the three analysis
@@ -123,12 +127,13 @@ def _callout_repl(m: "re.Match") -> str:
 
 
 def _placeholder_box(alt: str) -> str:
+    safe_alt = _html.escape(_html.unescape(alt), quote=True)
     return (
         '<div class="help-img-placeholder">'
         '<svg class="icon" viewBox="0 0 24 24" width="28" height="28">'
         '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/>'
         '<path d="M21 15l-5-5-4 4-3-3-6 6"/></svg>'
-        f'<span>Screenshot placeholder: {alt}</span></div>'
+        f'<span>Screenshot placeholder: {safe_alt}</span></div>'
     )
 
 
@@ -147,7 +152,8 @@ _FIGURE_BLOCK_RE = re.compile(
 def _figure_block_repl(m: "re.Match") -> str:
     alt = m.group("alt")
     caption = m.group("caption")
-    caption_html = f"<figcaption>{caption}</figcaption>" if caption else ""
+    safe_caption = _html.escape(_html.unescape(caption), quote=True) if caption else ""
+    caption_html = f"<figcaption>{safe_caption}</figcaption>" if caption else ""
     return f'<figure class="help-figure">{_placeholder_box(alt)}{caption_html}</figure>'
 
 
@@ -203,19 +209,19 @@ def _load_all():
 
 def get_articles():
     """List of {source_file, module_index, title, html} in sidebar order."""
-    return _load_all()[0]
+    return copy.deepcopy(_load_all()[0])
 
 
 def get_toc():
     """Flat list of every heading across every article, in document order --
     the left-sidebar table of contents is built from this client-side."""
-    return _load_all()[1]
+    return copy.deepcopy(_load_all()[1])
 
 
 def get_search_index():
     """Flat list of {title, anchor, tags, module_title, excerpt} for the
     Help Center's client-side fuzzy search."""
-    return _load_all()[2]
+    return copy.deepcopy(_load_all()[2])
 
 
 def get_all_tags():

@@ -19,8 +19,9 @@ imperfect assumption fails loud rather than silently parsing garbage.
 
 import csv
 import re
+import sys
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.models import ExecutionArtifact
@@ -58,7 +59,7 @@ KNOWN_SYSTEM_BINARIES: Dict[str, List[str]] = {
 #   \device\harddiskvolumeN     -- raw NT device paths
 #   sysvol                      -- some Shimcache/Amcache renderings
 _VOLUME_ROOT_PREFIX = (
-    r"^(?:(?:\\\\\?\\)?[a-z]:"
+    r"^(?:(?:\\\\\?\\)?c:"
     r"|\\volume\{[^}\\]*\}"
     r"|\\device\\harddiskvolume\d+"
     r"|sysvol)"
@@ -168,6 +169,7 @@ def _resolve(header: List[str], exact_candidates: List[str], fuzzy_tokens: Optio
 
 
 def _read_csv_rows(csv_path: Path) -> Tuple[List[str], List[Dict[str, str]]]:
+    csv.field_size_limit(min(sys.maxsize, 10 * 1024 * 1024))
     with open(csv_path, "r", encoding="utf-8-sig", errors="ignore") as f:
         reader = csv.DictReader(f)
         header = reader.fieldnames or []
@@ -213,7 +215,7 @@ def parse_pecmd_csv(csv_path: Path) -> Tuple[List[ExecutionArtifact], Optional[s
             if len(candidates) <= 1:
                 candidates = [p.strip() for p in files_loaded_raw.split(",") if p.strip()]
             for cand in candidates:
-                if Path(cand.replace("/", "\\")).name.lower() == exe_name.lower():
+                if PureWindowsPath(cand).name.lower() == exe_name.lower():
                     full_path = cand
                     break
 
@@ -284,7 +286,7 @@ def parse_amcacheparser_csv(csv_path: Path) -> Tuple[List[ExecutionArtifact], Op
         full_path = (row.get(path_col) or "").strip()
         if not full_path:
             continue
-        exe_name = (row.get(name_col) or "").strip() if name_col else Path(full_path.replace("/", "\\")).name
+        exe_name = (row.get(name_col) or "").strip() if name_col else PureWindowsPath(full_path).name
 
         size_bytes = None
         if size_col:
@@ -350,7 +352,7 @@ def parse_appcompatcache_csv(csv_path: Path) -> Tuple[List[ExecutionArtifact], O
         full_path = (row.get(path_col) or "").strip()
         if not full_path:
             continue
-        exe_name = Path(full_path.replace("/", "\\")).name
+        exe_name = PureWindowsPath(full_path).name
 
         executed_raw = str(row.get(executed_col) or "").strip().lower() if executed_col else ""
         artifact = ExecutionArtifact(

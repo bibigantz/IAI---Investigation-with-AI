@@ -166,14 +166,20 @@ class ExclusionRule(Base):
 class User(Base):
     """Local account for this workstation-scoped tool. No external identity
     provider -- this is a single-box, potentially offline DFIR platform, so
-    auth is deliberately minimal: username/password + a role string."""
+    auth is deliberately minimal: username/password + role + admin approval
+    state + session_version for instant revocation."""
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String, unique=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    role = Column(String, default="analyst")  # 'admin', 'analyst', 'viewer'
+    role = Column(String, default="analyst")  # 'admin' (single account), 'analyst', 'viewer'
+    approval_status = Column(String, default="approved", nullable=False)  # 'pending', 'approved', 'rejected', 'disabled'
+    session_version = Column(Integer, default=1, nullable=False)
     created_at = Column(String, nullable=False)
+    approved_by = Column(String, nullable=True)
+    approved_at = Column(String, nullable=True)
+    last_login_at = Column(String, nullable=True)
     must_change_password = Column(Boolean, default=False)
 
 

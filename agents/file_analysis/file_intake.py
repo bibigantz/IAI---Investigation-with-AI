@@ -129,15 +129,44 @@ def _read_zone_identifier(path: str) -> Optional[Dict[str, str]]:
 
 
 _SAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._ \-()\[\]{}@+,=]")
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 
-def _safe_member_path(dest_root: Path, member_name: str) -> Optional[Path]:
-    """Zip-slip guard: drop absolute/drive/parent components and anything
-    that would resolve outside dest_root."""
+def _has_path_traversal(member_name: str) -> bool:
+    """Detect zip-slip / path traversal on the raw archive member name
+    BEFORE any sanitization strips '..' or leading slashes/drive prefixes."""
+    if not member_name:
+        return False
+    if member_name.startswith(("/", "\\")):
+        return True
+    for part in re.split(r"[\\/]+", member_name):
+        if part == ".." or re.match(r"^[A-Za-z]:", part):
+            return True
+    return False
+
+
+def _safe_member_path(dest_root: Path, member_name: str, member_idx: Optional[int] = None) -> Optional[Path]:
+    """Zip-slip guard: drop absolute/drive/parent components, strip trailing
+    dots/spaces, prefix Windows reserved device names, and ensure the final
+    path resolves inside dest_root."""
     parts = [p for p in re.split(r"[\\/]+", member_name) if p and p not in (".", "..") and not re.match(r"^[A-Za-z]:$", p)]
     if not parts:
         return None
-    cleaned = [_SAFE_COMPONENT.sub("_", p)[:120] for p in parts]
+    cleaned = []
+    for p in parts:
+        c = _SAFE_COMPONENT.sub("_", p)[:120].rstrip(". ")
+        if not c or c in (".", ".."):
+            c = "_"
+        stem = c.split(".", 1)[0].upper()
+        if stem in _WINDOWS_RESERVED_NAMES:
+            c = "_" + c
+        cleaned.append(c)
+    if member_idx is not None:
+        cleaned[-1] = f"{member_idx:04d}_{cleaned[-1]}"[:128]
     target = (dest_root.joinpath(*cleaned)).resolve()
     try:
         target.relative_to(dest_root.resolve())
@@ -157,6 +186,7 @@ def _extract_zip(container: Path, dest_root: Path, budget: _ExtractionBudget) ->
         zf = zipfile.ZipFile(container)
     except Exception as e:
         return [], [{"type": "Unreadable Archive", "severity": "Low", "detail": f"ZIP could not be opened: {e}"}]
+    seen_targets: set = set()
     with zf:
         infos = [i for i in zf.infolist() if not i.is_dir()][:MAX_CONTAINER_MEMBERS]
         encrypted = any(i.flag_bits & 0x1 for i in infos)
@@ -164,10 +194,16 @@ def _extract_zip(container: Path, dest_root: Path, budget: _ExtractionBudget) ->
             indicators.append({"type": "Password-Protected Archive", "severity": "Medium",
                                "detail": "Archive members are encrypted -- a common way to slip payloads past mail/AV scanning (T1027.013)."})
         password_used = None
-        for info in infos:
+        for idx, info in enumerate(infos):
+            if budget.bytes_left <= 0:
+                break
+            if _has_path_traversal(info.filename):
+                indicators.append({"type": "Path Traversal Member Name", "severity": "High",
+                                   "detail": f"Member name '{info.filename}' attempts to escape the extraction folder (zip-slip)."})
+                continue
             if info.file_size > MAX_MEMBER_BYTES or info.file_size > budget.bytes_left:
                 continue
-            if info.compress_size and info.file_size / max(info.compress_size, 1) > MAX_COMPRESSION_RATIO and info.file_size > 10_000_000:
+            if info.compress_size and info.file_size / max(info.compress_size, 1) > MAX_COMPRESSION_RATIO and info.file_size > 1_000_000:
                 indicators.append({"type": "Zip Bomb Pattern", "severity": "Medium",
                                    "detail": f"Member '{info.filename}' expands {info.file_size // max(info.compress_size, 1)}x -- skipped."})
                 continue
@@ -176,11 +212,19 @@ def _extract_zip(container: Path, dest_root: Path, budget: _ExtractionBudget) ->
                 indicators.append({"type": "Path Traversal Member Name", "severity": "High",
                                    "detail": f"Member name '{info.filename}' attempts to escape the extraction folder (zip-slip)."})
                 continue
+            target_key = os.path.normcase(str(target))
+            if target_key in seen_targets:
+                target = _safe_member_path(dest_root, info.filename, member_idx=idx)
+                if target is None:
+                    continue
+                target_key = os.path.normcase(str(target))
+            read_limit = min(MAX_MEMBER_BYTES, budget.bytes_left)
             data = None
             candidates = [password_used] if password_used is not None else ZIP_PASSWORDS
             for pwd in candidates:
                 try:
-                    data = zf.read(info, pwd=pwd)
+                    with zf.open(info, pwd=pwd) as fh:
+                        data = fh.read(read_limit + 1)
                     password_used = pwd
                     break
                 except RuntimeError:
@@ -189,10 +233,20 @@ def _extract_zip(container: Path, dest_root: Path, budget: _ExtractionBudget) ->
                     break
             if data is None:
                 continue
+            actual_ratio = len(data) / max(info.compress_size, 1)
+            if actual_ratio > MAX_COMPRESSION_RATIO and len(data) > 65_536:
+                indicators.append({"type": "Zip Bomb Pattern", "severity": "Medium",
+                                   "detail": f"Member '{info.filename}' decompressed {int(actual_ratio)}x ({len(data)} bytes) -- skipped."})
+                continue
+            if len(data) > read_limit:
+                indicators.append({"type": "Zip Bomb Pattern", "severity": "Medium",
+                                   "detail": f"Member '{info.filename}' exceeded extraction size limit ({read_limit} bytes) -- skipped."})
+                continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if not (target.exists() and target.stat().st_size == len(data)):
                     target.write_bytes(data)
+                seen_targets.add(target_key)
                 budget.bytes_left -= len(data)
                 extracted.append((target, info.filename))
             except OSError:
@@ -217,17 +271,31 @@ def _extract_iso(container: Path, dest_root: Path, budget: _ExtractionBudget) ->
     if hidden:
         indicators.append({"type": "Hidden Files in Disk Image", "severity": "High",
                            "detail": f"ISO members flagged hidden (classic LNK-lure + hidden DLL layout): {', '.join(hidden[:10])}"})
-    for entry in entries:
+    seen_targets: set = set()
+    for idx, entry in enumerate(entries):
+        if budget.bytes_left <= 0:
+            break
+        if _has_path_traversal(entry["path"]):
+            indicators.append({"type": "Path Traversal Member Name", "severity": "High",
+                               "detail": f"ISO member name '{entry['path']}' attempts to escape the extraction folder."})
+            continue
         if entry["size"] > MAX_MEMBER_BYTES or entry["size"] > budget.bytes_left:
             continue
         target = _safe_member_path(dest_root, entry["path"])
         if target is None:
             continue
+        target_key = os.path.normcase(str(target))
+        if target_key in seen_targets:
+            target = _safe_member_path(dest_root, entry["path"], member_idx=idx)
+            if target is None:
+                continue
+            target_key = os.path.normcase(str(target))
         try:
-            data = reader.read_member(entry, MAX_MEMBER_BYTES)
+            data = reader.read_member(entry, min(MAX_MEMBER_BYTES, budget.bytes_left))
             target.parent.mkdir(parents=True, exist_ok=True)
             if not (target.exists() and target.stat().st_size == len(data)):
                 target.write_bytes(data)
+            seen_targets.add(target_key)
             budget.bytes_left -= len(data)
             extracted.append((target, entry["path"]))
         except OSError:
@@ -355,7 +423,7 @@ def build_intake_manifest(staging_root: Path) -> FileIntakeManifest:
             first_by_hash[sha] = record.relative_path
         records.append(record)
 
-        is_zip = record.type_family == "archive" and record.detected_type.startswith(("ZIP", "Java"))
+        is_zip = record.type_family == "archive" and record.detected_type.startswith(("ZIP", "Java", "Android APK"))
         is_iso = record.type_family == "disk_image" and record.detected_type.startswith("ISO9660")
         if record.duplicate_of or depth >= MAX_CONTAINER_DEPTH or not (is_zip or is_iso):
             continue
@@ -391,11 +459,12 @@ def write_manifest(manifest: FileIntakeManifest, staging_root: Path) -> Path:
                              "size_bytes", "md5", "sha1", "sha256", "ssdeep", "entropy", "motw", "handoff_from",
                              "parent_container", "duplicate_of", "indicators"])
             for r in manifest.records:
-                writer.writerow([r.relative_path, r.original_path or "", r.source_category, r.detected_type,
-                                 r.type_family, r.analysis_route, r.size_bytes, r.hashes.md5, r.hashes.sha1,
-                                 r.hashes.sha256, r.hashes.ssdeep or "", r.entropy, r.has_motw,
-                                 r.handoff_source_agent or "", r.parent_container or "", r.duplicate_of or "",
-                                 "; ".join(i["type"] for i in r.indicators)])
+                row = [r.relative_path, r.original_path or "", r.source_category, r.detected_type,
+                       r.type_family, r.analysis_route, r.size_bytes, r.hashes.md5, r.hashes.sha1,
+                       r.hashes.sha256, r.hashes.ssdeep or "", r.entropy, r.has_motw,
+                       r.handoff_source_agent or "", r.parent_container or "", r.duplicate_of or "",
+                       "; ".join(i["type"] for i in r.indicators)]
+                writer.writerow([fc.sanitize_csv_cell(c) for c in row])
     except OSError:
         pass
     return path

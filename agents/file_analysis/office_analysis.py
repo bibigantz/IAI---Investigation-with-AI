@@ -71,6 +71,35 @@ _REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _ONENOTE_FILE_GUID = bytes.fromhex("e716e3bd65261145a4c48d4d0b7a9eac")
 _EQUATION_HEX = "4571756174696f6e2e33"  # 'Equation.3'
 _PACKAGE_HEX = "5061636b616765"  # 'Package'
+_XML_UNSAFE_DTD_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.I)
+MAX_OOXML_TOTAL_UNCOMPRESSED = 100_000_000
+MAX_OOXML_COMPRESSION_RATIO = 150
+MAX_OOXML_MEMBERS = 2000
+
+
+def _prescreen_ooxml_zip(path: str) -> Tuple[bool, Optional[str]]:
+    """Pre-screen an OOXML ZIP container for zip-bomb indicators (excessive
+    member count, oversized members, high compression ratio, or excessive total
+    uncompressed size) before handing it to oletools."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_OOXML_MEMBERS:
+                return False, f"OOXML has {len(infos)} members (limit {MAX_OOXML_MEMBERS})"
+            total_uncompressed = 0
+            for info in infos:
+                if info.file_size > MAX_OOXML_PART_BYTES:
+                    return False, f"OOXML member '{info.filename}' declares {info.file_size} bytes uncompressed (limit {MAX_OOXML_PART_BYTES})"
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_OOXML_TOTAL_UNCOMPRESSED:
+                    return False, f"OOXML total uncompressed size exceeds {MAX_OOXML_TOTAL_UNCOMPRESSED} bytes"
+                if info.file_size > 1_000_000:
+                    ratio = info.file_size / max(info.compress_size, 1)
+                    if ratio > MAX_OOXML_COMPRESSION_RATIO:
+                        return False, f"OOXML member '{info.filename}' has compression ratio {int(ratio)}x (limit {MAX_OOXML_COMPRESSION_RATIO}x)"
+    except Exception:
+        return True, None
+    return True, None
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +245,11 @@ def _ooxml_checks(path: str, report: OfficeDocumentReport, texts: List[str]) -> 
                 blob = _read_ooxml_part(zf, n, 2_000_000, oversized)
                 if blob is None:
                     continue
+                if _XML_UNSAFE_DTD_RE.search(blob):
+                    report.behaviors.append(BehaviorIndicator(
+                        keyword="Suspicious XML DTD/Entity Declaration", technique_id="T1027", severity="High",
+                        description=f"OOXML part '{n}' contains <!DOCTYPE or <!ENTITY -- skipped XML parsing (XXE/entity-expansion guard)."))
+                    continue
                 root = ET.fromstring(blob)
             except Exception:
                 continue
@@ -354,11 +388,18 @@ def analyze_document(record: FileIntakeRecord, use_oletools: bool) -> OfficeDocu
                                   analyzer="oletools" if use_oletools and fmt in ("OLE2", "OOXML", "RTF") else "builtin")
     texts: List[str] = []
     if fmt in ("OLE2", "OOXML") and use_oletools:
-        try:
-            _run_olevba(record.staged_path, report, texts)
-        except Exception as e:
-            report.analyzer = f"builtin (olevba failed: {str(e)[:80]})"
-        _run_msodde(record.staged_path, report)
+        ooxml_safe, unsafe_reason = _prescreen_ooxml_zip(record.staged_path) if fmt == "OOXML" else (True, None)
+        if not ooxml_safe:
+            report.analyzer = f"builtin (oletools skipped: {unsafe_reason})"
+            report.behaviors.append(BehaviorIndicator(
+                keyword="Suspicious OOXML Zip Bomb Pattern", technique_id="T1027", severity="Medium",
+                description=f"Skipped oletools on OOXML archive: {unsafe_reason}."))
+        else:
+            try:
+                _run_olevba(record.staged_path, report, texts)
+            except Exception as e:
+                report.analyzer = f"builtin (olevba failed: {str(e)[:80]})"
+            _run_msodde(record.staged_path, report)
     if fmt == "OOXML":
         _ooxml_checks(record.staged_path, report, texts)
     elif fmt == "OLE2" and report.analyzer.startswith("builtin"):

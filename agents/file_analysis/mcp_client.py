@@ -49,10 +49,21 @@ class MCPServerSpec:
         # shell-aware split; posix=False keeps Windows backslashes literal so
         # quoted paths like "C:\Program Files\..." survive as one argument.
         # (posix=False also keeps the surrounding quotes, so strip them.)
-        args = ([a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a
-                 for a in shlex.split(args_env, posix=False)]
-                if args_env else list(default_args or []))
-        timeout = float(os.getenv(f"{env_prefix}_TIMEOUT", "120"))
+        if args_env:
+            try:
+                raw_args = shlex.split(args_env, posix=False)
+            except ValueError:
+                raw_args = args_env.split()
+            args = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a
+                    for a in raw_args]
+        else:
+            args = list(default_args or [])
+        try:
+            timeout = float(os.getenv(f"{env_prefix}_TIMEOUT", "120"))
+            if timeout <= 0:
+                timeout = 120.0
+        except ValueError:
+            timeout = 120.0
         return cls(name=name, transport=transport, command=command, args=args, url=url, timeout=timeout,
                    explicitly_configured=bool(url or command_env))
 

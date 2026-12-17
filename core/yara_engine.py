@@ -39,7 +39,7 @@ def _compile_active_rules():
         return None, {}
 
     try:
-        compiled = yara.compile(sources=sources)
+        compiled = yara.compile(sources=sources, includes=False)
         return compiled, namespace_to_name
     except yara.Error as combined_error:
         # One bad rule shouldn't take down scanning for every other active
@@ -67,7 +67,7 @@ def _compile_active_rules():
         if not good_sources:
             return None, {}
         try:
-            compiled = yara.compile(sources=good_sources)
+            compiled = yara.compile(sources=good_sources, includes=False)
         except yara.Error as e:
             # Contract for "no rules available" is (None, {}); never let a
             # residual compile failure propagate out of get_compiled_rules()
@@ -81,7 +81,7 @@ def _compile_active_rules():
 def _compiles(sources: Dict[str, str]) -> Optional[str]:
     """Returns None if `sources` compiles as one set, else the error text."""
     try:
-        yara.compile(sources=sources)
+        yara.compile(sources=sources, includes=False)
         return None
     except yara.Error as e:
         return str(e)
@@ -142,27 +142,39 @@ def _isolate_compilable(sources: Dict[str, str]):
 def get_compiled_rules():
     global _cache
     with _lock:
+        if _cache is not None:
+            return _cache
+    # Perform DB reads and YARA compilation outside _lock, then swap atomically.
+    compiled = _compile_active_rules()
+    with _lock:
         if _cache is None:
-            _cache = _compile_active_rules()
+            _cache = compiled
         return _cache
 
 
 def validate_rule_text(rule_text: str) -> Optional[str]:
     """Returns an error string if the rule fails to compile, else None."""
     try:
-        yara.compile(source=rule_text)
+        yara.compile(source=rule_text, includes=False)
         return None
     except yara.Error as e:
         return str(e)
 
 
-def scan_file(filepath: str) -> List[Dict[str, Any]]:
+def scan_file(filepath: str, raise_on_error: bool = False) -> List[Dict[str, Any]]:
     compiled, namespace_to_name = get_compiled_rules()
     if not compiled:
         return []
     try:
         matches = compiled.match(filepath, timeout=10)
-    except (yara.Error, OSError):
+    except (yara.TimeoutError, yara.Error, OSError) as exc:
+        if raise_on_error:
+            raise
+        print(
+            f"[YARA][WARN] Failed to scan '{filepath}': {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
         return []
 
     results = []
