@@ -170,6 +170,29 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         # module-only fallback.
         return "__module__"
 
+    @staticmethod
+    def _detect_symbols_dir() -> Optional[str]:
+        """Locate the bundled offline Volatility3 ISF symbol directory
+        (tools/volatility_symbols/ containing windows.zip, linux.zip, mac.zip)."""
+        import os
+        candidates = []
+        env_dir = os.environ.get("VOLATILITY_SYMBOLS_DIR")
+        if env_dir:
+            candidates.append(Path(env_dir))
+        try:
+            from db.database import get_project_root
+            candidates.append(Path(get_project_root()) / "tools" / "volatility_symbols")
+        except Exception:
+            pass
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "tools" / "volatility_symbols")
+        candidates.append(Path(__file__).resolve().parents[2] / "tools" / "volatility_symbols")
+        for c in candidates:
+            if c.is_dir():
+                return str(c.resolve())
+        return None
+
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
                     output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
         if not isinstance(plugin, str) or not _PLUGIN_NAME_RE.match(plugin):
@@ -185,7 +208,11 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         # on an air-gapped analyst machine). Falls back to whatever symbols
         # are already cached locally, same as every other external tool in
         # this codebase degrading gracefully instead of calling out.
-        cmd += ["-q", "-r", "json", "--offline", "-f", str(image_path.resolve())]
+        cmd += ["-q", "-r", "json", "--offline"]
+        sym_dir = self._detect_symbols_dir()
+        if sym_dir:
+            cmd += ["-s", sym_dir]
+        cmd += ["-f", str(image_path.resolve())]
         if output_dir:
             output_dir.mkdir(parents=True, exist_ok=True)
             cmd += ["-o", str(output_dir.resolve())]

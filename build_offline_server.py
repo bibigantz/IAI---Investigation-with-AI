@@ -174,7 +174,8 @@ def build_offline_bundle(create_zip: bool = True) -> Path:
             for file_path in OUT_DIR.rglob("*"):
                 if file_path.is_file():
                     arcname = file_path.relative_to(DIST_ROOT).as_posix()
-                    zf.write(file_path, arcname)
+                    comp = zipfile.ZIP_STORED if file_path.suffix.lower() in (".zip", ".png", ".jpg", ".gz", ".xz") else zipfile.ZIP_DEFLATED
+                    zf.write(file_path, arcname, compress_type=comp)
         size_mb = OUT_ZIP.stat().st_size / (1024 * 1024)
         print(f"[+] Portable offline build archive created: {OUT_ZIP} ({size_mb:.1f} MB)")
 

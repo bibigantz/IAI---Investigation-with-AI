@@ -11,3 +11,4 @@ uploads/
 *.log
 .claude/
 investigation_staging_*/
+tools/volatility_symbols/*.zip
