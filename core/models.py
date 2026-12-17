@@ -37,6 +37,10 @@ class RegistryPersistenceEntry(BaseModel):
         description="E.g. 'Run Key', 'RunOnce Key', 'Service ImagePath', 'Winlogon Shell/Userinit', 'AppInit_DLLs'"
     )
     mitre_technique: Optional[str] = Field(default=None, description="E.g. 'T1547.001'")
+    details: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Extra context, e.g. LoadAppInit_DLLs for AppInit_DLLs or ServiceDll for services",
+    )
 
 
 class CorrelatedSecurityEvent(BaseModel):
@@ -521,6 +525,8 @@ class AgentResponse(BaseModel):
     agent_name: str
     raw_data_parsed: Any
     ai_analysis: Dict
+    # PENDING_APPROVAL -> APPROVED, SKIPPED (nothing to analyze), or ERROR
+    # (the LLM analysis itself failed -- NOT a clean result).
     status: str = "PENDING_APPROVAL"
 
 

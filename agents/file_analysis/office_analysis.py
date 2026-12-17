@@ -50,6 +50,8 @@ OFFICE_FAMILIES = ("office_ole", "office_ooxml", "rtf", "onenote")
 MAX_DOCUMENTS = 60
 MAX_SOURCE_CHARS = 60_000
 LLM_SOURCE_CHARS = 12_000
+MAX_OOXML_PART_BYTES = 10_000_000  # uncompressed-size cap per OOXML zip part (decompression-bomb guard)
+MAX_OOXML_XML_PARTS = 200
 
 OFFICE_SYSTEM_PROMPT = (
     "You are a malicious-document analyst. You receive Office/RTF/OneNote documents already processed by "
@@ -138,8 +140,8 @@ def _run_olevba(path: str, report: OfficeDocumentReport, texts: List[str]) -> No
                 report.behaviors.append(BehaviorIndicator(
                     keyword="mraptor: SUSPICIOUS", technique_id="T1204.002", severity="High",
                     description=f"MacroRaptor flags auto-exec + {'write ' if m.write else ''}{'execute' if m.execute else ''} capability."))
-        except Exception:
-            pass
+        except Exception as e:
+            report.analyzer += f"; mraptor failed: {str(e)[:80]}"
 
 
 def _run_msodde(path: str, report: OfficeDocumentReport) -> None:
@@ -149,8 +151,8 @@ def _run_msodde(path: str, report: OfficeDocumentReport) -> None:
         text = fn(path)
         if text and text.strip():
             report.dde_links.extend([l.strip()[:300] for l in text.splitlines() if l.strip()][:10])
-    except Exception:
-        pass
+    except Exception as e:
+        report.analyzer += f"; msodde failed (DDE check incomplete): {str(e)[:80]}"
 
 
 def _run_rtfobj(data: bytes, report: OfficeDocumentReport) -> None:
@@ -169,31 +171,52 @@ def _run_rtfobj(data: bytes, report: OfficeDocumentReport) -> None:
                 if getattr(obj, "is_package", False):
                     label += f" OLE Package filename='{getattr(obj, 'filename', '')}'"
             report.embedded_objects.append(label[:300])
-    except Exception:
-        pass
+    except Exception as e:
+        report.analyzer += f"; rtfobj failed (embedded-object check incomplete): {str(e)[:80]}"
 
 
 # ---------------------------------------------------------------------------
 # Built-in layer (always)
 # ---------------------------------------------------------------------------
 
+def _read_ooxml_part(zf: zipfile.ZipFile, name: str, limit: int, oversized: List[str]) -> Optional[bytes]:
+    """Bounded read of one zip part. The declared UNCOMPRESSED size is checked
+    before any decompression, and the stream read itself is capped at `limit`
+    bytes, so a high-ratio member can never be fully inflated into memory."""
+    info = zf.getinfo(name)
+    if info.file_size > MAX_OOXML_PART_BYTES:
+        oversized.append(name)
+        return None
+    with zf.open(info) as fh:
+        return fh.read(min(limit, MAX_OOXML_PART_BYTES))
+
+
 def _ooxml_checks(path: str, report: OfficeDocumentReport, texts: List[str]) -> None:
     try:
         zf = zipfile.ZipFile(path)
     except Exception:
         return
+    oversized: List[str] = []
     with zf:
         names = zf.namelist()
         if any(n.lower().endswith("vbaproject.bin") for n in names):
             report.has_vba_macros = True
         if any(n.startswith("xl/macrosheets/") for n in names):
             report.has_xlm_macros = True
-        for n in names:
-            if n.startswith(("word/embeddings/", "xl/embeddings/", "ppt/embeddings/")) or "/activeX/" in n:
-                report.embedded_objects.append(n)
-        for n in [x for x in names if x.endswith(".rels")][:200]:
+        embedded = [n for n in names
+                    if n.startswith(("word/embeddings/", "xl/embeddings/", "ppt/embeddings/")) or "/activeX/" in n]
+        report.embedded_objects.extend(embedded)
+        if embedded:
+            report.behaviors.append(BehaviorIndicator(
+                keyword="Embedded OOXML object(s)", technique_id="T1204.002", severity="Medium",
+                description=f"Document contains {len(embedded)} embedded OLE/ActiveX part(s) "
+                            f"({', '.join(embedded[:5])}) -- common payload carrier (OLE Package, executable, nested document)."))
+        for n in [x for x in names if x.endswith(".rels")][:MAX_OOXML_XML_PARTS]:
             try:
-                root = ET.fromstring(zf.read(n)[:2_000_000])
+                blob = _read_ooxml_part(zf, n, 2_000_000, oversized)
+                if blob is None:
+                    continue
+                root = ET.fromstring(blob)
             except Exception:
                 continue
             for rel in root.iter(f"{_REL_NS}Relationship"):
@@ -203,15 +226,22 @@ def _ooxml_checks(path: str, report: OfficeDocumentReport, texts: List[str]) -> 
                 target = rel.get("Target") or ""
                 report.external_relationships.append({"part": n, "type": rtype, "target": target[:500]})
                 texts.append(target)
-        for n in names:
-            if n in ("word/document.xml", "word/settings.xml") or n.startswith("xl/worksheets/"):
-                try:
-                    xml = zf.read(n)[:5_000_000].decode("utf-8", errors="ignore")
-                except Exception:
+        dde_parts = [n for n in names
+                     if n in ("word/document.xml", "word/settings.xml") or n.startswith("xl/worksheets/")]
+        for n in dde_parts[:MAX_OOXML_XML_PARTS]:
+            try:
+                blob = _read_ooxml_part(zf, n, 5_000_000, oversized)
+                if blob is None:
                     continue
-                for m in re.finditer(r"(DDEAUTO|DDE)\b[^<]{0,300}", xml):
-                    if "instr" in xml[max(0, m.start() - 200):m.start()].lower() or "fldSimple" in xml[max(0, m.start() - 200):m.start()]:
-                        report.dde_links.append(re.sub(r"\s+", " ", m.group(0))[:300])
+                xml = blob.decode("utf-8", errors="ignore")
+            except Exception:
+                continue
+            for m in re.finditer(r"(DDEAUTO|DDE)\b[^<]{0,300}", xml):
+                if "instr" in xml[max(0, m.start() - 200):m.start()].lower() or "fldSimple" in xml[max(0, m.start() - 200):m.start()]:
+                    report.dde_links.append(re.sub(r"\s+", " ", m.group(0))[:300])
+    if oversized:
+        report.analyzer += (f"; skipped {len(oversized)} OOXML part(s) over {MAX_OOXML_PART_BYTES // 1_000_000}MB "
+                            f"uncompressed ({', '.join(oversized[:3])})")
 
 
 def _ole_fallback(data: bytes, report: OfficeDocumentReport, texts: List[str]) -> None:

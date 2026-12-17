@@ -21,6 +21,11 @@ class WebHITLBridge:
         self.is_paused = False
         self.pause_event = asyncio.Event()
         self.pause_event.set()
+        # The pipeline's actual running event loop (captured from the pipeline
+        # side in wait_if_paused), so Flask request threads can dispatch
+        # pause_event changes onto it via call_soon_threadsafe instead of
+        # mutating the asyncio.Event cross-thread.
+        self._pipeline_loop: Optional[asyncio.AbstractEventLoop] = None
         self.pending_approvals: Dict[str, Dict[str, Any]] = {}
         self.agent_states: Dict[str, Dict[str, Any]] = {}
         self.prompt_overrides: Dict[str, str] = {}
@@ -241,16 +246,24 @@ class WebHITLBridge:
         path = self._snapshot_path(self.active_investigation_id)
         if not path or not os.path.isdir(self.active_investigation_id):
             return
+        # Write to a temp file in the same directory and atomically swap it in,
+        # so a crash mid-write can never leave a truncated/invalid snapshot.
+        tmp_path = path + ".tmp"
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump({
                     "nodes": self.nodes,
                     "agent_states": self.agent_states,
                     "logs": self.logs,
                 }, f)
+            os.replace(tmp_path, path)
             self._last_snapshot_save = now
         except Exception:
-            pass
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
 
     def load_snapshot(self, staging_dir: str):
         """Restore a previously-saved dashboard snapshot for staging_dir, so
@@ -269,8 +282,24 @@ class WebHITLBridge:
             self.agent_states = data.get("agent_states") or {}
             self.logs = data.get("logs") or []
             self.pending_approvals = {}
-        except Exception:
+        except Exception as e:
+            msg = (
+                f"Dashboard snapshot {path} is corrupt or unreadable ({type(e).__name__}: {e}) -- "
+                f"previously saved topology/findings/log state for this investigation could NOT be "
+                f"restored; resetting dashboard state to a clean slate."
+            )
+            print(f"[HITL_BRIDGE][ERROR] {msg}", file=sys.stderr, flush=True)
             self.reset_state()
+            # Append directly rather than via log_event(): log_event() triggers
+            # save_snapshot() against whatever active_investigation_id is still
+            # set, which may be a different investigation at this point.
+            self.logs.append({
+                "timestamp": time.strftime("%H:%M:%S"),
+                "source": "SYSTEM",
+                "message": msg,
+                "level": "ERROR",
+                "raw_data": None,
+            })
 
     def log_event(self, source: str, message: str, level: str = "INFO", raw_data: Optional[Any] = None):
         entry = {
@@ -292,6 +321,19 @@ class WebHITLBridge:
             if parent_id and parent_id in self.nodes:
                 if state in ["GREEN", "YELLOW"]:
                     self.nodes[parent_id]["state"] = "GREEN"
+                elif state in ["BLUE", "RED"]:
+                    # AUTOMATIC mode jumps leaves straight GRAY -> BLUE (or RED
+                    # on a failed analysis) with no YELLOW step; a child that
+                    # is done means its parent chain is no longer idle, so
+                    # promote any GRAY ancestors to GREEN (never downgrade a
+                    # non-GRAY one).
+                    ancestor_id = parent_id
+                    seen = set()
+                    while ancestor_id and ancestor_id in self.nodes and ancestor_id not in seen:
+                        seen.add(ancestor_id)
+                        if self.nodes[ancestor_id].get("state") == "GRAY":
+                            self.nodes[ancestor_id]["state"] = "GREEN"
+                        ancestor_id = self.nodes[ancestor_id].get("parent")
             self.save_snapshot(force=True)
 
     def register_hitl_pause(self, agent_name: str, raw_data_parsed: Any, ai_analysis: Dict) -> asyncio.Event:
@@ -320,7 +362,15 @@ class WebHITLBridge:
         record = self.pending_approvals[agent_name]
         record["decision"] = {"action": action.upper(), "feedback": feedback}
 
-        if action.upper() == "APPROVE":
+        ai_analysis = record.get("ai_analysis")
+        analysis_failed = isinstance(ai_analysis, dict) and ai_analysis.get("status") == "ERROR"
+
+        if action.upper() == "APPROVE" and analysis_failed:
+            # Acknowledging a failed (LLM error) analysis must not render it
+            # as an approved/clean result.
+            self.update_node_state(agent_name, "RED")
+            self.log_event(agent_name, f"Analyst acknowledged FAILED analysis -- no findings recorded.", level="ERROR")
+        elif action.upper() == "APPROVE":
             self.update_node_state(agent_name, "BLUE")
             self.log_event(agent_name, f"Analyst APPROVED findings.", level="HITL")
         else:
@@ -475,28 +525,59 @@ class WebHITLBridge:
                 links.append({"source": n["parent"], "target": n["id"]})
         return {"nodes": nodes_list, "links": links}
 
+    def _sync_pause_event(self):
+        """Bring pause_event in line with is_paused. Runs on the pipeline
+        loop's thread (dispatched via call_soon_threadsafe) whenever that loop
+        is running; reads self.pause_event at call time so it always targets
+        the current event."""
+        if self.is_paused:
+            self.pause_event.clear()
+        else:
+            self.pause_event.set()
+
     async def wait_if_paused(self):
+        loop = asyncio.get_running_loop()
+        if self._pipeline_loop is not loop:
+            # Capture the pipeline's real running loop for set_pause_state().
+            # Each investigation runs under its own asyncio.run() loop, and an
+            # asyncio.Event that already waited under a previous loop stays
+            # bound to it, so start a fresh event for the new loop.
+            self._pipeline_loop = loop
+            self.pause_event = asyncio.Event()
+            self._sync_pause_event()
         if self.is_paused:
             self.log_event("SYSTEM", "Pipeline execution paused by analyst. Waiting for resume...", level="WARN")
             await self.pause_event.wait()
 
-    def set_pause_state(self, pause: bool):
+    def set_pause_state(self, pause: bool, announce: bool = True):
+        """Pause/resume the pipeline. Safe to call from any thread (e.g. Flask
+        request threads): if the pipeline's loop is running, the pause_event
+        change is dispatched onto it via call_soon_threadsafe rather than
+        touching the asyncio.Event cross-thread. With announce=False only the
+        pause flag/event is updated (no pipeline_status change, no log entry),
+        for internal resets such as starting/stopping an investigation."""
         self.is_paused = pause
-        loop = asyncio.get_event_loop()
 
+        loop = self._pipeline_loop
+        dispatched = False
+        if loop is not None and not loop.is_closed() and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(self._sync_pause_event)
+                dispatched = True
+            except RuntimeError:
+                # Loop closed between the check and the dispatch.
+                dispatched = False
+        if not dispatched:
+            # No pipeline loop running, so nothing can be awaiting the event.
+            self._sync_pause_event()
+
+        if not announce:
+            return
         if pause:
             self.pipeline_status = "PAUSED"
-            if loop.is_running():
-                loop.call_soon_threadsafe(self.pause_event.clear)
-            else:
-                self.pause_event.clear()
             self.log_event("SYSTEM", "Investigation execution PAUSED.", level="WARN")
         else:
             self.pipeline_status = "RUNNING"
-            if loop.is_running():
-                loop.call_soon_threadsafe(self.pause_event.set)
-            else:
-                self.pause_event.set()
             self.log_event("SYSTEM", "Investigation execution RESUMED.", level="WARN")
 
     def get_available_drives(self) -> List[Dict[str, Any]]:

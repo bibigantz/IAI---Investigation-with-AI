@@ -220,7 +220,12 @@ document.addEventListener("DOMContentLoaded", () => {
 // API FETCH & STATE UPDATE FUNCTIONS
 // ==========================================
 
+// In-flight guard: skip a poll tick if the previous /api/status request
+// hasn't returned yet, so a slow response can't land after a newer one.
+let fetchStatusInFlight = false;
 async function fetchStatus() {
+    if (fetchStatusInFlight) return;
+    fetchStatusInFlight = true;
     try {
         const res = await fetch("/api/status");
         const data = await res.json();
@@ -314,6 +319,8 @@ async function fetchStatus() {
 
     } catch (e) {
         console.error("Status fetch error:", e);
+    } finally {
+        fetchStatusInFlight = false;
     }
 }
 
@@ -926,16 +933,53 @@ async function resumeExistingStaging() {
     }
 }
 
+// Client-side "Clear console" cursor. /api/logs always returns the full
+// history, so clearLogs() records where the history ended at clear time and
+// fetchLogs() only renders entries after that point. Resets on page reload.
+// { count: number of entries at clear time, key: signature of last entry }
+let logsClearCursor = null;
+let lastFetchedLogs = [];
+
+function logEntryKey(log) {
+    if (!log) return "";
+    return `${log.timestamp}|${log.source}|${log.level}|${log.message}`;
+}
+
+// Returns the subset of `logs` that arrived after the last clearLogs() call.
+function filterClearedLogs(logs) {
+    if (!logsClearCursor || !logs || logs.length === 0) return logs || [];
+    const { count, key } = logsClearCursor;
+    // Fast path: history only grew since the clear, so the last cleared
+    // entry is still at the same index.
+    if (count > 0 && logs.length >= count && logEntryKey(logs[count - 1]) === key) {
+        return logs.slice(count);
+    }
+    // History was trimmed server-side (capped length): locate the last
+    // cleared entry by signature.
+    for (let i = logs.length - 1; i >= 0; i--) {
+        if (logEntryKey(logs[i]) === key) return logs.slice(i + 1);
+    }
+    // Cleared entry no longer present (trimmed away or history reset), so
+    // everything currently returned is newer than the clear point.
+    return logs;
+}
+
+let fetchLogsInFlight = false;
 async function fetchLogs() {
+    if (fetchLogsInFlight) return;
+    fetchLogsInFlight = true;
     try {
         const res = await fetch("/api/logs");
         const data = await res.json();
         const terminalStream = document.getElementById("terminal-stream");
         if (!terminalStream) return;
 
+        lastFetchedLogs = data.logs || [];
+        const visibleLogs = filterClearedLogs(lastFetchedLogs);
+
         terminalStream.innerHTML = "";
 
-        if (!data.logs || data.logs.length === 0) {
+        if (visibleLogs.length === 0) {
             const empty = document.createElement("div");
             empty.className = "terminal-empty";
             empty.textContent = "No log activity yet.";
@@ -943,7 +987,7 @@ async function fetchLogs() {
             return;
         }
 
-        data.logs.forEach(log => {
+        visibleLogs.forEach(log => {
             const div = document.createElement("div");
             div.className = `log-line ${log.level || ""}`;
 
@@ -968,10 +1012,18 @@ async function fetchLogs() {
         terminalStream.scrollTop = terminalStream.scrollHeight;
     } catch (e) {
         console.error("Fetch logs error:", e);
+    } finally {
+        fetchLogsInFlight = false;
     }
 }
 
 function clearLogs() {
+    if (lastFetchedLogs.length > 0) {
+        logsClearCursor = {
+            count: lastFetchedLogs.length,
+            key: logEntryKey(lastFetchedLogs[lastFetchedLogs.length - 1])
+        };
+    }
     const terminalStream = document.getElementById("terminal-stream");
     if (terminalStream) terminalStream.innerHTML = "";
 }
@@ -981,15 +1033,35 @@ function clearLogs() {
 // ==========================================
 
 async function pausePipeline() {
-    await fetch("/api/investigation/pause", { method: "POST" });
-    showToast("Investigation paused.", "warning");
-    fetchStatus();
+    try {
+        const res = await fetch("/api/investigation/pause", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not pause: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("Investigation paused.", "warning");
+        fetchStatus();
+    } catch (e) {
+        console.error("Pause error:", e);
+        showToast("Could not reach the server to pause the investigation.", "error");
+    }
 }
 
 async function resumePipeline() {
-    await fetch("/api/investigation/resume", { method: "POST" });
-    showToast("Investigation resumed.", "success");
-    fetchStatus();
+    try {
+        const res = await fetch("/api/investigation/resume", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not resume: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("Investigation resumed.", "success");
+        fetchStatus();
+    } catch (e) {
+        console.error("Resume error:", e);
+        showToast("Could not reach the server to resume the investigation.", "error");
+    }
 }
 
 async function stopPipeline() {
@@ -998,8 +1070,18 @@ async function stopPipeline() {
         { title: "Stop swarm", confirmLabel: "Stop", tone: "danger" }
     );
     if (!ok) return;
-    await fetch("/api/investigation/stop", { method: "POST" });
-    location.reload();
+    try {
+        const res = await fetch("/api/investigation/stop", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not stop the investigation: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        location.reload();
+    } catch (e) {
+        console.error("Stop error:", e);
+        showToast("Could not reach the server to stop the investigation.", "error");
+    }
 }
 
 async function returnToHub() {
@@ -1017,16 +1099,26 @@ async function injectQuickContext() {
     const text = input ? input.value.trim() : "";
     if (!text) return;
 
-    await fetch("/api/investigation/context", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            context_text: text,
-            staging_dir: currentState.active_investigation_id
-        })
-    });
-    input.value = "";
-    showToast("Case context injected into active investigation.", "success");
+    try {
+        const res = await fetch("/api/investigation/context", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                context_text: text,
+                staging_dir: currentState.active_investigation_id
+            })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not inject context: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        input.value = "";
+        showToast("Case context injected into active investigation.", "success");
+    } catch (e) {
+        console.error("Inject context error:", e);
+        showToast("Could not reach the server to inject context.", "error");
+    }
 }
 
 async function toggleMode() {
@@ -1048,7 +1140,10 @@ async function toggleMode() {
 // TOPOLOGY DAG CANVAS RENDERING (HIGH SPACING)
 // ==========================================
 
+let fetchTopologyInFlight = false;
 async function fetchTopology() {
+    if (fetchTopologyInFlight) return;
+    fetchTopologyInFlight = true;
     try {
         const res = await fetch("/api/topology");
         const data = await res.json();
@@ -1056,6 +1151,8 @@ async function fetchTopology() {
         renderTopologyCanvas(data);
     } catch (e) {
         console.error("Fetch topology error:", e);
+    } finally {
+        fetchTopologyInFlight = false;
     }
 }
 
@@ -1063,7 +1160,8 @@ const STATE_COLORS = {
     GRAY: "#5c6773",
     GREEN: "#34d399",
     YELLOW: "#f2a93b",
-    BLUE: "#38bdf8"
+    BLUE: "#38bdf8",
+    RED: "#fb5273"
 };
 
 function renderTopologyCanvas(data) {
@@ -1345,17 +1443,45 @@ function closeModal() {
     if (overlay) overlay.classList.remove("open");
 }
 
+// Parses a fetch Response as JSON, returning {} if the body isn't valid JSON
+// (e.g. an HTML error page) so callers can uniformly check data.success.
+async function readJsonSafe(res) {
+    try {
+        return await res.json();
+    } catch (e) {
+        return {};
+    }
+}
+
+// True when a mutation response indicates success: HTTP ok AND the JSON body
+// doesn't explicitly report success: false.
+function responseSucceeded(res, data) {
+    return !!(res && res.ok) && !(data && data.success === false);
+}
+
 async function submitApproveFromModal() {
     if (!currentState.selectedAgentId) return;
-    await fetch("/api/hitl/approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_name: currentState.selectedAgentId })
-    });
-    showToast("Findings approved. Swarm resuming.", "success");
-    closeModal();
-    fetchStatus();
-    fetchTopology();
+    try {
+        const res = await fetch("/api/hitl/approve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_name: currentState.selectedAgentId })
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok || !data.success) {
+            showToast(data.error || "This agent was already resolved.", "error");
+            fetchStatus();
+            fetchTopology();
+            return;
+        }
+        showToast("Findings approved. Swarm resuming.", "success");
+        closeModal();
+        fetchStatus();
+        fetchTopology();
+    } catch (e) {
+        console.error("Approve error:", e);
+        showToast("Could not reach the server to approve.", "error");
+    }
 }
 
 async function submitReviseFromModal() {
@@ -1367,25 +1493,40 @@ async function submitReviseFromModal() {
         return;
     }
 
-    await fetch("/api/hitl/revise", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_name: currentState.selectedAgentId, feedback: feedback })
-    });
-    input.value = "";
-    showToast("Revision feedback sent to the agent.", "info");
-    closeModal();
-    fetchStatus();
-    fetchTopology();
+    try {
+        const res = await fetch("/api/hitl/revise", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_name: currentState.selectedAgentId, feedback: feedback })
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok || !data.success) {
+            showToast(data.error || "This agent was already resolved.", "error");
+            fetchStatus();
+            fetchTopology();
+            return;
+        }
+        input.value = "";
+        showToast("Revision feedback sent to the agent.", "info");
+        closeModal();
+        fetchStatus();
+        fetchTopology();
+    } catch (e) {
+        console.error("Revise error:", e);
+        showToast("Could not reach the server to send revision feedback.", "error");
+    }
 }
 
 // ==========================================
 // AGENT CONTROL CENTER: GROUPS & TAB VIEW
 // ==========================================
 
+let fetchAgentsInFlight = false;
 async function fetchAgents() {
     const sidebar = document.getElementById("agent-sidebar-list");
     if (!sidebar) return;
+    if (fetchAgentsInFlight) return;
+    fetchAgentsInFlight = true;
 
     try {
         const res = await fetch("/api/agents");
@@ -1440,12 +1581,15 @@ async function fetchAgents() {
         }
     } catch (e) {
         console.error("Fetch agents error:", e);
+    } finally {
+        fetchAgentsInFlight = false;
     }
 }
 
 function buildAgentItem(agent) {
     const div = document.createElement("div");
     div.className = `agent-item ${currentState.selectedAgentId === agent.id ? "selected" : ""}`;
+    div.dataset.agentId = agent.id;
     div.addEventListener("click", () => selectAgentInControlCenter(agent.id));
 
     const top = document.createElement("div");
@@ -1474,7 +1618,9 @@ function selectAgentInControlCenter(agentId) {
 
     // Highlight item in sidebar
     const items = document.querySelectorAll(".agent-item");
-    items.forEach(el => el.classList.remove("selected"));
+    items.forEach(el => {
+        el.classList.toggle("selected", el.dataset.agentId === agentId);
+    });
 
     const title = document.getElementById("selected-agent-title");
     const role = document.getElementById("selected-agent-role");
@@ -1524,14 +1670,26 @@ async function savePromptOverride() {
 
 async function submitApproveFromPage() {
     if (!currentState.selectedAgentId) return;
-    await fetch("/api/hitl/approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_name: currentState.selectedAgentId })
-    });
-    showToast("Findings approved. Swarm resuming.", "success");
-    fetchStatus();
-    fetchAgents();
+    try {
+        const res = await fetch("/api/hitl/approve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_name: currentState.selectedAgentId })
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok || !data.success) {
+            showToast(data.error || "This agent was already resolved.", "error");
+            fetchStatus();
+            fetchAgents();
+            return;
+        }
+        showToast("Findings approved. Swarm resuming.", "success");
+        fetchStatus();
+        fetchAgents();
+    } catch (e) {
+        console.error("Approve error:", e);
+        showToast("Could not reach the server to approve.", "error");
+    }
 }
 
 async function submitReviseFromPage() {
@@ -1543,15 +1701,27 @@ async function submitReviseFromPage() {
         return;
     }
 
-    await fetch("/api/hitl/revise", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_name: currentState.selectedAgentId, feedback: feedback })
-    });
-    input.value = "";
-    showToast("Revision feedback sent to the agent.", "info");
-    fetchStatus();
-    fetchAgents();
+    try {
+        const res = await fetch("/api/hitl/revise", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_name: currentState.selectedAgentId, feedback: feedback })
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok || !data.success) {
+            showToast(data.error || "This agent was already resolved.", "error");
+            fetchStatus();
+            fetchAgents();
+            return;
+        }
+        input.value = "";
+        showToast("Revision feedback sent to the agent.", "info");
+        fetchStatus();
+        fetchAgents();
+    } catch (e) {
+        console.error("Revise error:", e);
+        showToast("Could not reach the server to send revision feedback.", "error");
+    }
 }
 
 // ==========================================
@@ -1591,7 +1761,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("keydown", handleTriageKeydown);
 });
 
+let fetchFindingsInFlight = false;
 async function fetchFindings() {
+    if (fetchFindingsInFlight) return;
+    fetchFindingsInFlight = true;
     try {
         // Always fetch dismissed + false_positive findings too (the server's
         // include_dismissed flag bundles both statuses) -- "Show dismissed"
@@ -1613,6 +1786,8 @@ async function fetchFindings() {
         renderFindingsList();
     } catch (e) {
         console.error("Fetch findings error:", e);
+    } finally {
+        fetchFindingsInFlight = false;
     }
 }
 
@@ -2293,6 +2468,14 @@ function findFindingById(findingId) {
 async function openFindingDrawer(findingId) {
     const f = findFindingById(findingId);
     if (!f) return;
+    // Switching directly from one finding's drawer to another (new card
+    // click, cluster extra row, j/k+Enter) never goes through
+    // closeFindingDrawer(), so release the previous finding's lock here.
+    if (currentDrawerFindingId && currentDrawerFindingId !== findingId) {
+        // Stop the old heartbeat first so it can't re-acquire the old lock.
+        if (drawerLockInterval) { clearInterval(drawerLockInterval); drawerLockInterval = null; }
+        fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/lock`, { method: "DELETE" }).catch(() => {});
+    }
     currentDrawerFindingId = findingId;
 
     document.getElementById("fd-title").textContent = f.anomaly_type || "Finding";
@@ -2424,47 +2607,87 @@ async function onConfidenceSlide(value) {
 async function applyTagsFromDrawer() {
     if (!currentDrawerFindingId) return;
     const tags = document.getElementById("fd-tags-input").value.split(",").map(t => t.trim()).filter(Boolean);
-    await fetch("/api/findings/tag", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ finding_id: currentDrawerFindingId, tags })
-    });
-    showToast("Tags updated.", "success");
-    fetchFindings();
+    try {
+        const res = await fetch("/api/findings/tag", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ finding_id: currentDrawerFindingId, tags })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not update tags: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("Tags updated.", "success");
+        fetchFindings();
+    } catch (e) {
+        console.error("Update tags error:", e);
+        showToast("Could not reach the server to update tags.", "error");
+    }
 }
 
 async function applyMitreFromDrawer() {
     if (!currentDrawerFindingId) return;
     const selected = [...document.getElementById("fd-mitre-select").selectedOptions].map(o => o.value);
-    await fetch("/api/findings/mitre", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ finding_id: currentDrawerFindingId, mitre_techniques: selected })
-    });
-    showToast("MITRE techniques updated.", "success");
-    fetchFindings();
+    try {
+        const res = await fetch("/api/findings/mitre", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ finding_id: currentDrawerFindingId, mitre_techniques: selected })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not update MITRE techniques: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("MITRE techniques updated.", "success");
+        fetchFindings();
+    } catch (e) {
+        console.error("Update MITRE error:", e);
+        showToast("Could not reach the server to update MITRE techniques.", "error");
+    }
 }
 
 async function applyAssignmentFromDrawer() {
     if (!currentDrawerFindingId) return;
     const assignedTo = document.getElementById("fd-assignee-input").value.trim();
-    await fetch("/api/findings/assign", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ finding_id: currentDrawerFindingId, assigned_to: assignedTo, actor: getActorName() })
-    });
-    showToast(assignedTo ? `Assigned to ${assignedTo}.` : "Assignment cleared.", "success");
-    fetchFindings();
+    try {
+        const res = await fetch("/api/findings/assign", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ finding_id: currentDrawerFindingId, assigned_to: assignedTo, actor: getActorName() })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not update assignment: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast(assignedTo ? `Assigned to ${assignedTo}.` : "Assignment cleared.", "success");
+        fetchFindings();
+    } catch (e) {
+        console.error("Update assignment error:", e);
+        showToast("Could not reach the server to update the assignment.", "error");
+    }
 }
 
 async function dismissFromDrawer(status) {
     if (!currentDrawerFindingId) return;
     const reason = window.prompt(`Reason for marking this finding as "${status}":`, "");
     if (reason === null) return;
-    await fetch("/api/findings/dismiss", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ finding_id: currentDrawerFindingId, status, reason, actor: getActorName() })
-    });
-    showToast("Finding updated.", "success");
-    closeFindingDrawer();
-    fetchFindings();
+    try {
+        const res = await fetch("/api/findings/dismiss", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ finding_id: currentDrawerFindingId, status, reason, actor: getActorName() })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not update finding: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("Finding updated.", "success");
+        closeFindingDrawer();
+        fetchFindings();
+    } catch (e) {
+        console.error("Dismiss finding error:", e);
+        showToast("Could not reach the server to update the finding.", "error");
+    }
 }
 
 async function deletePermanentlyFromDrawer() {
@@ -2546,12 +2769,23 @@ async function submitFindingComment() {
     const input = document.getElementById("fd-comment-input");
     const body = input.value.trim();
     if (!body) return;
-    await fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/comments`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, author: getActorName() })
-    });
-    input.value = "";
-    loadFindingComments(currentDrawerFindingId);
+    const findingId = currentDrawerFindingId;
+    try {
+        const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/comments`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ body, author: getActorName() })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not post comment: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        input.value = "";
+        if (currentDrawerFindingId === findingId) loadFindingComments(findingId);
+    } catch (e) {
+        console.error("Post comment error:", e);
+        showToast("Could not reach the server to post the comment.", "error");
+    }
 }
 
 async function loadFindingAuditLog(findingId) {

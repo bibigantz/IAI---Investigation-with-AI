@@ -69,20 +69,89 @@ def _normalize_pslist(rows: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
     return out
 
 
-def _build_tree(pslist: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _children_by_ppid(pslist: Dict[int, Dict[str, Any]]) -> Dict[Any, List[int]]:
     by_ppid: Dict[Any, List[int]] = {}
     for pid, info in pslist.items():
         by_ppid.setdefault(info["ppid"], []).append(pid)
+    return by_ppid
+
+
+def _tree_roots(pslist: Dict[int, Dict[str, Any]]) -> List[int]:
+    return [pid for pid, info in pslist.items() if info["ppid"] not in pslist]
+
+
+def find_ppid_cycle_pids(pslist: Dict[int, Dict[str, Any]]) -> List[int]:
+    """PIDs whose PPID chain loops back on itself (self-loop ppid == pid, or a
+    mutual cycle A->B->A -- e.g. PID reuse after a parent exited, or tampered
+    EPROCESS links). Such PIDs are never a root and never reachable from one,
+    so without this they'd silently vanish from the rendered tree."""
+    by_ppid = _children_by_ppid(pslist)
+    reachable = set()
+    stack = list(_tree_roots(pslist))
+    while stack:
+        pid = stack.pop()
+        if pid in reachable:
+            continue
+        reachable.add(pid)
+        stack.extend(by_ppid.get(pid, []))
+
+    cycle_pids = []
+    for pid in pslist:
+        if pid in reachable:
+            continue
+        # Unreachable = a cycle member OR a descendant of one; only flag the
+        # members (walk up the PPID chain and see if it returns to pid).
+        seen, cur = set(), pslist[pid]["ppid"]
+        while cur in pslist and cur not in seen and cur != pid:
+            seen.add(cur)
+            cur = pslist[cur]["ppid"]
+        if cur == pid:
+            cycle_pids.append(pid)
+    return cycle_pids
+
+
+def _build_tree(pslist: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    by_ppid = _children_by_ppid(pslist)
+    visited = set()
 
     def _node(pid: int) -> Dict[str, Any]:
+        visited.add(pid)
         info = pslist[pid]
         return {
             "pid": pid, "name": info["name"], "ppid": info["ppid"],
-            "children": [_node(child) for child in by_ppid.get(pid, [])],
+            "children": [_node(child) for child in by_ppid.get(pid, []) if child not in visited],
         }
 
-    roots = [pid for pid, info in pslist.items() if info["ppid"] not in pslist]
-    return [_node(pid) for pid in roots]
+    tree = [_node(pid) for pid in _tree_roots(pslist)]
+    # Anything not reached from a genuine root sits in (or under) a PPID
+    # cycle -- render each cycle as its own flagged pseudo-root instead of
+    # dropping it (the visited guard above stops the cycle recursing forever).
+    for pid in find_ppid_cycle_pids(pslist):
+        if pid not in visited:
+            node = _node(pid)
+            node["anomaly"] = "PPID Cycle"
+            tree.append(node)
+    return tree
+
+
+def compute_ppid_cycle_anomalies(pslist: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    anomalies = []
+    for pid in find_ppid_cycle_pids(pslist):
+        info = pslist[pid]
+        ppid = info["ppid"]
+        detail = (
+            f"{info['name']} (PID {pid}) lists itself as its own parent (PPID {ppid})."
+            if ppid == pid else
+            f"{info['name']} (PID {pid}) has PPID {ppid}, whose parent chain loops back to PID {pid} -- "
+            "likely PID reuse after a parent exited, or tampered process links."
+        )
+        anomalies.append({
+            "pid": pid, "process_name": info["name"], "ppid": ppid,
+            "anomaly_type": "PPID Cycle",
+            "detail": detail + " Not reachable from any root process in the tree.",
+            "severity": "Medium",
+        })
+    return anomalies
 
 
 def compute_hidden_pids(pslist_rows: List[Dict[str, Any]], psxview_rows: List[Dict[str, Any]]) -> List[int]:
@@ -160,12 +229,31 @@ class ProcessTreeMapperAgent(BaseHITLAgent):
             return await self.run_with_hitl(parsed_tool_data=parsed_json_data)
 
         pslist_rows = vol.run_plugin(image_path, "windows.pslist.PsList")
+        pslist_error = vol.tool_error_of(pslist_rows)
+        if pslist_error:
+            # Without pslist there is no process list to analyze -- report the
+            # tool failure deterministically rather than handing the LLM an
+            # empty tree it would call Clean.
+            return await self.run_automated_with_hitl(
+                parsed_tool_data={"memory_image": str(image_path), "error": "Volatility3 tool failure",
+                                  "volatility_errors": [pslist_error]},
+                deterministic_analysis={
+                    "agent_name": self.agent_name,
+                    "status": "ERROR",
+                    "anomalies_found": [],
+                    "summary": (
+                        "Volatility3 failed or timed out running windows.pslist.PsList -- process tree "
+                        f"analysis could not be performed (this is NOT a clean result). {pslist_error}"
+                    ),
+                },
+            )
         pstree_rows = vol.run_plugin(image_path, "windows.pstree.PsTree")
         psxview_rows = vol.run_plugin(image_path, "windows.psxview.PsXView")
+        volatility_errors = [e for e in (vol.tool_error_of(pstree_rows), vol.tool_error_of(psxview_rows)) if e]
 
         pslist = _normalize_pslist(pslist_rows)
         hidden_pids = compute_hidden_pids(pslist_rows, psxview_rows)
-        parent_anomalies = compute_parent_anomalies(pslist)
+        parent_anomalies = compute_parent_anomalies(pslist) + compute_ppid_cycle_anomalies(pslist)
         tree = _build_tree(pslist) if pslist else []
 
         # Cheap heuristic used only to seed ProcessTreeFinding.anomaly_score in
@@ -184,6 +272,9 @@ class ProcessTreeMapperAgent(BaseHITLAgent):
             "automation_flagged_hidden_pids": hidden_pids,
             "automation_flagged_parent_anomalies": parent_anomalies,
             "automation_anomaly_score": anomaly_score,
+            # e.g. psxview failing means hidden-PID detection did NOT run --
+            # an empty automation_flagged_hidden_pids is then not evidence of absence.
+            "volatility_errors": volatility_errors,
         }
         parsed_json_data = self._truncate_payload(json.dumps(payload, default=str))
         return await self.run_with_hitl(parsed_tool_data=parsed_json_data)

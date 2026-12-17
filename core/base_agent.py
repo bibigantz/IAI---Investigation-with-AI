@@ -337,6 +337,37 @@ class BaseHITLAgent:
 
         return self._truncate_payload(json.dumps(payload, default=str))
 
+    @staticmethod
+    def _metadata_row_matches(row: Dict[str, Any], metadata_row_filter: Dict[str, List[str]]) -> bool:
+        """Row filter for _read_metadata_dir. If the filter covers a Category
+        column and this row has a non-empty Category, match ONLY against that
+        canonical value (case-insensitive, tolerating Autoruns' plural form --
+        keyword 'driver' matches Category 'Drivers', 'task' matches 'Tasks' /
+        'Scheduled Tasks'), so a free-text Entry name that merely contains the
+        keyword can't pull a row into the wrong agent. Only when Category is
+        missing/empty for the row does it fall back to the broader
+        substring-across-all-columns heuristic."""
+        cols = metadata_row_filter.get("columns", [])
+        keywords = [k.lower().strip() for k in metadata_row_filter.get("keywords", []) if k and k.strip()]
+
+        if any(c.lower() == "category" for c in cols):
+            category_value = ""
+            for key, val in row.items():
+                if key is not None and key.strip().lstrip("\ufeff").lower() == "category":
+                    category_value = str(val or "").strip().lower()
+                    break
+            if category_value:
+                accepted = set()
+                for kw in keywords:
+                    accepted.update({kw, kw + "s"})
+                if category_value in accepted:
+                    return True
+                # Whole-word match for multi-word categories ("Scheduled Tasks").
+                return any(token in accepted for token in category_value.split())
+
+        haystack = " ".join(str(row.get(c, "")) for c in cols).lower()
+        return any(kw in haystack for kw in keywords)
+
     def _read_metadata_dir(
         self,
         meta_dir: Path,
@@ -361,12 +392,8 @@ class BaseHITLAgent:
                         with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
                             reader = csv.DictReader(f)
                             for row in reader:
-                                if metadata_row_filter:
-                                    cols = metadata_row_filter.get("columns", [])
-                                    keywords = [k.lower() for k in metadata_row_filter.get("keywords", [])]
-                                    haystack = " ".join(str(row.get(c, "")) for c in cols).lower()
-                                    if not any(kw in haystack for kw in keywords):
-                                        continue
+                                if metadata_row_filter and not self._metadata_row_matches(row, metadata_row_filter):
+                                    continue
                                 rows.append(row)
                         meta_entry["rows"] = rows
                         meta_entry["row_count"] = len(rows)
@@ -502,7 +529,22 @@ class BaseHITLAgent:
             )
             return json.loads(response.choices[0].message.content)
         except Exception as e:
-            return {"error": "Failed to generate analysis", "raw_exception": str(e)}
+            # status="ERROR" (the same vocabulary the orchestrators use for a
+            # failed agent) so this can never be mistaken for a Clean result
+            # with zero anomalies. "anomalies_found" is deliberately absent --
+            # merge_analyses()/is_llm_error() key on that.
+            return {
+                "error": "Failed to generate analysis",
+                "raw_exception": str(e),
+                "status": "ERROR",
+                "summary": f"LLM analysis FAILED ({type(e).__name__}): {e} -- this is NOT a clean result; no analysis was produced.",
+            }
+
+    @staticmethod
+    def is_llm_error(ai_analysis: Any) -> bool:
+        """True if ai_analysis is the error dict execute_llm_analysis()
+        returns on failure (rather than a real analysis report)."""
+        return isinstance(ai_analysis, dict) and "error" in ai_analysis and "anomalies_found" not in ai_analysis
 
     async def send_to_dashboard_and_wait(self, response_payload: AgentResponse) -> HumanFeedback:
         try:
@@ -510,6 +552,17 @@ class BaseHITLAgent:
             bridge.agent_states[self.agent_name] = response_payload.dict()
 
             if bridge.execution_mode == "AUTOMATIC":
+                if response_payload.status == "ERROR":
+                    # Never auto-approve a failed analysis as if it were a
+                    # clean scan: mark it RED and move on (no retry loop).
+                    bridge.log_event(
+                        self.agent_name,
+                        f"Analysis FAILED -- not approved, no findings recorded: "
+                        f"{response_payload.ai_analysis.get('raw_exception') or response_payload.ai_analysis.get('error')}",
+                        level="ERROR",
+                    )
+                    bridge.update_node_state(self.agent_name, "RED")
+                    return HumanFeedback(action="APPROVE")
                 bridge.log_event(self.agent_name, "Auto-approving (AUTOMATIC mode)", level="INFO")
                 bridge.update_node_state(self.agent_name, "BLUE")
                 return HumanFeedback(action="APPROVE")
@@ -546,20 +599,28 @@ class BaseHITLAgent:
 
         while True:
             ai_conclusion_dict = await self.execute_llm_analysis(parsed_tool_data)
+            llm_failed = self.is_llm_error(ai_conclusion_dict)
             current_state = AgentResponse(
                 agent_name=self.agent_name,
                 raw_data_parsed=parsed_tool_data,
-                ai_analysis=ai_conclusion_dict
+                ai_analysis=ai_conclusion_dict,
+                status="ERROR" if llm_failed else "PENDING_APPROVAL",
             )
 
             human_decision = await self.send_to_dashboard_and_wait(current_state)
 
             if human_decision.action == "APPROVE":
-                current_state.status = "APPROVED"
+                # An acknowledged failure stays ERROR -- it is not an approved
+                # (and certainly not a clean) finding.
+                if not llm_failed:
+                    current_state.status = "APPROVED"
                 return current_state
 
             elif human_decision.action == "REVISE":
-                self.conversation_history.append({"role": "assistant", "content": json.dumps(ai_conclusion_dict)})
+                if not llm_failed:
+                    # Don't feed the error dict back to the LLM as if it had
+                    # been its own answer; REVISE on a failure is just a retry.
+                    self.conversation_history.append({"role": "assistant", "content": json.dumps(ai_conclusion_dict)})
                 self.conversation_history.append({
                     "role": "user",
                     "content": f"Human Analyst Override: {human_decision.feedback}. Fix your analysis and return updated JSON."

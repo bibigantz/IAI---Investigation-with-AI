@@ -52,4 +52,6 @@ if __name__ == "__main__":
     print("[SERVER] IAI (Investigate with AI) Platform Server Starting...")
     print("[SERVER] Dashboard URL: http://127.0.0.1:5000/")
     print("="*60)
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    # Localhost-only tool: never bind to all interfaces, and keep Werkzeug's
+    # interactive debugger off unless explicitly opted into via IAI_DEBUG=1.
+    app.run(host="127.0.0.1", port=5000, debug=os.environ.get("IAI_DEBUG", "0") == "1")

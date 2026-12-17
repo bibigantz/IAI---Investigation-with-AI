@@ -60,9 +60,22 @@ class MemoryAnalysisMaster:
         staging_root = locate_staging_directory(search_root=search_root, explicit_path=staging_dir)
         image_path = vol.locate_memory_image(staging_root)
 
-        # Stage 1
-        malfind_result = await self.malfind_correlator.process_task(staging_root)
-        correlations = self._extract_correlations(malfind_result)
+        # Stage 1 -- guarded: a failure here must not stop Stage 2's two
+        # Malfind-independent agents from running. On failure (raised, or
+        # reported status ERROR because Volatility3 failed), correlations
+        # stays None so the Injected Code Analyzer falls back to deriving its
+        # own candidates (its standalone path) -- and reports ERROR itself if
+        # Volatility3 is what broke -- rather than reviewing an empty list
+        # that would read as Clean.
+        correlations = None
+        try:
+            malfind_result = await self.malfind_correlator.process_task(staging_root)
+            stage1_status = malfind_result.ai_analysis.get("status") if isinstance(malfind_result.ai_analysis, dict) else None
+            if stage1_status != "ERROR":
+                correlations = self._extract_correlations(malfind_result)
+        except Exception as e:
+            malfind_result = e
+            self._log(f"Stage 1 (Malfind_Correlator) failed: {e} -- continuing with Stage 2.", "ERROR")
 
         # Stage 2 -- concurrent. A failure in one must not take the others
         # down: return_exceptions=True, then each result is checked below.
@@ -80,8 +93,15 @@ class MemoryAnalysisMaster:
             injected_result=injected_result,
             process_result=process_result,
             network_result=network_result,
-            correlations=correlations,
+            correlations=correlations or [],
         )
+
+    def _log(self, message: str, level: str = "INFO") -> None:
+        try:
+            from bridge.hitl_bridge import bridge
+            bridge.log_event(self.master_name, message, level=level)
+        except Exception:
+            print(f"[{self.master_name}][{level}] {message}")
 
     @staticmethod
     def _extract_correlations(malfind_result) -> List[MalfindCorrelation]:

@@ -218,10 +218,14 @@ class YaraRule(Base):
 
 
 class SigmaRule(Base):
-    """A stored Sigma detection rule (YAML). Management/CRUD only in this
-    pass -- there is no live Sigma execution engine wired into the EVTX/Sysmon
-    agent yet (that needs a proper sigma backend/translation layer, flagged as
-    future work), so these are catalogued and toggleable but not yet enforced."""
+    """A stored Sigma detection rule (YAML), managed from the Management page.
+    Active rules ARE enforced at runtime: core/sigma_engine.py compiles every
+    is_active rule, and the EVTX/Sysmon agent
+    (agents/windows_forensics/evtx_sysmon.py) calls
+    sigma_engine.evaluate_event() on each pre-filtered event, adding every
+    match to its anomalies_found as a "Sigma Match: <rule name>" finding. See
+    core/sigma_engine.py for exactly which subset of the Sigma spec is
+    supported."""
     __tablename__ = "sigma_rules"
 
     rule_id = Column(String, primary_key=True)

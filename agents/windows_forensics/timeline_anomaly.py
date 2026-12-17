@@ -7,6 +7,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from core.base_agent import BaseHITLAgent
 from core.models import TimelineEvent, TimestompingCandidate
@@ -32,6 +33,10 @@ def _parse_datetime_flexible(value: Optional[str]) -> Optional[datetime]:
     value = value.strip()
     if not value:
         return None
+    # MFTECmd and other EZ tools emit 7-digit (100ns) fractional seconds;
+    # %f and pre-3.11 fromisoformat() only accept up to 6 -- trim first so
+    # parsing is consistent regardless of Python version.
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -43,6 +48,35 @@ def _parse_datetime_flexible(value: Optional[str]) -> Optional[datetime]:
             return dt.replace(tzinfo=timezone.utc)
         except ValueError:
             continue
+    return None
+
+
+_FIXED_OFFSET_RE = re.compile(r"^(?:utc|gmt)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$", re.I)
+
+
+def _resolve_l2t_timezone(tz_name: Optional[str]):
+    """Resolve an l2tcsv `timezone` column value (usually an Olson name such
+    as 'UTC' or 'Europe/Berlin', occasionally a fixed offset like '+01:00')
+    to a tzinfo. Returns None if it can't be resolved."""
+    if not tz_name:
+        return None
+    tz_name = tz_name.strip()
+    if not tz_name:
+        return None
+    # Handle UTC explicitly: on Windows, ZoneInfo needs the optional `tzdata`
+    # package even for "UTC".
+    if tz_name.upper() in ("UTC", "GMT", "Z", "ETC/UTC", "ETC/GMT"):
+        return timezone.utc
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        pass
+    m = _FIXED_OFFSET_RE.match(tz_name)
+    if m:
+        sign = -1 if m.group(1) == "-" else 1
+        hours, minutes = int(m.group(2)), int(m.group(3) or 0)
+        if hours <= 23 and minutes <= 59:
+            return timezone(sign * timedelta(hours=hours, minutes=minutes))
     return None
 
 
@@ -147,27 +181,57 @@ def parse_l2t_csv(csv_path: Path, max_events: int = 500) -> Tuple[List[TimelineE
             def col(name):
                 return field_map.get(name)
 
+            tz_cache: Dict[str, Any] = {}
+            unresolved_tz: Dict[str, int] = {}
             for row in reader:
                 if len(events) >= max_events:
                     break
                 date_val = row.get(col("date"), "") if col("date") else ""
                 time_val = row.get(col("time"), "") if col("time") else ""
+                # l2tcsv date/time columns are naive; _parse_datetime_flexible
+                # stamps them UTC, which is only correct if the export was
+                # rendered in UTC. Re-localize using the row's timezone column.
                 dt = _parse_datetime_flexible(f"{date_val} {time_val}".strip())
                 if dt is None:
                     continue
+                details = {k: row.get(field_map[k]) for k in
+                           ("source", "sourcetype", "type", "user", "host", "short", "notes", "format", "extra")
+                           if k in field_map}
+                tz_name = (row.get(col("timezone")) or "").strip() if col("timezone") else ""
+                if tz_name:
+                    if tz_name not in tz_cache:
+                        tz_cache[tz_name] = _resolve_l2t_timezone(tz_name)
+                    tzinfo = tz_cache[tz_name]
+                    if tzinfo is not None:
+                        dt = dt.replace(tzinfo=tzinfo).astimezone(timezone.utc)
+                    else:
+                        unresolved_tz[tz_name] = unresolved_tz.get(tz_name, 0) + 1
+                        details["timezone_raw"] = tz_name
+                        details["timestamp_uncertain"] = (
+                            f"Unrecognized l2tcsv timezone '{tz_name}'; timestamp assumed UTC."
+                        )
                 events.append(TimelineEvent(
                     timestamp_utc=dt.isoformat(),
                     source="Plaso",
                     macb=row.get(col("macb")) if col("macb") else None,
                     description=row.get(col("desc"), "") if col("desc") else "",
                     path=row.get(col("filename")) if col("filename") else None,
-                    details={k: row.get(field_map[k]) for k in
-                             ("source", "sourcetype", "type", "user", "host", "short", "notes", "format", "extra")
-                             if k in field_map},
+                    details=details,
                 ))
     except Exception as e:
         return [], f"Failed to parse l2t CSV: {e}"
-    return events, None
+    notes = []
+    if len(events) >= max_events:
+        notes.append(
+            f"Capped at {max_events} events -- {csv_path.name} may contain additional rows that were not read."
+        )
+    if unresolved_tz:
+        summary = ", ".join(f"'{name}' ({count} events)" for name, count in unresolved_tz.items())
+        notes.append(
+            f"Could not resolve l2tcsv timezone value(s) {summary}; those event timestamps were "
+            f"assumed UTC and may be offset (flagged per-event as details.timestamp_uncertain)."
+        )
+    return events, (" ".join(notes) if notes else None)
 
 
 def parse_plaso_jsonl(path: Path, max_events: int = 500) -> Tuple[List[TimelineEvent], Optional[str]]:
@@ -216,6 +280,8 @@ def parse_plaso_jsonl(path: Path, max_events: int = 500) -> Tuple[List[TimelineE
                 ))
     except Exception as e:
         return [], f"Failed to parse Plaso JSONL: {e}"
+    if len(events) >= max_events:
+        return events, f"Capped at {max_events} events -- {path.name} may contain additional lines that were not read."
     return events, None
 
 
@@ -259,6 +325,8 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
                         path=getattr(event, "filename", None),
                         details={},
                     ))
+            if len(events) >= max_events:
+                return events, f"Capped at {max_events} events -- {path.name} may contain additional events that were not read."
             return events, None
         except Exception as e:
             return [], f"`plaso` is installed but native storage reading failed: {e}"
@@ -304,6 +372,11 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
             if events:
                 note = (f"Read as a flattened export table '{table}' -- install the `plaso` package "
                         f"for full-fidelity native storage-file parsing.")
+                if len(events) >= max_events:
+                    cur.execute(f"SELECT COUNT(*) AS n FROM '{table}'")
+                    total_rows = cur.fetchone()["n"]
+                    if total_rows > max_events:
+                        note += f" Capped at {max_events} of {total_rows} total rows in '{table}'."
                 break
         conn.close()
         if not events and note is None:
@@ -586,9 +659,14 @@ class TimelineAnomalyAgent(BaseHITLAgent):
 
         window_minutes = 15
         sliced_windows: Dict[str, List[Dict[str, Any]]] = {}
+        sliced_window_truncation: Dict[str, int] = {}
         for pivot in dict.fromkeys(pivots):  # de-dupe, preserve order
             window_events = slice_timeline_window(events, pivot, window_minutes)
             if window_events:
+                if len(window_events) > 100:
+                    # Make the per-window 100-event cap visible instead of
+                    # silently presenting a partial window as if it were complete.
+                    sliced_window_truncation[pivot] = len(window_events)
                 sliced_windows[pivot] = [e.dict() for e in window_events[:100]]
 
         if timestomping:
@@ -602,6 +680,7 @@ class TimelineAnomalyAgent(BaseHITLAgent):
             "total_events_ingested": len(events),
             "sliced_window_count": len(sliced_windows),
             "sliced_windows": sliced_windows,
+            "sliced_window_truncation": sliced_window_truncation,
             "timestomping_candidates": [t.dict() for t in timestomping],
             "anti_forensic_tool_evidence": anti_forensic_findings,
             "staging_clusters": staging_clusters,

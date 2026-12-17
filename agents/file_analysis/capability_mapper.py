@@ -301,7 +301,16 @@ class CapabilityMapperAgent(BaseHITLAgent):
                 ))
 
         high = sum(1 for a in anomalies if a["severity"] in ("High", "Critical"))
-        status = "Critical" if high >= 5 else ("Suspicious" if high or len(anomalies) >= 3 else "Clean")
+        # Low-severity import-heuristic findings are explicitly low-confidence
+        # (import presence only) -- they stay in `anomalies` for the analyst
+        # but must not by themselves push the batch to "Suspicious".
+        substantive = sum(
+            1
+            for mappings in by_file.values()
+            for m in mappings
+            if m.source != "import-heuristic" and _severity_for(m) != "Low"
+        )
+        status = "Critical" if high >= 5 else ("Suspicious" if high or substantive >= 3 else "Clean")
         backends = sorted(set(backend_used.values()))
         note = "" if capa_cli or mcp_ok else " capa CLI/MCP not available -- coarse import heuristics only (drop capa.exe into tools/ for full rule coverage)."
         deterministic = {

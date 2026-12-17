@@ -18,6 +18,7 @@ imperfect assumption fails loud rather than silently parsing garbage.
 """
 
 import csv
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -35,18 +36,33 @@ KNOWN_SYSTEM_BINARIES: Dict[str, List[str]] = {
     "services.exe": [r"\windows\system32"],
     "smss.exe": [r"\windows\system32"],
     "wininit.exe": [r"\windows\system32"],
-    "explorer.exe": [r"\windows"],
+    "explorer.exe": [r"\windows", r"\windows\syswow64"],
     "certutil.exe": [r"\windows\system32", r"\windows\syswow64"],
     "rundll32.exe": [r"\windows\system32", r"\windows\syswow64"],
     "regsvr32.exe": [r"\windows\system32", r"\windows\syswow64"],
     "cmd.exe": [r"\windows\system32", r"\windows\syswow64"],
-    "powershell.exe": [r"\windows\system32\windowspowershell", r"\windows\syswow64\windowspowershell"],
+    # Full directory (incl. v1.0) -- the masquerade check is an anchored
+    # exact-directory match, not a prefix/substring test.
+    "powershell.exe": [r"\windows\system32\windowspowershell\v1.0", r"\windows\syswow64\windowspowershell\v1.0"],
     "conhost.exe": [r"\windows\system32"],
     "taskhostw.exe": [r"\windows\system32"],
     "wmiprvse.exe": [r"\windows\system32\wbem"],
     "dllhost.exe": [r"\windows\system32"],
     "spoolsv.exe": [r"\windows\system32"],
 }
+
+# Volume-root prefixes the EZ tools emit before a path (all lowercase):
+#   c:                          -- Amcache / Shimcache drive-letter paths
+#   \\?\c:                      -- long-path / NT-namespace drive form
+#   \volume{guid}               -- PECmd FilesLoaded entries
+#   \device\harddiskvolumeN     -- raw NT device paths
+#   sysvol                      -- some Shimcache/Amcache renderings
+_VOLUME_ROOT_PREFIX = (
+    r"^(?:(?:\\\\\?\\)?[a-z]:"
+    r"|\\volume\{[^}\\]*\}"
+    r"|\\device\\harddiskvolume\d+"
+    r"|sysvol)"
+)
 
 
 def _levenshtein(a: str, b: str) -> int:
@@ -77,9 +93,18 @@ def detect_path_masquerade(executable_name: str, full_path: Optional[str]) -> Op
     expected_dirs = KNOWN_SYSTEM_BINARIES.get(name_lower)
     if not expected_dirs:
         return None
-    path_lower = full_path.lower().replace("/", "\\")
-    if any(expected in path_lower for expected in expected_dirs):
-        return None
+    path_lower = full_path.strip().strip('"').lower().replace("/", "\\")
+    # Expand the environment-variable forms some tools emit for the Windows dir.
+    for env_var in ("%systemroot%", "%windir%"):
+        if path_lower.startswith(env_var):
+            path_lower = "c:\\windows" + path_lower[len(env_var):]
+    # Anchored match: a recognized volume root, then EXACTLY the expected
+    # directory, then exactly one more segment (the filename). A plain
+    # substring test would wrongly accept e.g. C:\Users\Public\windows\system32\svchost.exe.
+    for expected in expected_dirs:
+        pattern = _VOLUME_ROOT_PREFIX + re.escape(expected) + r"\\[^\\]+$"
+        if re.match(pattern, path_lower):
+            return None
     return (
         f"'{executable_name}' matches a well-known Windows system binary but is executing "
         f"from '{full_path}' instead of its expected location ({' or '.join(expected_dirs)})."
@@ -112,6 +137,9 @@ def _parse_dt(value: Optional[str]) -> Optional[str]:
     value = value.strip()
     if not value or value.lower() in ("-", "n/a", "0"):
         return None
+    # EZ tools often emit 7-digit (100ns) fractional seconds; %f and
+    # pre-3.11 fromisoformat() only accept up to 6 -- trim before parsing.
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S.%f", "%m/%d/%Y %H:%M:%S"):
         try:
             return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc).isoformat()
@@ -245,6 +273,11 @@ def parse_amcacheparser_csv(csv_path: Path) -> Tuple[List[ExecutionArtifact], Op
     last_modified_col = _resolve(header, ["FileKeyLastWriteTimestamp", "LastModifiedTimestamp"], ["last", "modified"])
     created_col = _resolve(header, ["CreatedTimestamp"], ["created"])
     link_date_col = _resolve(header, ["LinkDate"], ["link", "date"])
+    # Needed so the LLM can actually check the "is_os_component=false but
+    # claims a Microsoft ProductName" heuristic the system prompt asks for --
+    # that field was previously never extracted into the payload.
+    product_name_col = _resolve(header, ["ProductName"], ["product", "name"])
+    publisher_col = _resolve(header, ["Publisher"], ["publisher"])
 
     artifacts: List[ExecutionArtifact] = []
     for row in rows:
@@ -273,6 +306,8 @@ def parse_amcacheparser_csv(csv_path: Path) -> Tuple[List[ExecutionArtifact], Op
             details={
                 "is_os_component": is_os_component,
                 "compile_link_date": row.get(link_date_col) if link_date_col else None,
+                "product_name": (row.get(product_name_col) or None) if product_name_col else None,
+                "publisher": (row.get(publisher_col) or None) if publisher_col else None,
             },
         )
         artifacts.append(evaluate_execution_artifact(artifact))

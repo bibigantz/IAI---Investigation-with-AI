@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import time
@@ -31,6 +32,8 @@ ALLOWED_REPORT_FILENAMES = {
     "Document_Script_Analysis_Report.json",
     "File_Intake_Manifest.json",
 }
+# A bare Windows drive letter, e.g. "D:" -- the only drive form the collector accepts.
+_DRIVE_LETTER_RE = re.compile(r"[A-Za-z]:")
 
 
 def register_routes(app):
@@ -41,22 +44,58 @@ def register_routes(app):
     investigation_thread = [None]
     upload_gates = {}  # staging_dir -> threading.Event, see /api/investigation/start
     UPLOAD_GATE_TIMEOUT_SECONDS = 900
+    # Serialises the "is a pipeline already running?" check with flipping
+    # bridge.pipeline_status to busy, so two near-simultaneous launch
+    # requests can't both pass the guard before either thread starts.
+    pipeline_launch_lock = threading.Lock()
+    BUSY_PIPELINE_STATUSES = ("RUNNING", "COLLECTING")
 
-    def resolve_staging_dir(folder_name):
-        """Safely resolve a staging folder name to an absolute path guaranteed
-        to be a direct child of PROJECT_ROOT. Rejects any path separator in
-        folder_name outright (staging folder names are always flat, so this
-        alone blocks traversal) and double-checks the resolved absolute path
-        still lives under PROJECT_ROOT. Returns None if invalid/not found."""
-        if not folder_name or os.sep in folder_name or (os.altsep and os.altsep in folder_name):
+    def safe_staging_path(folder_name):
+        """Validate a staging folder NAME (no existence check) and return the
+        absolute path it maps to as a direct child of PROJECT_ROOT, or None if
+        it's unsafe. Staging folder names are always flat, so any path
+        separator, drive colon, or '.'/'..' is rejected outright, and the
+        resolved absolute path is double-checked to live under PROJECT_ROOT."""
+        if not folder_name or not isinstance(folder_name, str):
+            return None
+        if os.sep in folder_name or "/" in folder_name or (os.altsep and os.altsep in folder_name):
+            return None
+        if ":" in folder_name or ".." in folder_name or folder_name.strip() in ("", "."):
             return None
         root = os.path.abspath(PROJECT_ROOT)
         candidate = os.path.abspath(os.path.join(root, folder_name))
-        if candidate != root and not candidate.startswith(root + os.sep):
-            return None
-        if not os.path.isdir(candidate):
+        if not candidate.startswith(root + os.sep):
             return None
         return candidate
+
+    def resolve_staging_dir(folder_name):
+        """Safely resolve a staging folder name to an absolute path guaranteed
+        to be a direct child of PROJECT_ROOT (see safe_staging_path). Returns
+        None if invalid/not found."""
+        candidate = safe_staging_path(folder_name)
+        if not candidate or not os.path.isdir(candidate):
+            return None
+        return candidate
+
+    def _zip_total_uncompressed_bytes(zf):
+        return sum(zinfo.file_size for zinfo in zf.infolist())
+
+    def _max_upload_extract_bytes():
+        # Reuse the File Intake Classifier's zip-bomb budget for consistency.
+        try:
+            from agents.file_analysis.file_intake import MAX_TOTAL_EXTRACT_BYTES
+            return MAX_TOTAL_EXTRACT_BYTES
+        except Exception:
+            return 750_000_000
+
+    def _check_zip_size(zf):
+        """Raise ValueError if the archive would expand beyond the cap."""
+        total = _zip_total_uncompressed_bytes(zf)
+        cap = _max_upload_extract_bytes()
+        if total > cap:
+            raise ValueError(
+                f"ZIP would extract to {total:,} bytes, exceeding the {cap:,}-byte limit -- refusing to extract"
+            )
 
     @app.route("/")
     def index_dashboard():
@@ -662,7 +701,7 @@ def register_routes(app):
         writer = csv.DictWriter(buf, fieldnames=["ioc_id", "ioc_type", "value", "source_finding_id", "tlp",
                                                     "added_by", "added_at", "notes"])
         writer.writeheader()
-        writer.writerows(iocs)
+        writer.writerows(finding_utils.csv_safe_row(r) for r in iocs)
         return Response(buf.getvalue(), mimetype="text/csv",
                          headers={"Content-Disposition": "attachment; filename=iocs.csv"})
 
@@ -911,7 +950,7 @@ def register_routes(app):
         bridge.save_snapshot(force=True)
         bridge.pipeline_status = "IDLE"
         bridge.active_investigation_id = None
-        bridge.is_paused = False
+        bridge.set_pause_state(False, announce=False)
         bridge.reset_state()
         bridge.log_event("SYSTEM", "Pipeline reset back to IDLE setup state by analyst.", level="WARN")
         return jsonify({"success": True})
@@ -921,10 +960,15 @@ def register_routes(app):
         data = request.json or {}
         context_text = data.get("context_text", "").strip()
         staging_dir = data.get("staging_dir")
+        staging_path = None
+        if staging_dir:
+            staging_path = resolve_staging_dir(staging_dir)
+            if not staging_path:
+                return jsonify({"success": False, "error": "Invalid staging directory"}), 400
         try:
             paths_to_write = ["event_context.txt"]
-            if staging_dir:
-                paths_to_write.append(os.path.join(staging_dir, "event_context.txt"))
+            if staging_path:
+                paths_to_write.append(os.path.join(staging_path, "event_context.txt"))
             for path in paths_to_write:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(context_text)
@@ -935,11 +979,16 @@ def register_routes(app):
 
     @app.route("/api/upload/file", methods=["POST"])
     def upload_file_to_staging():
-        category = request.form.get("category", "ProgramDataList")
+        category = secure_filename(request.form.get("category", "ProgramDataList") or "")
         staging_dir = request.form.get("staging_dir")
 
         if 'file' not in request.files:
             return jsonify({"success": False, "error": "No file uploaded"}), 400
+        if not category:
+            return jsonify({"success": False, "error": "Invalid category"}), 400
+        staging_path = resolve_staging_dir(staging_dir)
+        if not staging_path:
+            return jsonify({"success": False, "error": "Invalid staging directory"}), 400
 
         uploaded_files = request.files.getlist('file')
         results = []
@@ -947,11 +996,12 @@ def register_routes(app):
         for file in uploaded_files:
             if file.filename == '':
                 continue
-            if not staging_dir:
-                return jsonify({"success": False, "error": "Invalid staging directory"}), 400
 
             filename = secure_filename(file.filename)
-            target_dir = os.path.join(staging_dir, category, "raw")
+            if not filename:
+                results.append({"filename": file.filename, "error": "Invalid filename"})
+                continue
+            target_dir = os.path.join(staging_path, category, "raw")
             os.makedirs(target_dir, exist_ok=True)
             target_path = os.path.join(target_dir, filename)
 
@@ -959,6 +1009,13 @@ def register_routes(app):
             bridge.log_event("SYSTEM", f"Uploaded forensic file: {filename} into {category}/raw", level="INFO")
 
             if filename.lower().endswith('.zip'):
+                try:
+                    with zipfile.ZipFile(target_path, 'r') as zf:
+                        _check_zip_size(zf)
+                except Exception as e:
+                    bridge.log_event("SYSTEM", f"ZIP extraction refused for '{filename}': {e}", level="ERROR")
+                    results.append({"filename": filename, "error": str(e)})
+                    continue
                 try:
                     with zipfile.ZipFile(target_path, 'r') as zf:
                         zf.extractall(target_dir, pwd=b'infected')
@@ -989,24 +1046,37 @@ def register_routes(app):
 
         if 'file' not in request.files:
             return jsonify({"success": False, "error": "No file uploaded"}), 400
+        staging_path = resolve_staging_dir(staging_dir)
+        if not staging_path:
+            return jsonify({"success": False, "error": "Invalid staging directory"}), 400
 
         uploaded_files = request.files.getlist('file')
         results = []
 
-        extracted_dir = os.path.join(staging_dir or '.', "Extracted_Files")
+        extracted_dir = os.path.join(staging_path, "Extracted_Files")
         os.makedirs(extracted_dir, exist_ok=True)
 
-        analysis_raw_dir = os.path.join(staging_dir or '.', "ProgramDataList", "raw")
+        analysis_raw_dir = os.path.join(staging_path, "ProgramDataList", "raw")
         os.makedirs(analysis_raw_dir, exist_ok=True)
 
         for file in uploaded_files:
             if file.filename == '':
                 continue
             filename = secure_filename(file.filename)
+            if not filename:
+                results.append({"filename": file.filename, "error": "Invalid filename"})
+                continue
             dest_path = os.path.join(extracted_dir, filename)
             file.save(dest_path)
 
             if filename.lower().endswith('.zip'):
+                try:
+                    with zipfile.ZipFile(dest_path, 'r') as zf:
+                        _check_zip_size(zf)
+                except Exception as e:
+                    bridge.log_event("FILE_EXTRACTOR", f"Refused to extract '{filename}': {e}", level="ERROR")
+                    results.append({"filename": filename, "error": str(e)})
+                    continue
                 try:
                     with zipfile.ZipFile(dest_path, 'r') as zf:
                         zf.extractall(extracted_dir, pwd=b'infected')
@@ -1151,11 +1221,16 @@ def register_routes(app):
         data = request.json or {}
         staging_dir = data.get("staging_dir")
         scope = data.get("scope", "ALL").upper()
-        drive_letter = data.get("drive_letter", "SKIP").strip()
+        drive_letter = str(data.get("drive_letter", "SKIP")).strip()
         target_folder = data.get("target_folder", "").strip()
         context_text = data.get("context_text", "").strip()
 
-        if bridge.pipeline_status in ("RUNNING", "COLLECTING"):
+        # Only "SKIP" or a bare drive letter like "D:" is accepted -- this value
+        # is forwarded to the collector and ultimately to external tools.
+        if drive_letter != "SKIP" and not _DRIVE_LETTER_RE.fullmatch(drive_letter):
+            return jsonify({"success": False, "error": f"Invalid drive_letter: {drive_letter!r} (expected e.g. 'D:' or 'SKIP')"}), 400
+
+        if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
             return jsonify({"success": False, "error": "Investigation is already running"}), 400
 
         if target_folder and not os.path.isdir(target_folder):
@@ -1165,14 +1240,30 @@ def register_routes(app):
         is_new_investigation = not staging_dir or staging_dir == "NEW"
         if is_new_investigation:
             staging_dir = f"investigation_staging_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        elif not safe_staging_path(staging_dir):
+            return jsonify({"success": False, "error": "Invalid staging directory"}), 400
 
-        os.makedirs(staging_dir, exist_ok=True)
+        # Atomically claim the pipeline: re-check the busy guard and flip the
+        # status synchronously, before any work or thread spawn, so a second
+        # concurrent request sees it as busy immediately.
+        initial_status = "COLLECTING" if (drive_letter != "SKIP" or target_folder) else "RUNNING"
+        with pipeline_launch_lock:
+            if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
+                return jsonify({"success": False, "error": "Investigation is already running"}), 400
+            previous_status = bridge.pipeline_status
+            bridge.pipeline_status = initial_status
 
-        if context_text:
-            with open("event_context.txt", "w", encoding="utf-8") as f:
-                f.write(context_text)
-            with open(os.path.join(staging_dir, "event_context.txt"), "w", encoding="utf-8") as f:
-                f.write(context_text)
+        try:
+            os.makedirs(staging_dir, exist_ok=True)
+
+            if context_text:
+                with open("event_context.txt", "w", encoding="utf-8") as f:
+                    f.write(context_text)
+                with open(os.path.join(staging_dir, "event_context.txt"), "w", encoding="utf-8") as f:
+                    f.write(context_text)
+        except Exception as e:
+            bridge.pipeline_status = previous_status
+            return jsonify({"success": False, "error": f"Could not prepare staging directory: {e}"}), 500
 
         # A brand new investigation starts from a clean slate; resuming an
         # existing one restores whatever topology/findings/log state it was
@@ -1181,8 +1272,7 @@ def register_routes(app):
             bridge.reset_state()
         else:
             bridge.load_snapshot(staging_dir)
-        bridge.is_paused = False
-        bridge.pause_event.set()
+        bridge.set_pause_state(False, announce=False)
         bridge.active_investigation_id = staging_dir
         bridge.log_event("MASTER", f"Starting investigation scope {scope} on staging: {staging_dir}", level="INFO")
 
@@ -1236,11 +1326,16 @@ def register_routes(app):
                 bridge.log_event("MASTER", f"Investigation encountered error: {e}", level="ERROR")
 
         thread = threading.Thread(target=run_wrapper, daemon=True)
-        thread.start()
+        try:
+            thread.start()
+        except Exception as e:
+            bridge.pipeline_status = "ERROR"
+            upload_gates.pop(staging_dir, None)
+            return jsonify({"success": False, "error": f"Could not start investigation thread: {e}"}), 500
 
         return jsonify({
             "success": True,
-            "status": "COLLECTING" if (drive_letter != "SKIP" or target_folder) else "RUNNING",
+            "status": initial_status,
             "staging_dir": staging_dir,
             "scope": scope
         })
@@ -1288,7 +1383,7 @@ def register_routes(app):
         staging_dir = data.get("staging_dir") or bridge.active_investigation_id
         if not staging_dir or not resolve_staging_dir(staging_dir):
             return jsonify({"success": False, "error": "Invalid or unknown staging directory."}), 404
-        if bridge.pipeline_status in ("RUNNING", "COLLECTING"):
+        if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
             return jsonify({"success": False, "error": "An investigation is already active."}), 400
 
         progress_path = os.path.join(staging_dir, "collection_progress.json")
@@ -1304,6 +1399,15 @@ def register_routes(app):
         scope = progress.get("scope", "ALL")
         if not drive_letter:
             return jsonify({"success": False, "error": "No drive letter recorded for this collection -- cannot resume automatically."}), 400
+        if not _DRIVE_LETTER_RE.fullmatch(str(drive_letter)):
+            return jsonify({"success": False, "error": f"Invalid drive letter recorded in collection progress: {drive_letter!r}"}), 400
+
+        # Atomically re-check the busy guard and claim the pipeline before
+        # touching the stop flag or spawning the thread (see start_investigation).
+        with pipeline_launch_lock:
+            if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
+                return jsonify({"success": False, "error": "An investigation is already active."}), 400
+            bridge.pipeline_status = "COLLECTING"
 
         stop_flag = os.path.join(staging_dir, "STOP_REQUESTED.flag")
         if os.path.isfile(stop_flag):
@@ -1313,11 +1417,9 @@ def register_routes(app):
                 pass
 
         bridge.load_snapshot(staging_dir)
-        bridge.is_paused = False
-        bridge.pause_event.set()
+        bridge.set_pause_state(False, announce=False)
         bridge.active_investigation_id = staging_dir
         bridge.update_node_state("Master_Analyst_Agent", "GREEN")
-        bridge.pipeline_status = "COLLECTING"
         done = len(progress.get("completed_categories", []))
         bridge.log_event(
             "COLLECTOR",
@@ -1347,5 +1449,9 @@ def register_routes(app):
                 bridge.log_event("MASTER", f"Investigation encountered error: {e}", level="ERROR")
 
         thread = threading.Thread(target=continue_wrapper, daemon=True)
-        thread.start()
+        try:
+            thread.start()
+        except Exception as e:
+            bridge.pipeline_status = "ERROR"
+            return jsonify({"success": False, "error": f"Could not start collection thread: {e}"}), 500
         return jsonify({"success": True, "status": "COLLECTING", "staging_dir": staging_dir})

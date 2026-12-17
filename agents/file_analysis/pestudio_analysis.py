@@ -33,7 +33,6 @@ above works without it.
 """
 import asyncio
 import hashlib
-import math
 import struct
 import sys
 from datetime import datetime, timezone
@@ -172,15 +171,8 @@ def _rva_to_offset(rva: int, sections: List[Dict]) -> Optional[int]:
     return None
 
 def _calculate_shannon_entropy(chunk: bytes) -> float:
-    if not chunk:
-        return 0.0
-    entropy = 0.0
-    chunk_len = len(chunk)
-    for c in range(256):
-        p = chunk.count(c) / chunk_len
-        if p > 0:
-            entropy -= p * math.log2(p)
-    return round(entropy, 4)
+    # Single-pass Counter-based implementation (was 256 full scans per section).
+    return fc.shannon_entropy(chunk)
 
 def _parse_pe(data: bytes) -> Optional[Dict]:
     if len(data) < 64:
@@ -283,7 +275,7 @@ def _parse_pe(data: bytes) -> Optional[Dict]:
                         if thunk_val == 0:
                             break
                         if thunk_val & (1 << 63 if is_64bit else 1 << 31):
-                            ordinal = thunk_val & 0xFFFF if is_64bit else thunk_val & 0x7FFFFFFF
+                            ordinal = thunk_val & 0xFFFF  # PE spec: ordinal is the low 16 bits (PE32 and PE32+)
                             imports_apis.append(f"ORDINAL_{ordinal}")
                         else:
                             import_name_offset = _rva_to_offset(thunk_val, sections)
@@ -503,7 +495,13 @@ def compute_imphash(imports: List[Dict]) -> Optional[str]:
         return None
     parts = []
     for imp in imports:
+        # Lowercase *before* stripping the extension (pefile strips
+        # .dll/.sys/.ocx case-insensitively; _parse_pe's .replace(".dll")
+        # misses "KERNEL32.DLL").
         dll = imp.get("dll_name", "").lower()
+        stem, dot, ext = dll.rpartition(".")
+        if dot and ext in ("dll", "sys", "ocx"):
+            dll = stem
         for api in imp.get("imports", []):
             if api.startswith("ORDINAL_"):
                 parts.append(f"{dll}.ord{api.split('_', 1)[1]}")
@@ -936,6 +934,23 @@ def _extended_pe_indicators(fpath: Path, data: bytes, pe: Dict, import_analysis:
         add("invalid_pe_checksum", "Medium" if is_driver else "Low",
             "Optional-header checksum is set but wrong" + (" -- Windows refuses to load drivers with a bad checksum unless patched/test-signed." if is_driver else "."))
 
+    # Imphash cross-check: our own import-table walk vs pefile's.
+    own_imphash = compute_imphash(pe.get("imports", []))
+    pefile_imphash = pefile_info.get("imphash")
+    if own_imphash and pefile_imphash and own_imphash.lower() != pefile_imphash.lower():
+        # pefile resolves ws2_32/wsock32/oleaut32 ordinals to names via its
+        # ordlookup table; we emit 'ordN', so a mismatch there is expected.
+        ordlookup_dlls = {"ws2_32", "wsock32", "oleaut32"}
+        expected_divergence = any(
+            imp.get("dll_name", "").lower().rsplit(".", 1)[0] in ordlookup_dlls
+            and any(a.startswith("ORDINAL_") for a in imp.get("imports", []))
+            for imp in pe.get("imports", [])
+        )
+        if not expected_divergence:
+            add("imphash_crosscheck_mismatch", "Low",
+                f"Self-computed imphash {own_imphash} disagrees with pefile's {pefile_imphash} -- "
+                "possible parser bug or malformed/tampered import table (parser-confusion evasion).")
+
     ts = pe.get("time_date_stamp", 0)
     compile_time = None
     if ts and ts != 0xFFFFFFFF:
@@ -970,6 +985,10 @@ def _signature_indicators(sig: Dict[str, Optional[str]], metadata: Dict[str, Any
     ind = []
     status = sig.get("signature_status")
     company = (metadata.get("version_info") or {}).get("CompanyName", "")
+    if status == "NotChecked":
+        ind.append({"type": "signature_check_skipped", "severity": "Low",
+                    "detail": f"Authenticode signature NOT verified -- batch budget of {MAX_SIGNATURE_CHECKS} signature checks exhausted; "
+                              "verify manually (signature-dependent indicators such as unsigned driver / fake Microsoft metadata were not evaluated)."})
     if status == "Signed-Invalid":
         ind.append({"type": "invalid_signature", "severity": "High",
                     "detail": "Authenticode signature present but INVALID (hash mismatch / untrusted chain) -- tampered or forged (T1036.001)."})
@@ -985,7 +1004,10 @@ def _signature_indicators(sig: Dict[str, Optional[str]], metadata: Dict[str, Any
 def _score_status(indicators: List[Dict]) -> str:
     if any(i.get("severity") == "Critical" for i in indicators):
         return "Critical"
-    score = sum(fc.SEVERITY_POINTS.get(i.get("severity"), 0) for i in indicators)
+    # signature_check_skipped is a coverage note (budget artefact, depends on
+    # batch order), not evidence -- it must not move the verdict.
+    score = sum(fc.SEVERITY_POINTS.get(i.get("severity"), 0) for i in indicators
+                if i.get("type") != "signature_check_skipped")
     if score >= 60:
         return "Critical"
     if score >= 15:

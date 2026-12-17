@@ -153,7 +153,11 @@ def scan_and_handoff_suspicious_files(report_tree: Any, staging_root: Path) -> L
         dest_dir = staging_root / HANDOFF_INTAKE_CATEGORY / "raw"
         try:
             dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / f"handoff_{agent_name}_{src.name}"
+            # sha256 prefix disambiguates two different files sharing a
+            # basename (e.g. two flagged "svchost.exe"s), so the second can't
+            # overwrite the first while its handoffs.json record still points
+            # at this path. Deterministic, so no exists()-check TOCTOU race.
+            dest = dest_dir / f"handoff_{agent_name}_{file_hash[:12]}_{src.name}"
             shutil.copy2(src, dest)
         except Exception:
             continue

@@ -65,8 +65,13 @@ class CompiledRule:
     def is_expired(self) -> bool:
         if not self.expiration_dt:
             return False
-        now = datetime.now(timezone.utc) if self.expiration_dt.tzinfo else datetime.now()
-        return now > self.expiration_dt
+        # Always compare in UTC: a naive (e.g. date-only) expiration is taken
+        # to be UTC, like every other timestamp in this app, rather than
+        # being compared against the server's local clock.
+        expiration = self.expiration_dt
+        if expiration.tzinfo is None:
+            expiration = expiration.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) > expiration
 
     def _build_matcher(self, row):
         if row.rule_type == "finding_category":

@@ -45,7 +45,11 @@ def role_required(*roles):
     """Decorator for routes that need a role stricter than the global gate
     already enforces (the global gate only distinguishes logged-in vs. not,
     plus a blanket /management admin check -- this covers everything else,
-    e.g. an admin-only action nested under a non-/management path)."""
+    e.g. an admin-only action nested under a non-/management path).
+
+    NOTE: currently NOT applied to any route -- it provides no protection
+    until a route is explicitly decorated with it. Kept available for any
+    future admin-only route outside /management (see DEVELOPER_GUIDE.md)."""
     def decorator(view):
         @functools.wraps(view)
         def wrapped(*args, **kwargs):
@@ -57,6 +61,18 @@ def role_required(*roles):
             return view(*args, **kwargs)
         return wrapped
     return decorator
+
+
+def _safe_next_path(next_path) -> str:
+    """Only allow a local, same-origin path for the post-login redirect:
+    must start with a single '/', not '//' (protocol-relative), contain no
+    '://' and no backslash (browsers treat '/\\' like '//'). Else '/'."""
+    if (not next_path or not isinstance(next_path, str)
+            or not next_path.startswith("/") or next_path.startswith("//")
+            or "://" in next_path or "\\" in next_path
+            or any(ord(c) < 0x20 for c in next_path)):
+        return "/"
+    return next_path
 
 
 def register_auth(app):
@@ -104,7 +120,7 @@ def register_auth(app):
                 return render_template("login.html", error="Invalid username or password"), 401
             session["user_id"] = user.id
 
-        next_path = request.args.get("next") or "/"
+        next_path = _safe_next_path(request.args.get("next"))
         return redirect(next_path)
 
     @app.route("/logout", methods=["POST"])

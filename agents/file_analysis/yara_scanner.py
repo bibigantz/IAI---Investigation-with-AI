@@ -37,7 +37,7 @@ MAX_YARA_FILES = 400
 DEFAULT_RULES_DIR = Path(__file__).resolve().parents[2] / "tools" / "yara_rules"  # used when YARA_RULES_DIR is unset
 _DIR_RULES_LOCK = threading.Lock()
 _DIR_RULES_CACHE: Dict[str, Tuple[Any, List[str]]] = {}
-_EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": "", "owner": ""}
+_EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": ""}
 
 
 def _yara_module():
@@ -93,16 +93,29 @@ def _severity_from_meta(meta: Dict[str, Any]) -> str:
         return "High"
 
 
-def scan_record(record: FileIntakeRecord, dir_rules: Any) -> List[Dict[str, Any]]:
-    """Pure function: every YARA match (DB + folder rules) for one file."""
+def _log_scan_error(message: str) -> None:
+    try:
+        from bridge.hitl_bridge import bridge
+        bridge.log_event(AGENT_NAME, message, level="WARN")
+    except Exception:
+        print(f"[{AGENT_NAME}][WARN] {message}")
+
+
+def scan_record(record: FileIntakeRecord, dir_rules: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Pure function: every YARA match (DB + folder rules) for one file, plus
+    a list of scan errors (timeout / per-file failure). A non-empty error list
+    means the scan was INCOMPLETE -- zero matches must not be read as clean."""
     matches: List[Dict[str, Any]] = []
+    errors: List[str] = []
     engine = _db_rules()
     if engine is not None:
         try:
             for m in engine.scan_file(record.staged_path):
                 matches.append({"rule": m["rule_name"], "tags": m.get("tags", []), "meta": m.get("meta", {}), "source": "management-db"})
-        except Exception:
-            pass
+        except Exception as e:
+            err = f"management-db scan failed: {type(e).__name__}: {str(e)[:200]}"
+            errors.append(err)
+            _log_scan_error(f"{record.relative_path}: {err}")
     if dir_rules is not None:
         externals = {"filename": record.filename, "filepath": record.original_path or record.staged_path,
                      "extension": Path(record.filename).suffix.lower(), "filetype": record.type_family}
@@ -111,9 +124,11 @@ def scan_record(record: FileIntakeRecord, dir_rules: Any) -> List[Dict[str, Any]
                 matches.append({"rule": m.rule, "tags": list(m.tags), "meta": dict(m.meta),
                                 "source": f"rules-dir:{m.namespace}",
                                 "strings": [str(getattr(s, "identifier", s))[:60] for s in list(m.strings)[:5]]})
-        except Exception:
-            pass
-    return matches
+        except Exception as e:
+            err = f"rules-dir scan failed: {type(e).__name__}: {str(e)[:200]}"
+            errors.append(err)
+            _log_scan_error(f"{record.relative_path}: {err}")
+    return matches, errors
 
 
 class YaraSignatureScannerAgent(BaseHITLAgent):
@@ -151,9 +166,11 @@ class YaraSignatureScannerAgent(BaseHITLAgent):
         if not targets:
             return await self.submit_skipped("No files routed by the File Intake Classifier to scan.")
 
-        anomalies, hits_by_file = [], {}
+        anomalies, hits_by_file, scan_errors_by_file = [], {}, {}
         for record in targets:
-            matches = await asyncio.to_thread(scan_record, record, dir_rules)
+            matches, scan_errors = await asyncio.to_thread(scan_record, record, dir_rules)
+            if scan_errors:
+                scan_errors_by_file[record.relative_path] = scan_errors
             if not matches:
                 continue
             hits_by_file[record.relative_path] = matches
@@ -179,10 +196,13 @@ class YaraSignatureScannerAgent(BaseHITLAgent):
             "agent_name": self.agent_name,
             "status": status,
             "anomalies_found": anomalies,
-            "summary": f"{len(targets)} file(s) scanned, {len(anomalies)} rule match(es) on {len(hits_by_file)} file(s).",
+            "summary": f"{len(targets)} file(s) scanned, {len(anomalies)} rule match(es) on {len(hits_by_file)} file(s)."
+                       + (f" SCAN INCOMPLETE for {len(scan_errors_by_file)} file(s) (timeout/error) -- "
+                          f"absence of matches there is not evidence of a clean file." if scan_errors_by_file else ""),
         }
         parsed = {"staging_root": str(staging_root), "rules_dir": rules_dir, "rules_dir_errors": dir_errors[:50],
-                  "db_rules_active": db_rules_present, "matches_by_file": hits_by_file}
+                  "db_rules_active": db_rules_present, "matches_by_file": hits_by_file,
+                  "scan_errors_by_file": scan_errors_by_file}
         return await self.run_automated_with_hitl(parsed_tool_data=parsed, deterministic_analysis=deterministic)
 
 

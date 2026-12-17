@@ -18,6 +18,7 @@ process base+size ranges) is the plugin that actually answers that question,
 and is what R4 below uses.
 """
 import asyncio
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -106,6 +107,25 @@ def _build_thread_start_map(rows: List[Dict[str, Any]]) -> Dict[int, List[int]]:
     return mapping
 
 
+# windows.handles.Handles renders a Process-type handle's Name as
+# f"{ImageFileName} Pid {UniqueProcessId}" (e.g. "python3.11.exe Pid 1234");
+# Volatility2-style output used "name(1234)". Both are anchored to the END of
+# the string so digits inside the image name itself are never picked up.
+_HANDLE_PID_PATTERNS = (
+    re.compile(r"\bPid\s+(\d+)\s*$", re.IGNORECASE),
+    re.compile(r"\((\d+)\)\s*$"),
+)
+
+
+def _extract_handle_target_pid(name: str) -> Optional[int]:
+    for pattern in _HANDLE_PID_PATTERNS:
+        match = pattern.search(name)
+        if match:
+            return int(match.group(1))
+    # Unrecognized format -- fall back to the legacy digit concatenation.
+    return _as_int("".join(c for c in name if c.isdigit()) or None)
+
+
 def _build_remote_handle_map(rows: List[Dict[str, Any]]) -> Dict[int, List[Dict[str, Any]]]:
     """target_pid -> [{owner_pid, granted_access}] from windows.handles.Handles,
     keeping only Type == 'Process' handles (a handle onto another process
@@ -116,7 +136,7 @@ def _build_remote_handle_map(rows: List[Dict[str, Any]]) -> Dict[int, List[Dict[
             continue
         owner_pid = _as_int(_first(row, "Pid", "PID"))
         name = str(_first(row, "Name", default=""))
-        target_pid = _as_int("".join(c for c in name if c.isdigit()) or None)
+        target_pid = _extract_handle_target_pid(name)
         if owner_pid is None or target_pid is None or owner_pid == target_pid:
             continue
         mapping.setdefault(target_pid, []).append({
@@ -243,10 +263,38 @@ class MalfindCorrelatorAgent(BaseHITLAgent):
                 deterministic_analysis=deterministic_analysis,
             )
 
-        malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", output_dir=output_dir)
+        # --dump is what makes Malfind write pid.<pid>.vad.<start>-<end>.dmp
+        # files into output_dir (-o); without it there is nothing for the
+        # Injected Code Analyzer to stage for File Analysis.
+        malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir)
         thread_rows = vol.run_plugin(image_path, "windows.thrdscan.ThrdScan")
         handle_rows = vol.run_plugin(image_path, "windows.handles.Handles")
         module_rows = vol.run_plugin(image_path, "windows.dlllist.DllList")
+
+        tool_errors = [e for e in (vol.tool_error_of(r) for r in (malfind_rows, thread_rows, handle_rows, module_rows)) if e]
+
+        if vol.tool_error_of(malfind_rows):
+            # No malfind output at all -- an empty hit list here means "never
+            # scanned", not "nothing injected", so it must not read as Clean.
+            deterministic_analysis = {
+                "agent_name": self.agent_name,
+                "status": "ERROR",
+                "anomalies_found": [],
+                "summary": (
+                    "Volatility3 failed or timed out running windows.malfind.Malfind -- injected-code "
+                    f"correlation could not be performed (this is NOT a clean result). {vol.tool_error_of(malfind_rows)}"
+                ),
+            }
+            return await self.run_automated_with_hitl(
+                parsed_tool_data={
+                    "memory_image": str(image_path),
+                    "error": "Volatility3 tool failure",
+                    "volatility_errors": tool_errors,
+                    "malfind_hit_count": 0,
+                    "correlations": [],
+                },
+                deterministic_analysis=deterministic_analysis,
+            )
 
         correlations = correlate(malfind_rows, thread_rows, handle_rows, module_rows)
 
@@ -281,6 +329,11 @@ class MalfindCorrelatorAgent(BaseHITLAgent):
                 f"{len(thread_rows)} thread(s), {len(handle_rows)} handle(s), "
                 f"{len(module_rows)} loaded module(s). "
                 f"{sum(1 for c in correlations if c.severity in ('Critical', 'High'))} scored Critical/High."
+                + (
+                    f" DEGRADED: {len(tool_errors)} corroborating Volatility3 plugin(s) failed, so scores "
+                    f"may be understated: {'; '.join(tool_errors)}"
+                    if tool_errors else ""
+                )
             ),
         }
 
@@ -288,6 +341,7 @@ class MalfindCorrelatorAgent(BaseHITLAgent):
             "memory_image": str(image_path),
             "malfind_hit_count": len(malfind_rows),
             "correlations": [c.dict() for c in correlations],
+            "volatility_errors": tool_errors,
         }
 
         return await self.run_automated_with_hitl(

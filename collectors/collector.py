@@ -10,6 +10,7 @@ import csv
 import io
 import hashlib
 import argparse
+import re
 from datetime import datetime
 
 try:
@@ -73,6 +74,15 @@ def log_error(msg, e=None):
     error_text = f"{msg} | Exception: {str(e)}" if e else msg
     print(f"  [-] [ERROR] {error_text}")
     execution_report["General"]["Errors"].append(error_text)
+
+def _make_walk_onerror(category):
+    """Returns an os.walk(onerror=...) callback that logs (instead of
+    silently dropping) any subdirectory os.walk could not scan, e.g.
+    permission denied or path too long."""
+    def _walk_onerror(err):
+        path = getattr(err, "filename", None) or "<unknown path>"
+        log_warning(f"[{category}] Skipped unreadable directory during walk: {path} | {err}")
+    return _walk_onerror
 
 def _progress_path(staging_root):
     return os.path.join(staging_root, PROGRESS_FILENAME)
@@ -318,7 +328,7 @@ def copy_matched_path(src, dest_dir, category="Unknown"):
         prefix = _username_prefix(src)
         base_name = prefix + os.path.basename(src.rstrip("\\/"))
         sub_dest_root = os.path.join(dest_dir, base_name)
-        for root, _, files in os.walk(src):
+        for root, _, files in os.walk(src, onerror=_make_walk_onerror(category)):
             rel = os.path.relpath(root, src)
             target_root = sub_dest_root if rel == "." else os.path.join(sub_dest_root, rel)
             try:
@@ -391,6 +401,16 @@ def collect_standard_artifacts(target_drive, artifact_targets, progress=None):
             save_progress(STAGING_ROOT, progress)
     return True
 
+def _decode_tool_output(raw_bytes):
+    """Decodes raw bytes captured from an external tool's redirected stdout.
+    Sysinternals tools may emit UTF-16LE with a BOM when redirected, so sniff
+    the BOM before falling back to lenient UTF-8."""
+    if raw_bytes.startswith(b"\xff\xfe"):
+        return raw_bytes[2:].decode("utf-16-le", errors="replace")
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        raw_bytes = raw_bytes[3:]
+    return raw_bytes.decode("utf-8", errors="ignore")
+
 def extract_sysinternals_autoruns(target_drive):
     print("\n[*] Starting Sysinternals Autoruns Deep Extraction...")
     autorunsc_tool = os.path.join(TOOLS_DIR, "autorunsc.exe")
@@ -411,7 +431,7 @@ def extract_sysinternals_autoruns(target_drive):
     try:
         user_dirs = glob.glob(os.path.join(target_drive, "Users", "*"))
         for d in user_dirs:
-            if os.path.isdir(d) and not d.lower().endswith("public"):
+            if os.path.isdir(d) and os.path.basename(d).lower() != "public":
                 profiles.append(d)
     except Exception as e:
         log_error("Failed to enumerate user profiles for Autoruns", e)
@@ -424,18 +444,28 @@ def extract_sysinternals_autoruns(target_drive):
             cmd.append(profile)
         print(f"  [*] Scanning startup entries for: {prof_name}...")
         try:
-            with open(csv_file, "w", encoding="utf-8") as f:
+            # Binary mode: the child writes straight to the fd, so a Python
+            # text encoding here would have no effect on its output anyway.
+            with open(csv_file, "wb") as f:
                 result = subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, timeout=120)
             if result.returncode != 0:
                 log_error(f"autorunsc exited with code {result.returncode} for {prof_name}")
                 profile_results[prof_name] = {"status": "failed", "detail": f"exit code {result.returncode}"}
                 continue
-            with open(csv_file, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read().strip()
+            with open(csv_file, "rb") as f:
+                content = _decode_tool_output(f.read()).strip()
             if not content:
                 log_warning(f"autorunsc produced no output for {prof_name}")
                 profile_results[prof_name] = {"status": "warning", "detail": "empty output"}
                 continue
+            # Normalize the on-disk file to UTF-8 too: autorunsc may have
+            # written UTF-16LE, and downstream consumers (e.g.
+            # core/base_agent.py's _read_metadata_dir, which every
+            # malware_paths Autoruns agent reads this file through) open
+            # metadata files as plain UTF-8 -- without this rewrite they'd
+            # silently get mangled text from a UTF-16 source.
+            with open(csv_file, "w", encoding="utf-8") as f:
+                f.write(content)
             reader = csv.DictReader(io.StringIO(content))
             binaries_extracted = 0
             for row in reader:
@@ -611,19 +641,33 @@ def extract_mft(target_drive):
 def check_volume_shadow_copies(target_drive):
     print("\n[*] Auditing Volume Shadow Copies (VSS)...")
     drive_letter = target_drive.strip("\\")
+    # Defense-in-depth: never trust the caller -- only a bare drive letter
+    # (e.g. "D:") may be passed to vssadmin.
+    if not re.fullmatch(r"[A-Za-z]:", drive_letter):
+        log_error(f"Invalid drive letter {drive_letter!r} for VSS query; skipping VSS check.")
+        execution_report["Parsing"]["VSS_Shadows"] = {"status": "failed", "detail": "invalid drive letter"}
+        return
     meta_dir = os.path.join(STAGING_ROOT, "VSS_Shadows", "metadata")
     os.makedirs(meta_dir, exist_ok=True)
     output_file = os.path.join(meta_dir, "vss_shadow_list.txt")
     try:
         result = subprocess.run(["vssadmin", "list", "shadows", f"/for={drive_letter}"],
-                                 capture_output=True, text=True, shell=True, timeout=30)
+                                 capture_output=True, text=True, timeout=30)
         with open(output_file, "w", encoding="utf-8") as f:
-            f.write(result.stdout)
+            f.write(result.stdout or "")
             if result.stderr:
                 f.write("\n--- Errors Reported ---\n" + result.stderr)
-        log_success("Staged VSS query information.")
+        if result.returncode != 0:
+            log_warning(f"vssadmin exited with code {result.returncode} for {drive_letter} -- see {output_file}")
+            execution_report["Parsing"]["VSS_Shadows"] = {
+                "status": "warning", "detail": f"vssadmin exit code {result.returncode}", "output": output_file
+            }
+        else:
+            log_success("Staged VSS query information.")
+            execution_report["Parsing"]["VSS_Shadows"] = {"status": "success", "output": output_file}
     except Exception as e:
         log_error("Failed to query VSS copies", e)
+        execution_report["Parsing"]["VSS_Shadows"] = {"status": "failed", "detail": str(e)}
 
 def scan_for_alternate_data_streams(target_drive):
     print("\n[*] Scanning for Alternate Data Streams (ADS) in Temp and Downloads...")
@@ -634,20 +678,33 @@ def scan_for_alternate_data_streams(target_drive):
         os.path.join(target_drive, "Users", "*", "Downloads"),
         os.path.join(target_drive, "Windows", "Temp")
     ]
+    from ctypes import wintypes
     kernel32 = ctypes.windll.kernel32
+    # Declare HANDLE-returning/accepting signatures explicitly: ctypes'
+    # default c_int restype would truncate a 64-bit HANDLE to 32 bits.
+    kernel32.FindFirstStreamW.restype = wintypes.HANDLE
+    kernel32.FindFirstStreamW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.FindNextStreamW.restype = wintypes.BOOL
+    kernel32.FindNextStreamW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.FindClose.restype = wintypes.BOOL
+    kernel32.FindClose.argtypes = [wintypes.HANDLE]
+    # With restype=HANDLE (c_void_p) the result is an unsigned int or None,
+    # so INVALID_HANDLE_VALUE must be compared in its pointer-sized form.
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    walk_onerror = _make_walk_onerror("AlternateDataStreams")
     try:
         with open(output_file, "w", encoding="utf-8") as out_f:
             out_f.write("--- ALTERNATE DATA STREAM SCAN REPORT ---\n\n")
             for path_pattern in target_dirs:
                 for directory in glob.glob(path_pattern):
-                    for root, _, files in os.walk(directory):
+                    for root, _, files in os.walk(directory, onerror=walk_onerror):
                         for file in files:
                             full_path = os.path.join(root, file)
                             class WIN32_FIND_STREAM_DATA(ctypes.Structure):
-                                _fields_ = [("StreamSize", ctypes.c_longlong), ("cStreamName", ctypes.c_wchar * 260)]
+                                _fields_ = [("StreamSize", ctypes.c_longlong), ("cStreamName", ctypes.c_wchar * 296)]
                             find_data = WIN32_FIND_STREAM_DATA()
-                            handle = kernel32.FindFirstStreamW(ctypes.c_wchar_p(full_path), 0, ctypes.byref(find_data), 0)
-                            if handle != -1:
+                            handle = kernel32.FindFirstStreamW(full_path, 0, ctypes.byref(find_data), 0)
+                            if handle and handle != INVALID_HANDLE_VALUE:
                                 try:
                                     while True:
                                         stream_name = find_data.cStreamName
@@ -681,13 +738,29 @@ def run_tool_parser(tool_name, tool_exe, raw_target, meta_dir, arg_tokens):
     os.makedirs(meta_dir, exist_ok=True)
     cmd = [tool_path] + [tok.format(raw=raw_target, meta=meta_dir) for tok in arg_tokens]
     log_file = os.path.join(meta_dir, f"_{tool_name}_parser_log.txt")
+
+    def _snapshot_mtimes():
+        snap = {}
+        for f in os.listdir(meta_dir):
+            fp = os.path.join(meta_dir, f)
+            try:
+                if os.path.isfile(fp):
+                    snap[f] = os.stat(fp).st_mtime_ns
+            except OSError:
+                pass
+        return snap
+
     try:
+        # Snapshot pre-existing files so stale output from a previous run in
+        # the same meta_dir isn't mistaken for output produced by this run.
+        pre_run = _snapshot_mtimes()
         print(f"  [*] Parsing {tool_name} ({tool_exe})...")
         with open(log_file, "w", encoding="utf-8", errors="ignore") as lf:
             result = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=300)
+        post_run = _snapshot_mtimes()
         produced_output = any(
-            os.path.isfile(os.path.join(meta_dir, f)) and os.path.getsize(os.path.join(meta_dir, f)) > 0
-            for f in os.listdir(meta_dir) if f != os.path.basename(log_file)
+            (f not in pre_run or pre_run[f] != mtime) and os.path.getsize(os.path.join(meta_dir, f)) > 0
+            for f, mtime in post_run.items() if f != os.path.basename(log_file)
         )
         if result.returncode == 0 and produced_output:
             log_success(f"Successfully parsed {tool_name}")

@@ -27,6 +27,9 @@ ALLOWED_EVENTS: Dict[Tuple[str, int], str] = {
     ("Service Control Manager", 7045): "Service Installed",
     ("Microsoft-Windows-Security-Auditing", 4624): "Logon Success",
     ("Microsoft-Windows-Security-Auditing", 4625): "Logon Failure",
+    # Native process-creation telemetry for hosts without Sysmon installed.
+    ("Microsoft-Windows-Security-Auditing", 4688): "Process Creation (Security Audit)",
+    ("Microsoft-Windows-Eventlog", 1102): "Security Audit Log Cleared",
     ("Microsoft-Windows-PowerShell", 4104): "PowerShell Script Block",
 }
 
@@ -45,14 +48,20 @@ def parse_evtx_file(
     Returns (events, error)."""
     allowed_events = allowed_events if allowed_events is not None else ALLOWED_EVENTS
     events: List[CorrelatedSecurityEvent] = []
+    # Individually corrupt/tampered records are skipped so one bad record
+    # doesn't sink the whole file -- but counted, so the skip is visible.
+    skipped_record_count = 0
+    capped = False
     try:
         with Evtx(str(evtx_path)) as log:
             for record in log.records():
                 if len(events) >= max_events:
+                    capped = True
                     break
                 try:
                     root = ET.fromstring(record.xml())
                 except Exception:
+                    skipped_record_count += 1
                     continue
 
                 system_elem = None
@@ -114,7 +123,40 @@ def parse_evtx_file(
                     source_file=evtx_path.name,
                 ))
     except Exception as e:
-        return events, str(e)
+        error = str(e)
+        if skipped_record_count:
+            error += f" (additionally, {skipped_record_count} record(s) failed XML parsing before the file-level failure)"
+        return events, error
+    if skipped_record_count:
+        # Same event_id=-1 placeholder convention as the file-level
+        # "Parse Error" entry -- excluded from Sigma evaluation and ignored
+        # by timestamp-based consumers (no time_created_utc).
+        events.append(CorrelatedSecurityEvent(
+            event_id=-1,
+            event_type_label="Record Parse Warning",
+            source_file=evtx_path.name,
+            key_fields={
+                "skipped_record_count": skipped_record_count,
+                "warning": (
+                    f"{skipped_record_count} record(s) in {evtx_path.name} failed to parse and were "
+                    f"skipped -- possible corruption or tampering."
+                ),
+            },
+        ))
+    if capped:
+        # Make the per-file max_events cap visible -- otherwise a busy log
+        # silently yields an incomplete-but-plausible-looking event set.
+        events.append(CorrelatedSecurityEvent(
+            event_id=-1,
+            event_type_label="Event Cap Reached",
+            source_file=evtx_path.name,
+            key_fields={
+                "warning": (
+                    f"Reached the {max_events}-matching-event cap while reading {evtx_path.name}; "
+                    f"this file may contain additional allow-listed events that were not processed."
+                ),
+            },
+        ))
     return events, None
 
 
@@ -155,6 +197,8 @@ class EvtxSysmonAgent(BaseHITLAgent):
                 "You are given a pre-filtered, chronologically-ordered list of high-value events -- ONLY "
                 "process creation (ID 1), network connection (ID 3), process termination (ID 5), file "
                 "creation (ID 11), service installation (ID 7045), logon success/failure (ID 4624/4625), "
+                "Security-audit process creation (ID 4688, the native equivalent of Sysmon ID 1 on hosts "
+                "without Sysmon), Security audit log cleared (ID 1102), "
                 "and PowerShell script block logging (ID 4104) survive the pre-filter; routine OS noise has "
                 "already been stripped out before reaching you. "
                 "Correlate events across the timeline to identify attack chains, e.g.: repeated 4625 logon "
@@ -185,8 +229,26 @@ class EvtxSysmonAgent(BaseHITLAgent):
             all_events.extend(events)
 
         # Chronological order (events without a timestamp sort last), then cap.
-        all_events.sort(key=lambda e: e.time_created_utc or "9999")
-        return all_events[:max_total]
+        # Parse-error/warning placeholders (event_id -1) are kept out of the
+        # cap so they can never be truncated away by a busy log.
+        diagnostics = [e for e in all_events if e.event_id == -1]
+        real_events = [e for e in all_events if e.event_id != -1]
+        real_events.sort(key=lambda e: e.time_created_utc or "9999")
+        total_before_cap = len(real_events)
+        if total_before_cap > max_total:
+            # Surface the drop explicitly -- otherwise a busy host's event
+            # set silently looks complete when it's actually been cut off.
+            diagnostics.append(CorrelatedSecurityEvent(
+                event_id=-1,
+                event_type_label="Event Cap Reached",
+                key_fields={
+                    "warning": (
+                        f"{total_before_cap} allow-listed events were collected across all .evtx files; "
+                        f"only the earliest {max_total} are included below (global cap)."
+                    ),
+                },
+            ))
+        return real_events[:max_total] + diagnostics
 
     async def process_task(self, staging_root: Path):
         events = self._load_allowed_events(staging_root)
@@ -219,14 +281,22 @@ class EvtxSysmonAgent(BaseHITLAgent):
 
         sigma_anomalies = _evaluate_sigma_rules(events)
         if sigma_anomalies:
+            # Compute the merged list once and assign that SAME list to both
+            # targets below. If response.ai_analysis and
+            # bridge.agent_states[...]["ai_analysis"] ever turn out to be the
+            # same underlying dict (pydantic's .dict()/model_dump() does not
+            # guarantee a deep copy of a plain Dict-typed field), doing two
+            # independent "existing + sigma_anomalies" computations would
+            # double-append; assigning one shared result avoids that either way.
+            existing = list(response.ai_analysis.get("anomalies_found") or [])
+            merged_anomalies = existing + sigma_anomalies
+            response.ai_analysis["anomalies_found"] = merged_anomalies
+
             from bridge.hitl_bridge import bridge
             state = bridge.agent_states.get(self.agent_name)
             if state and isinstance(state.get("ai_analysis"), dict):
-                existing = state["ai_analysis"].get("anomalies_found") or []
-                state["ai_analysis"]["anomalies_found"] = list(existing) + sigma_anomalies
+                state["ai_analysis"]["anomalies_found"] = merged_anomalies
                 bridge.save_snapshot(force=True)
-            response.ai_analysis.setdefault("anomalies_found", [])
-            response.ai_analysis["anomalies_found"] = list(response.ai_analysis["anomalies_found"]) + sigma_anomalies
 
         return response
 

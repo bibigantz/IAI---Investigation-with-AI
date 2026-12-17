@@ -240,6 +240,22 @@ def render_report_markdown(findings: List[Dict[str, Any]], template: str, case_l
     return "\n".join(lines)
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe_value(value: Any) -> Any:
+    """Neutralise spreadsheet formula/DDE injection: a string cell starting
+    with =, +, -, @ (or tab/CR) is prefixed with a single quote so Excel and
+    friends treat it as literal text instead of evaluating it."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def csv_safe_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: csv_safe_value(v) for k, v in row.items()}
+
+
 def render_report_csv(findings: List[Dict[str, Any]]) -> str:
     if not findings:
         return ""
@@ -252,7 +268,7 @@ def render_report_csv(findings: List[Dict[str, Any]]) -> str:
         row = dict(f)
         row["mitre_techniques"] = ";".join(f.get("mitre_techniques") or [])
         row["tags"] = ";".join(f.get("tags") or [])
-        writer.writerow(row)
+        writer.writerow(csv_safe_row(row))
     return buf.getvalue()
 
 

@@ -81,7 +81,27 @@ class InjectedCodeAnalyzerAgent(BaseHITLAgent):
             # the Father Agent normally supplies this already-computed list.
             from . import malfind_correlator
             output_dir = staging_root / CORRELATOR_AGENT_NAME / "raw"
-            malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", output_dir=output_dir)
+            # --dump is required for Malfind to write the pid.<pid>...dmp
+            # payloads _build_handoff() stages for File Analysis.
+            malfind_rows = vol.run_plugin(image_path, "windows.malfind.Malfind", args=["--dump"], output_dir=output_dir)
+            malfind_error = vol.tool_error_of(malfind_rows)
+            if malfind_error:
+                # Never scanned != nothing injected -- report the tool failure
+                # deterministically instead of asking the LLM to review an
+                # empty candidate list (which would read as Clean).
+                return await self.run_automated_with_hitl(
+                    parsed_tool_data={"memory_image": str(image_path), "error": "Volatility3 tool failure",
+                                      "volatility_errors": [malfind_error]},
+                    deterministic_analysis={
+                        "agent_name": self.agent_name,
+                        "status": "ERROR",
+                        "anomalies_found": [],
+                        "summary": (
+                            "Volatility3 failed or timed out running windows.malfind.Malfind -- no injected-code "
+                            f"candidates could be produced (this is NOT a clean result). {malfind_error}"
+                        ),
+                    },
+                )
             thread_rows = vol.run_plugin(image_path, "windows.thrdscan.ThrdScan")
             handle_rows = vol.run_plugin(image_path, "windows.handles.Handles")
             module_rows = vol.run_plugin(image_path, "windows.dlllist.DllList")

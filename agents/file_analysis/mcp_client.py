@@ -15,6 +15,7 @@ this project, see Agents_List_and_Assignments.md.)
 import asyncio
 import json
 import os
+import shlex
 import shutil
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -45,7 +46,12 @@ class MCPServerSpec:
         command_env = os.getenv(f"{env_prefix}_COMMAND")
         command = command_env or default_command
         args_env = os.getenv(f"{env_prefix}_ARGS")
-        args = args_env.split() if args_env else list(default_args or [])
+        # shell-aware split; posix=False keeps Windows backslashes literal so
+        # quoted paths like "C:\Program Files\..." survive as one argument.
+        # (posix=False also keeps the surrounding quotes, so strip them.)
+        args = ([a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a
+                 for a in shlex.split(args_env, posix=False)]
+                if args_env else list(default_args or []))
         timeout = float(os.getenv(f"{env_prefix}_TIMEOUT", "120"))
         return cls(name=name, transport=transport, command=command, args=args, url=url, timeout=timeout,
                    explicitly_configured=bool(url or command_env))
@@ -111,13 +117,18 @@ class SDKMCPBackend(MCPBackend):
             from mcp.client.stdio import stdio_client
             client_ctx = stdio_client(params)
 
-        async with client_ctx as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=server.timeout,
-                )
+        async def _session_call():
+            async with client_ctx as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    return await session.call_tool(tool_name, arguments=arguments)
+
+        # One outer timeout covers transport setup, session.initialize() and
+        # the tool call itself, so a hung/misconfigured server can never block.
+        try:
+            result = await asyncio.wait_for(_session_call(), timeout=server.timeout)
+        except asyncio.TimeoutError:
+            raise MCPError(f"{server.name} MCP call '{tool_name}' timed out after {server.timeout}s")
 
         if result.isError:
             raise MCPError(f"{server.name} MCP tool '{tool_name}' returned an error: {_extract_text(result)}")

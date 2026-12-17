@@ -16,6 +16,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -94,9 +95,35 @@ def sniff_pe_header(path: Path, sniff_bytes: int = 64) -> bool:
 class VolatilityError(RuntimeError):
     """A plugin invocation failed outright (binary missing, bad image, plugin
     crashed). Callers of the module-level run_plugin() never see this -- it's
-    caught and degraded to a logged warning + empty result, mirroring how
-    collectors/collector.py treats a missing/failing external tool: a
-    warning, never a fatal crash of the whole investigation."""
+    caught and degraded to a logged warning + an empty PluginResult whose
+    tool_error is set, mirroring how collectors/collector.py treats a
+    missing/failing external tool: a warning, never a fatal crash of the
+    whole investigation."""
+
+
+class PluginResult(list):
+    """The rows a plugin returned -- a plain list, so every existing caller
+    can keep iterating/len()-ing it unchanged -- plus `tool_error`, which is
+    set (to the failure message) when Volatility3 itself failed or timed out.
+    That's the only way to tell "plugin ran and genuinely found nothing"
+    (empty, tool_error None) apart from "plugin never produced output"
+    (empty, tool_error set): callers must check `.succeeded` before
+    reporting an empty result as Clean."""
+
+    def __init__(self, rows=None, tool_error: Optional[str] = None):
+        super().__init__(rows or [])
+        self.tool_error = tool_error
+
+    @property
+    def succeeded(self) -> bool:
+        return self.tool_error is None
+
+
+def tool_error_of(rows) -> Optional[str]:
+    """The failure message behind a run_plugin() result, or None if the
+    plugin ran -- tolerant of a plain list (e.g. a test double that patches
+    run_plugin directly)."""
+    return getattr(rows, "tool_error", None)
 
 
 class VolatilityBackend:
@@ -122,14 +149,21 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         for candidate in ("vol", "vol.py", "volatility3"):
             if shutil.which(candidate):
                 return candidate
-        # Sentinel: run as `python -m volatility3.cli` instead of a console
-        # script, for environments where only the package (not its entry
-        # point) made it onto PATH.
+        # Sentinel: invoke volatility3.cli.main() directly via `python -c`
+        # instead of a console script, for environments where only the
+        # package (not its entry point) made it onto PATH. volatility3.cli
+        # is a package with no __main__.py, so `python -m volatility3.cli`
+        # does NOT work (raises "No module named volatility3.cli.__main__") --
+        # importing and calling main() directly is the only reliable
+        # module-only fallback.
         return "__module__"
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
                     output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
-        cmd = ["python", "-m", "volatility3.cli"] if self.vol_binary == "__module__" else [self.vol_binary]
+        if self.vol_binary == "__module__":
+            cmd = [sys.executable, "-c", "from volatility3.cli import main; main()"]
+        else:
+            cmd = [self.vol_binary]
         # --offline: Volatility3 otherwise tries to fetch missing ISF symbol
         # tables from downloads.volatilityfoundation.org on an unrecognized
         # OS build -- this platform is designed to run fully offline, so
@@ -175,14 +209,19 @@ def set_backend(backend: VolatilityBackend) -> None:
 
 
 def run_plugin(image_path: Path, plugin: str, args: Optional[List[str]] = None,
-                output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
+                output_dir: Optional[Path] = None, timeout: int = 300) -> PluginResult:
     """Every sub-module's one entry point into Volatility3. Never raises for
     an ordinary tool failure (missing binary, bad image, plugin crash,
     timeout) -- logs a warning through the bridge if one is running, and
-    returns [] so the calling agent can still submit a partial/degraded
-    report instead of taking the whole investigation down."""
+    returns an empty PluginResult with tool_error set, so the calling agent
+    can still submit a partial/degraded report instead of taking the whole
+    investigation down -- but must NOT report that empty result as Clean
+    (check result.succeeded / result.tool_error)."""
     try:
-        return _backend.run_plugin(image_path, plugin, args=args, output_dir=output_dir, timeout=timeout)
+        rows = _backend.run_plugin(image_path, plugin, args=args, output_dir=output_dir, timeout=timeout)
+        if rows is not None and not isinstance(rows, list):
+            raise VolatilityError(f"{plugin} returned unexpected output type {type(rows).__name__} (expected a list of rows)")
+        return PluginResult(rows)
     except VolatilityError as e:
         message = f"{plugin} failed against {image_path.name}: {e}"
         try:
@@ -190,4 +229,4 @@ def run_plugin(image_path: Path, plugin: str, args: Optional[List[str]] = None,
             bridge.log_event("Volatility", message, level="WARN")
         except Exception:
             print(f"[Volatility][WARN] {message}")
-        return []
+        return PluginResult([], tool_error=message)

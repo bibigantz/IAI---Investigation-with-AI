@@ -34,7 +34,6 @@ command-line arguments (deobfuscate()).
 import asyncio
 import base64
 import binascii
-import gzip
 import json
 import re
 import sys
@@ -52,6 +51,7 @@ MAX_SCRIPTS = 80
 MAX_SCRIPT_CHARS = 2_000_000
 MAX_ROUNDS = 6
 LLM_SCRIPT_CHARS = 8_000
+MAX_DECOMPRESSED_BYTES = 10_000_000  # hard cap on gzip/deflate output per base64 blob
 
 SCRIPT_SYSTEM_PROMPT = (
     "You are a script-malware analyst (PowerShell, JScript, VBScript, HTA, Batch, WSF). Each script comes with "
@@ -83,6 +83,26 @@ _SCRIPT_ENCODER_RE = re.compile(r"#@~\^[A-Za-z0-9+/]{6}==")
 _BATCH_SUBSTR_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*:~-?\d+,-?\d+%")
 
 
+def _bounded_decompress(raw: bytes, wbits: int, limit: int = MAX_DECOMPRESSED_BYTES) -> Optional[bytes]:
+    """Incremental zlib/gzip/raw-deflate decompression that never produces
+    more than `limit` bytes (decompression-bomb guard). Output beyond the cap
+    is discarded. Returns None when the input ends before the end-of-stream
+    marker without hitting the cap (same as zlib.decompress raising on a
+    truncated stream); raises zlib.error on corrupt data."""
+    d = zlib.decompressobj(wbits)
+    out = bytearray()
+    data = raw
+    while len(out) < limit:
+        chunk = d.decompress(data, limit - len(out))
+        out += chunk
+        if d.eof:
+            return bytes(out)
+        data = d.unconsumed_tail
+        if not data or not chunk:
+            break
+    return bytes(out) if len(out) >= limit else None
+
+
 def _b64_to_text(blob: str) -> Optional[Tuple[str, str]]:
     blob = re.sub(r"\s+", "", blob)
     try:
@@ -91,11 +111,13 @@ def _b64_to_text(blob: str) -> Optional[Tuple[str, str]]:
         return None
     if raw[:2] == b"\x1f\x8b":
         try:
-            return gzip.decompress(raw).decode("utf-8", errors="ignore"), "base64+gzip"
+            unzipped = _bounded_decompress(raw, zlib.MAX_WBITS | 16)  # gzip container
+            if unzipped is not None:
+                return unzipped.decode("utf-8", errors="ignore"), "base64+gzip"
         except Exception:
             pass
     try:
-        inflated = zlib.decompress(raw, -15)
+        inflated = _bounded_decompress(raw, -15)  # raw deflate
         if inflated:
             return fc.read_text_any_encoding(inflated), "base64+deflate"
     except zlib.error:

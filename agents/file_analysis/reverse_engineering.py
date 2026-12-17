@@ -123,22 +123,6 @@ def _is_repetitive(s: str) -> bool:
     return False
 
 
-def extract_ascii_strings(data: bytes, min_len: int = 8) -> List[str]:
-    pattern = re.compile(b"[\x20-\x7e]{" + str(min_len).encode() + b",}")
-    return [m.group(0).decode("ascii", errors="ignore") for m in pattern.finditer(data)]
-
-
-def extract_unicode_strings(data: bytes, min_len: int = 5) -> List[str]:
-    pattern = re.compile(b"(?:[\x20-\x7e]\x00){" + str(min_len).encode() + b",}")
-    out = []
-    for m in pattern.finditer(data):
-        try:
-            out.append(m.group(0).decode("utf-16le", errors="ignore"))
-        except Exception:
-            continue
-    return out
-
-
 _OBFUSCATED_PATTERN = re.compile(r"([A-Za-z0-9+/]{40,}={0,2}|0x[0-9a-fA-F]{16,}|[a-fA-F0-9]{40,})")
 
 
@@ -538,6 +522,17 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
                 "path": indexed["staged_path"], "address": f.address,
                 "old_name": f.function_name, "new_name": f.suggested_rename,
             })
+            if result == {}:
+                # mcp_client.call_tool returns {} on ANY failure, and each call
+                # spawns a fresh Ghidra MCP process with no memory of the
+                # previously analysed binary -- surface this instead of
+                # letting the rename fail invisibly.
+                warning = (f"Ghidra MCP rename may have failed silently (no persistent session) "
+                           f"-- functionName: {f.function_name}@{f.address} -> {f.suggested_rename}")
+                if bridge is not None:
+                    bridge.log_event(AGENT_NAME, warning, level="WARN")
+                else:
+                    print(f"[{AGENT_NAME}][WARN] {warning}")
             if bridge is not None:
                 bridge.log_event(
                     AGENT_NAME,

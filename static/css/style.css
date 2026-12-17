@@ -596,6 +596,7 @@ p { margin: 0; }
 .state-dot.YELLOW { background: var(--state-yellow); box-shadow: 0 0 0 3px var(--state-yellow-dim); animation: pulse 1.1s infinite; }
 .state-dot.GRAY { background: var(--state-gray); }
 .state-dot.BLUE { background: var(--state-blue); box-shadow: 0 0 0 3px var(--state-blue-dim); }
+.state-dot.RED { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-dim); }
 
 @keyframes pulse {
     0%, 100% { transform: scale(0.92); opacity: 0.85; }
@@ -1265,7 +1266,7 @@ textarea.form-textarea { font-family: var(--font-mono); font-size: 0.82rem; resi
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 2100;
+    z-index: 2200; /* above .modal-overlay (2100) regardless of DOM order */
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.18s var(--ease);

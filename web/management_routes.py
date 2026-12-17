@@ -163,6 +163,12 @@ def register_management_routes(app):
     @app.route("/api/management/llm-config", methods=["POST"])
     def update_llm_config():
         data = request.json or {}
+        context_limit = None
+        if "context_limit" in data:
+            try:
+                context_limit = int(data["context_limit"])
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "context_limit must be an integer"}), 400
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
             row.provider_label = data.get("provider_label", row.provider_label)
@@ -170,7 +176,8 @@ def register_management_routes(app):
             if data.get("api_key"):
                 row.api_key = data["api_key"]
             row.model_name = data.get("model_name", row.model_name)
-            row.context_limit = int(data.get("context_limit", row.context_limit))
+            if context_limit is not None:
+                row.context_limit = context_limit
             row.updated_at = datetime.now(timezone.utc).isoformat()
         bridge.log_event("MANAGEMENT", f"LLM provider config updated by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
@@ -474,14 +481,17 @@ def register_management_routes(app):
     @app.route("/api/management/users/<int:user_id>", methods=["PATCH"])
     def update_user(user_id):
         data = request.json or {}
+        reset_password = data.get("reset_password")
+        if reset_password and (not isinstance(reset_password, str) or len(reset_password) < 8):
+            return jsonify({"success": False, "error": "Reset password must be at least 8 characters"}), 400
         with get_session() as session:
             row = session.get(User, user_id)
             if not row:
                 return jsonify({"success": False, "error": "User not found"}), 404
             if "role" in data and data["role"] in ("admin", "analyst", "viewer"):
                 row.role = data["role"]
-            if data.get("reset_password"):
-                row.password_hash = generate_password_hash(data["reset_password"])
+            if reset_password:
+                row.password_hash = generate_password_hash(reset_password)
                 row.must_change_password = True
         return jsonify({"success": True})
 
