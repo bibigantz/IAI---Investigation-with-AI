@@ -1,0 +1,4863 @@
+title: DiagTrackEoP Default Login Username
+id: 2111118f-7e46-4fc8-974a-59fd8ec95196
+status: test
+description: Detects the default "UserName" used by the DiagTrackEoP POC
+references:
+    - https://github.com/Wh04m1001/DiagTrackEoP/blob/3a2fc99c9700623eb7dc7d4b5f314fd9ce5ef51f/main.cpp#L46
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2022-08-03
+tags:
+    - attack.privilege-escalation
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 9
+        TargetOutboundUserName: 'thisisnotvaliduser'
+    condition: selection
+falsepositives:
+    - Unlikely
+level: critical
+---
+title: Successful Overpass the Hash Attempt
+id: 192a0330-c20b-4356-90b6-7b7049ae0b87
+status: test
+description: Detects successful logon with logon type 9 (NewCredentials) which matches the Overpass the Hash behavior of e.g Mimikatz's sekurlsa::pth module.
+references:
+    - https://web.archive.org/web/20220419045003/https://cyberwardog.blogspot.com/2017/04/chronicles-of-threat-hunter-hunting-for.html
+author: Roberto Rodriguez (source), Dominik Schaudel (rule)
+date: 2018-02-12
+modified: 2021-11-27
+tags:
+    - attack.lateral-movement
+    - attack.s0002
+    - attack.t1550.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 9
+        LogonProcessName: seclogo
+        AuthenticationPackageName: Negotiate
+    condition: selection
+falsepositives:
+    - Runas command-line tool using /netonly parameter
+level: high
+---
+title: RDP Login from Localhost
+id: 51e33403-2a37-4d66-a574-1fda1782cc31
+status: test
+description: RDP login with localhost source address may be a tunnelled login
+references:
+    - https://www.fireeye.com/blog/threat-research/2019/01/bypassing-network-restrictions-through-rdp-tunneling.html
+author: Thomas Patzke
+date: 2019-01-28
+modified: 2022-10-09
+tags:
+    - attack.lateral-movement
+    - car.2013-07-002
+    - attack.t1021.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 10
+        IpAddress:
+            - '::1'
+            - '127.0.0.1'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: External Remote SMB Logon from Public IP
+id: 78d5cab4-557e-454f-9fb9-a222bd0d5edc
+related:
+    - id: 259a9cdf-c4dd-4fa2-b243-2269e5ab18a2
+      type: derived
+status: test
+description: Detects successful logon from public IP address via SMB. This can indicate a publicly-exposed SMB port.
+references:
+    - https://www.inversecos.com/2020/04/successful-4624-anonymous-logons-to.html
+    - https://twitter.com/Purp1eW0lf/status/1616144561965002752
+author: Micah Babinski (@micahbabinski), Zach Mathis (@yamatosecurity)
+date: 2023-01-19
+modified: 2026-11-03
+tags:
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.initial-access
+    - attack.credential-access
+    - attack.stealth
+    - attack.t1133
+    - attack.t1078
+    - attack.t1110
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 3
+    filter_main_local_ranges:
+        IpAddress|cidr:
+            - '::1/128'  # IPv6 loopback
+            - '10.0.0.0/8'
+            - '127.0.0.0/8'
+            - '172.16.0.0/12'
+            - '192.168.0.0/16'
+            - '169.254.0.0/16'
+            - 'fc00::/7'  # IPv6 private addresses
+            - 'fe80::/10'  # IPv6 link-local addresses
+    filter_main_null:
+        IpAddress: null
+    filter_main_empty:
+        IpAddress:
+            - '-'
+            - ''
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Legitimate or intentional inbound connections from public IP addresses on the SMB port.
+level: high
+---
+title: Potential Privilege Escalation via Local Kerberos Relay over LDAP
+id: 749c9f5e-b353-4b90-a9c1-05243357ca4b
+status: test
+description: |
+    Detects a suspicious local successful logon event where the Logon Package is Kerberos, the remote address is set to localhost, and the target user SID is the built-in local Administrator account.
+    This may indicate an attempt to leverage a Kerberos relay attack variant that can be used to elevate privilege locally from a domain joined limited user to local System privileges.
+references:
+    - https://twitter.com/sbousseaden/status/1518976397364056071?s=12&t=qKO5eKHvWhAP19a50FTZ7g
+    - https://github.com/elastic/detection-rules/blob/5fe7833312031a4787e07893e27e4ea7a7665745/rules/_deprecated/privilege_escalation_krbrelayup_suspicious_logon.toml#L38
+author: Elastic, @SBousseaden
+date: 2022-04-27
+modified: 2024-08-13
+tags:
+    - attack.privilege-escalation
+    - attack.credential-access
+    - attack.t1548
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 3
+        AuthenticationPackageName: 'Kerberos'
+        IpAddress: '127.0.0.1'
+        TargetUserSid|startswith: 'S-1-5-21-'
+        TargetUserSid|endswith: '-500'
+    filter_main_ip_null:
+        IpPort: '0'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: RottenPotato Like Attack Pattern
+id: 16f5d8ca-44bd-47c8-acbe-6fc95a16c12f
+status: test
+description: Detects logon events that have characteristics of events generated during an attack with RottenPotato and the like
+references:
+    - https://twitter.com/SBousseaden/status/1195284233729777665
+author: '@SBousseaden, Florian Roth'
+date: 2019-11-15
+modified: 2022-12-22
+tags:
+    - attack.collection
+    - attack.privilege-escalation
+    - attack.credential-access
+    - attack.t1557.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        LogonType: 3
+        TargetUserName: 'ANONYMOUS LOGON'
+        WorkstationName: '-'
+        IpAddress:
+            - '127.0.0.1'
+            - '::1'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Windows Filtering Platform Blocked Connection From EDR Agent Binary
+id: bacf58c6-e199-4040-a94f-95dea0f1e45a
+status: test
+description: |
+    Detects a Windows Filtering Platform (WFP) blocked connection event involving common Endpoint Detection and Response (EDR) agents.
+    Adversaries may use WFP filters to prevent Endpoint Detection and Response (EDR) agents from reporting security events.
+references:
+    - https://github.com/netero1010/EDRSilencer
+    - https://github.com/amjcyber/EDRNoiseMaker
+    - https://ghoulsec.medium.com/misc-series-4-forensics-on-edrsilencer-events-428b20b3f983
+author: '@gott_cyber'
+date: 2024-01-08
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Filtering Platform Connection needs to be enabled'
+detection:
+    selection:
+        EventID: 5157
+        Application|endswith:
+            - '\AmSvc.exe' # Cybereason
+            - '\cb.exe' # Carbon Black EDR
+            - '\CETASvc.exe' # TrendMicro Apex One
+            - '\CNTAoSMgr.exe' # TrendMicro Apex One
+            - '\CrAmTray.exe' # Cybereason
+            - '\CrsSvc.exe' # Cybereason
+            - '\CSFalconContainer.exe' # CrowdStrike Falcon
+            - '\CSFalconService.exe' # CrowdStrike Falcon
+            - '\CybereasonAV.exe' # Cybereason
+            - '\CylanceSvc.exe' # Cylance
+            - '\cyserver.exe' # Palo Alto Networks Traps/Cortex XDR
+            - '\CyveraService.exe' # Palo Alto Networks Traps/Cortex XDR
+            - '\CyvrFsFlt.exe' # Palo Alto Networks Traps/Cortex XDR
+            - '\EIConnector.exe' # ESET Inspect
+            - '\elastic-agent.exe' # Elastic EDR
+            - '\elastic-endpoint.exe' # Elastic EDR
+            - '\EndpointBasecamp.exe' # TrendMicro Apex One
+            - '\ExecutionPreventionSvc.exe' # Cybereason
+            - '\filebeat.exe' # Elastic EDR
+            - '\fortiedr.exe' # FortiEDR
+            - '\hmpalert.exe' # Sophos EDR
+            - '\hurukai.exe' # Harfanglab EDR
+            - '\LogProcessorService.exe' # SentinelOne
+            - '\mcsagent.exe' # Sophos EDR
+            - '\mcsclient.exe' # Sophos EDR
+            - '\MsMpEng.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\MsSense.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\Ntrtscan.exe' # TrendMicro Apex One
+            - '\PccNTMon.exe' # TrendMicro Apex One
+            - '\QualysAgent.exe' # Qualys EDR
+            - '\RepMgr.exe' # Carbon Black Cloud
+            - '\RepUtils.exe' # Carbon Black Cloud
+            - '\RepUx.exe' # Carbon Black Cloud
+            - '\RepWAV.exe' # Carbon Black Cloud
+            - '\RepWSC.exe' # Carbon Black Cloud
+            - '\sedservice.exe' # Sophos EDR
+            - '\SenseCncProxy.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\SenseIR.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\SenseNdr.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\SenseSampleUploader.exe' # Microsoft Defender for Endpoint and Microsoft Defender Antivirus
+            - '\SentinelAgent.exe' # SentinelOne
+            - '\SentinelAgentWorker.exe' # SentinelOne
+            - '\SentinelBrowserNativeHost.exe' # SentinelOne
+            - '\SentinelHelperService.exe' # SentinelOne
+            - '\SentinelServiceHost.exe' # SentinelOne
+            - '\SentinelStaticEngine.exe' # SentinelOne
+            - '\SentinelStaticEngineScanner.exe' # SentinelOne
+            - '\sfc.exe' # Cisco Secure Endpoint (Formerly Cisco AMP)
+            - '\sophos ui.exe' # Sophos EDR
+            - '\sophosfilescanner.exe' # Sophos EDR
+            - '\sophosfs.exe' # Sophos EDR
+            - '\sophoshealth.exe' # Sophos EDR
+            - '\sophosips.exe' # Sophos EDR
+            - '\sophosLivequeryservice.exe' # Sophos EDR
+            - '\sophosnetfilter.exe' # Sophos EDR
+            - '\sophosntpservice.exe' # Sophos EDR
+            - '\sophososquery.exe' # Sophos EDR
+            - '\sspservice.exe' # Sophos EDR
+            - '\TaniumClient.exe' # Tanium
+            - '\TaniumCX.exe' # Tanium
+            - '\TaniumDetectEngine.exe' # Tanium
+            - '\TMBMSRV.exe' # TrendMicro Apex One
+            - '\TmCCSF.exe' # TrendMicro Apex One
+            - '\TmListen.exe' # TrendMicro Apex One
+            - '\TmWSCSvc.exe' # TrendMicro Apex One
+            - '\Traps.exe' # Palo Alto Networks Traps/Cortex XDR
+            - '\winlogbeat.exe' # Elastic EDR
+            - '\WSCommunicator.exe' # TrendMicro Apex One
+            - '\xagt.exe' # Trellix EDR
+    condition: selection
+falsepositives:
+    - Unlikely
+level: high
+---
+title: Powerview Add-DomainObjectAcl DCSync AD Extend Right
+id: 2c99737c-585d-4431-b61a-c911d86ff32f
+status: test
+description: Backdooring domain object to grant the rights associated with DCSync to a regular user or machine account using Powerview\Add-DomainObjectAcl DCSync Extended Right cmdlet, will allow to re-obtain the pwd hashes of any user/computer
+references:
+    - https://twitter.com/menasec1/status/1111556090137903104
+    - https://www.specterops.io/assets/resources/an_ace_up_the_sleeve.pdf
+author: Samir Bousseaden, Roberto Rodriguez @Cyb3rWard0g, oscd.community, Tim Shelton, Maxence Fossat
+date: 2019-04-03
+modified: 2022-08-16
+tags:
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: The "Audit Directory Service Changes" logging policy must be configured in order to receive events. Audit events are generated only for objects with configured system access control lists (SACLs). Audit events are generated only for objects with configured system access control lists (SACLs) and only when accessed in a manner that matches their SACL settings. This policy covers the following events ids - 5136, 5137, 5138, 5139, 5141. Note that the default policy does not cover User objects. For that a custom AuditRule need to be setup (See https://github.com/OTRF/Set-AuditRule)'
+detection:
+    selection:
+        EventID: 5136
+        AttributeLDAPDisplayName: 'ntSecurityDescriptor'
+        AttributeValue|contains:
+            - '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'
+            - '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'
+            - '89e95b76-444d-4c62-991a-0facbeda640c'
+    filter_main_dns_object_class:
+        ObjectClass:
+            - 'dnsNode'
+            - 'dnsZoneScope'
+            - 'dnsZone'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - New Domain Controller computer account, check user SIDs within the value attribute of event 5136 and verify if it's a regular user or DC computer account.
+level: high
+---
+title: AD Privileged Users or Groups Reconnaissance
+id: 35ba1d85-724d-42a3-889f-2e2362bcaf23
+status: test
+description: Detect priv users or groups recon based on 4661 eventid and known privileged users or groups SIDs
+references:
+    - https://web.archive.org/web/20230329163438/https://blog.menasec.net/2019/02/threat-hunting-5-detecting-enumeration.html
+author: Samir Bousseaden
+date: 2019-04-03
+modified: 2022-07-13
+tags:
+    - attack.discovery
+    - attack.t1087.002
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: enable Object Access SAM on your Domain Controllers'
+detection:
+    selection:
+        EventID: 4661
+        ObjectType:
+            - 'SAM_USER'
+            - 'SAM_GROUP'
+    selection_object:
+        - ObjectName|endswith:
+              - '-512'
+              - '-502'
+              - '-500'
+              - '-505'
+              - '-519'
+              - '-520'
+              - '-544'
+              - '-551'
+              - '-555'
+        - ObjectName|contains: 'admin'
+    filter:
+        SubjectUserName|endswith: '$'
+    condition: selection and selection_object and not filter
+falsepositives:
+    - If source account name is not an admin then its super suspicious
+level: high
+---
+title: AD Object WriteDAC Access
+id: 028c7842-4243-41cd-be6f-12f3cf1a26c7
+status: test
+description: Detects WRITE_DAC access to a domain object
+references:
+    - https://threathunterplaybook.com/hunts/windows/180815-ADObjectAccessReplication/notebook.html
+    - https://threathunterplaybook.com/library/windows/active_directory_replication.html
+    - https://threathunterplaybook.com/hunts/windows/190101-ADModDirectoryReplication/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-09-12
+modified: 2021-11-27
+tags:
+    - attack.defense-impairment
+    - attack.t1222.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4662
+        ObjectServer: 'DS'
+        AccessMask: '0x40000'
+        ObjectType:
+            - '19195a5b-6da0-11d0-afd3-00c04fd930c9'
+            - 'domainDNS'
+    condition: selection
+falsepositives:
+    - Unknown
+level: critical
+---
+title: ADCS Certificate Template Configuration Vulnerability with Risky EKU
+id: bfbd3291-de87-4b7c-88a2-d6a5deb28668
+status: test
+description: Detects certificate creation with template allowing risk permission subject and risky EKU
+references:
+    - https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf
+author: Orlinum , BlueDefenZer
+date: 2021-11-17
+modified: 2022-12-25
+tags:
+    - attack.privilege-escalation
+    - attack.credential-access
+logsource:
+    product: windows
+    service: security
+    definition: Certificate services loaded a template would trigger event ID 4898 and certificate Services template was updated would trigger event ID 4899. A risk permission seems to be coming if template contain specific flag with risky EKU.
+detection:
+    selection10:
+        EventID: 4898
+        TemplateContent|contains:
+            - '1.3.6.1.5.5.7.3.2'
+            - '1.3.6.1.5.2.3.4'
+            - '1.3.6.1.4.1.311.20.2.2'
+            - '2.5.29.37.0'
+    selection11:
+        TemplateContent|contains: 'CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT'
+
+    selection20:
+        EventID: 4899
+        NewTemplateContent|contains:
+            - '1.3.6.1.5.5.7.3.2'
+            - '1.3.6.1.5.2.3.4'
+            - '1.3.6.1.4.1.311.20.2.2'
+            - '2.5.29.37.0'
+    selection21:
+        NewTemplateContent|contains: 'CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT'
+
+    condition: (selection10 and selection11) or (selection20 and selection21)
+falsepositives:
+    - Administrator activity
+    - Proxy SSL certificate with subject modification
+    - Smart card enrollement
+level: high
+---
+title: Enabled User Right in AD to Control User Objects
+id: 311b6ce2-7890-4383-a8c2-663a9f6b43cd
+status: test
+description: Detects scenario where if a user is assigned the SeEnableDelegationPrivilege right in Active Directory it would allow control of other AD user objects.
+references:
+    - https://blog.harmj0y.net/activedirectory/the-most-dangerous-user-right-you-probably-have-never-heard-of/
+author: '@neu5ron'
+date: 2017-07-30
+modified: 2021-12-02
+tags:
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Policy : Policy Change > Audit Authorization Policy Change, Group Policy : Computer Configuration\Windows Settings\Security Settings\Advanced Audit Policy Configuration\Audit Policies\Policy Change\Audit Authorization Policy Change'
+detection:
+    selection_base:
+        EventID: 4704
+    selection_keywords:
+        PrivilegeList|contains: 'SeEnableDelegationPrivilege'
+    condition: all of selection*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Active Directory User Backdoors
+id: 300bac00-e041-4ee2-9c36-e262656a6ecc
+status: test
+description: Detects scenarios where one can control another users or computers account without having to use their credentials.
+references:
+    - https://msdn.microsoft.com/en-us/library/cc220234.aspx
+    - https://adsecurity.org/?p=3466
+    - https://blog.harmj0y.net/redteaming/another-word-on-delegation/
+author: '@neu5ron'
+date: 2017-04-13
+modified: 2024-02-26
+tags:
+    - attack.privilege-escalation
+    - attack.t1098
+    - attack.persistence
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Policy : Account Management > Audit User Account Management, Group Policy : Computer Configuration\Windows Settings\Security Settings\Advanced Audit Policy Configuration\Audit Policies\Account Management\Audit User Account Management, DS Access > Audit Directory Service Changes, Group Policy : Computer Configuration\Windows Settings\Security Settings\Advanced Audit Policy Configuration\Audit Policies\DS Access\Audit Directory Service Changes'
+detection:
+    selection1:
+        EventID: 4738
+    filter_empty:
+        AllowedToDelegateTo:
+            - ''
+            - '-'
+    filter_null:
+        AllowedToDelegateTo: null
+    selection_5136_1:
+        EventID: 5136
+        AttributeLDAPDisplayName: 'msDS-AllowedToDelegateTo'
+    selection_5136_2:
+        EventID: 5136
+        ObjectClass: 'user'
+        AttributeLDAPDisplayName: 'servicePrincipalName'
+    selection_5136_3:
+        EventID: 5136
+        AttributeLDAPDisplayName: 'msDS-AllowedToActOnBehalfOfOtherIdentity'
+    condition: (selection1 and not 1 of filter_*) or 1 of selection_5136_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Weak Encryption Enabled and Kerberoast
+id: f6de9536-0441-4b3f-a646-f4e00f300ffd
+status: test
+description: Detects scenario where weak encryption is enabled for a user profile which could be used for hash/password cracking.
+references:
+    - https://adsecurity.org/?p=2053
+    - https://blog.harmj0y.net/redteaming/another-word-on-delegation/
+author: '@neu5ron'
+date: 2017-07-30
+modified: 2021-11-27
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Policy : Account Management > Audit User Account Management, Group Policy : Computer Configuration\Windows Settings\Security Settings\Advanced Audit Policy Configuration\Audit Policies\Account Management\Audit User Account Management'
+detection:
+    selection:
+        EventID: 4738
+    # According to Microsoft, the bit values are listed here: https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4720
+    # However, that seems to be a simple copy from https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties
+    # and the actual flags that are used are quite different and, unfortunately, not documented.
+    # https://github.com/mdecrevoisier/EVTX-to-MITRE-Attack/ contains a number of EVTX files with relevant events, which can be used to extract
+    # the following values.
+    olduac_des: # 0x8000
+        OldUacValue|endswith:
+            - 8???
+            - 9???
+            - A???
+            - B???
+            - C???
+            - D???
+            - E???
+            - F???
+    newuac_des:
+        NewUacValue|endswith:
+            - 8???
+            - 9???
+            - A???
+            - B???
+            - C???
+            - D???
+            - E???
+            - F???
+    olduac_preauth: # 0x10000
+        OldUacValue|endswith:
+            - 1????
+            - 3????
+            - 5????
+            - 7????
+            - 9????
+            - B????
+            - D????
+            - F????
+    newuac_preauth:
+        NewUacValue|endswith:
+            - 1????
+            - 3????
+            - 5????
+            - 7????
+            - 9????
+            - B????
+            - D????
+            - F????
+    olduac_encrypted: # 0x800
+        OldUacValue|endswith:
+            - 8??
+            - 9??
+            - A??
+            - B??
+            - C??
+            - D??
+            - E??
+            - F??
+    newuac_encrypted:
+        NewUacValue|endswith:
+            - 8??
+            - 9??
+            - A??
+            - B??
+            - C??
+            - D??
+            - E??
+            - F??
+    condition: selection and ((newuac_des and not olduac_des) or (newuac_preauth and not olduac_preauth) or (newuac_encrypted and not olduac_encrypted))
+falsepositives:
+    - Unknown
+level: high
+---
+title: Hacktool Ruler
+id: 24549159-ac1b-479c-8175-d42aea947cae
+status: test
+description: This events that are generated when using the hacktool Ruler by Sensepost
+references:
+    - https://github.com/sensepost/ruler
+    - https://github.com/sensepost/ruler/issues/47
+    - https://github.com/staaldraad/go-ntlm/blob/cd032d41aa8ce5751c07cb7945400c0f5c81e2eb/ntlm/ntlmv1.go#L427
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4776
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624
+author: Florian Roth (Nextron Systems)
+date: 2017-05-31
+modified: 2022-10-09
+tags:
+    - attack.discovery
+    - attack.execution
+    - attack.collection
+    - attack.lateral-movement
+    - attack.t1087
+    - attack.t1114
+    - attack.t1059
+    - attack.t1550.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection1:
+        EventID: 4776
+        Workstation: 'RULER'
+    selection2:
+        EventID:
+            - 4624
+            - 4625
+        WorkstationName: 'RULER'
+    condition: (1 of selection*)
+falsepositives:
+    - Go utilities that use staaldraad awesome NTLM library
+level: high
+---
+title: Security Eventlog Cleared
+id: d99b79d2-0a6f-4f46-ad8b-260b6e17f982
+related:
+    - id: f2f01843-e7b8-4f95-a35a-d23584476423
+      type: obsolete
+    - id: a122ac13-daf8-4175-83a2-72c387be339d
+      type: obsolete
+status: test
+description: One of the Windows Eventlogs has been cleared. e.g. caused by "wevtutil cl" command execution
+references:
+    - https://twitter.com/deviouspolack/status/832535435960209408
+    - https://www.hybrid-analysis.com/sample/027cc450ef5f8c5f653329641ec1fed91f694e0d229928963b30f6b0d7d3a745?environmentId=100
+    - https://github.com/Azure/Azure-Sentinel/blob/f99542b94afe0ad2f19a82cc08262e7ac8e1428e/Detections/SecurityEvent/SecurityEventLogCleared.yaml
+author: Florian Roth (Nextron Systems)
+date: 2017-01-10
+modified: 2022-02-24
+tags:
+    - attack.defense-impairment
+    - attack.t1685.005
+    - car.2016-04-002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection_517:
+        EventID: 517
+        Provider_Name: Security
+    selection_1102:
+        EventID: 1102
+        Provider_Name: Microsoft-Windows-Eventlog
+    condition: 1 of selection_*
+falsepositives:
+    - Rollout of log collection agents (the setup routine often includes a reset of the local Eventlog)
+    - System provisioning (system reset before the golden image creation)
+level: high
+---
+title: CobaltStrike Service Installations - Security
+id: d7a95147-145f-4678-b85d-d1ff4a3bb3f6
+related:
+    - id: 5a105d34-05fc-401e-8553-272b45c1522d
+      type: derived
+status: test
+description: Detects known malicious service installs that appear in cases in which a Cobalt Strike beacon elevates privileges or lateral movement
+references:
+    - https://www.sans.org/webcasts/119395
+    - https://www.crowdstrike.com/blog/getting-the-bacon-from-cobalt-strike-beacon/
+    - https://thedfirreport.com/2021/08/29/cobalt-strike-a-defenders-guide/
+author: Florian Roth (Nextron Systems), Wojciech Lesicki
+date: 2021-05-26
+modified: 2022-11-27
+tags:
+    - attack.persistence
+    - attack.execution
+    - attack.privilege-escalation
+    - attack.lateral-movement
+    - attack.t1021.002
+    - attack.t1543.003
+    - attack.t1569.002
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    event_id:
+        EventID: 4697
+    selection1:
+        ServiceFileName|contains|all:
+            - 'ADMIN$'
+            - '.exe'
+    selection2:
+        ServiceFileName|contains|all:
+            - '%COMSPEC%'
+            - 'start'
+            - 'powershell'
+    selection3:
+        ServiceFileName|contains: 'powershell -nop -w hidden -encodedcommand'
+    selection4:
+        ServiceFileName|base64offset|contains: "IEX (New-Object Net.Webclient).DownloadString('http://127.0.0.1:"
+    condition: event_id and 1 of selection*
+falsepositives:
+    - Unknown
+level: high
+---
+title: DCOM InternetExplorer.Application Iertutil DLL Hijack - Security
+id: c39f0c81-7348-4965-ab27-2fde35a1b641
+status: test
+description: Detects a threat actor creating a file named `iertutil.dll` in the `C:\Program Files\Internet Explorer\` directory over the network for a DCOM InternetExplorer DLL Hijack scenario.
+references:
+    - https://threathunterplaybook.com/hunts/windows/201009-RemoteDCOMIErtUtilDLLHijack/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g, Open Threat Research (OTR)
+date: 2020-10-12
+modified: 2022-11-26
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+    - attack.t1021.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5145
+        RelativeTargetName|endswith: '\Internet Explorer\iertutil.dll'
+    filter:
+        SubjectUserName|endswith: '$'
+    condition: selection and not filter
+falsepositives:
+    - Unknown
+level: high
+---
+title: Important Windows Event Auditing Disabled
+id: ab4561b1-6c7e-48a7-ad08-087cfb9ce8f1
+related:
+    - id: 69aeb277-f15f-4d2d-b32a-55e883609563
+      type: derived
+status: test
+description: Detects scenarios where system auditing for important events such as "Process Creation" or "Logon" events is disabled.
+references:
+    - https://docs.google.com/presentation/d/1dkrldTTlN3La-OjWtkWJBb4hVk6vfsSMBFBERs6R8zA/edit
+    - https://github.com/SigmaHQ/sigma/blob/ad1bfd3d28aa0ccc9656240f845022518ef65a2e/documentation/logsource-guides/windows/service/security.md
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2023-06-20
+modified: 2023-11-17
+tags:
+    - attack.defense-impairment
+    - attack.t1685.001
+logsource:
+    product: windows
+    service: security
+    definition: dfd8c0f4-e6ad-4e07-b91b-f2fca0ddef64
+detection:
+    selection_state_success_and_failure:
+        EventID: 4719
+        SubcategoryGuid:
+            # Note: Add or remove GUID as you see fit in your env
+            - '{0CCE9210-69AE-11D9-BED3-505054503030}' # Audit Security State Change
+            - '{0CCE9211-69AE-11D9-BED3-505054503030}' # Audit Security System Extension
+            - '{0CCE9212-69AE-11D9-BED3-505054503030}' # Audit System Integrity
+            - '{0CCE9215-69AE-11D9-BED3-505054503030}' # Audit Logon
+            - '{0CCE921B-69AE-11D9-BED3-505054503030}' # Audit Special Logon
+            - '{0CCE922B-69AE-11D9-BED3-505054503030}' # Audit Process Creation
+            - '{0CCE922F-69AE-11D9-BED3-505054503030}' # Audit Audit Policy Change
+            - '{0CCE9230-69AE-11D9-BED3-505054503030}' # Audit Authentication Policy Change
+            - '{0CCE9235-69AE-11D9-BED3-505054503030}' # Audit User Account Management
+            - '{0CCE9236-69AE-11D9-BED3-505054503030}' # Audit Computer Account Management
+            - '{0CCE9237-69AE-11D9-BED3-505054503030}' # Audit Security Group Management
+            - '{0CCE923F-69AE-11D9-BED3-505054503030}' # Audit Credential Validation
+            - '{0CCE9240-69AE-11D9-BED3-505054503030}' # Audit Kerberos Service Ticket Operations
+            - '{0CCE9242-69AE-11D9-BED3-505054503030}' # Audit Kerberos Authentication Service
+        AuditPolicyChanges|contains:
+            - '%%8448' # This is "Success removed"
+            - '%%8450' # This is "Failure removed"
+    selection_state_success_only:
+        EventID: 4719
+        SubcategoryGuid: '{0CCE9217-69AE-11D9-BED3-505054503030}' # Audit Account Lockout
+        AuditPolicyChanges|contains: '%%8448'
+    condition: 1 of selection_*
+falsepositives:
+    - Unlikely
+level: high
+---
+title: ETW Logging Disabled In .NET Processes - Registry
+id: a4c90ea1-2634-4ca0-adbb-35eae169b6fc
+related:
+    - id: bf4fc428-dcc3-4bbd-99fe-2422aeee2544
+      type: similar
+status: test
+description: Potential adversaries stopping ETW providers recording loaded .NET assemblies.
+references:
+    - https://twitter.com/_xpn_/status/1268712093928378368
+    - https://web.archive.org/web/20220624180047/https://social.msdn.microsoft.com/Forums/vstudio/en-US/0878832e-39d7-4eaf-8e16-a729c4c40975/what-can-i-use-e13c0d23ccbc4e12931bd9cc2eee27e4-for?forum=clr
+    - https://github.com/dotnet/runtime/blob/ee2355c801d892f2894b0f7b14a20e6cc50e0e54/docs/design/coreclr/jit/viewing-jit-dumps.md#setting-configuration-variables
+    - https://github.com/dotnet/runtime/blob/f62e93416a1799aecc6b0947adad55a0d9870732/src/coreclr/src/inc/clrconfigvalues.h#L35-L38
+    - https://github.com/dotnet/runtime/blob/7abe42dc1123722ed385218268bb9fe04556e3d3/src/coreclr/src/inc/clrconfig.h#L33-L39
+    - https://github.com/dotnet/runtime/search?p=1&q=COMPlus_&unscoped_q=COMPlus_
+    - https://bunnyinside.com/?term=f71e8cb9c76a
+    - http://managed670.rssing.com/chan-5590147/all_p1.html
+    - https://github.com/dotnet/runtime/blob/4f9ae42d861fcb4be2fcd5d3d55d5f227d30e723/docs/coding-guidelines/clr-jit-coding-conventions.md#1412-disabling-code
+    - https://i.blackhat.com/EU-21/Wednesday/EU-21-Teodorescu-Veni-No-Vidi-No-Vici-Attacks-On-ETW-Blind-EDRs.pdf
+author: Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)
+date: 2020-06-05
+modified: 2022-12-20
+tags:
+    - attack.persistence
+    - attack.defense-impairment
+    - attack.t1112
+    - attack.t1685
+logsource:
+    product: windows
+    service: security
+detection:
+    selection_etw_enabled:
+        EventID: 4657
+        ObjectName|endswith: '\SOFTWARE\Microsoft\.NETFramework'
+        ObjectValueName: 'ETWEnabled'
+        NewValue: 0
+    selection_complus:
+        EventID: 4657
+        ObjectName|contains: '\Environment'
+        ObjectValueName:
+            - 'COMPlus_ETWEnabled'
+            - 'COMPlus_ETWFlags'
+        NewValue: 0
+    condition: 1 of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: DPAPI Domain Backup Key Extraction
+id: 4ac1f50b-3bd0-4968-902d-868b4647937e
+status: test
+description: Detects tools extracting LSA secret DPAPI domain backup key from Domain Controllers
+references:
+    - https://threathunterplaybook.com/hunts/windows/190620-DomainDPAPIBackupKeyExtraction/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-06-20
+modified: 2022-02-24
+tags:
+    - attack.credential-access
+    - attack.t1003.004
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4662
+        ObjectType: 'SecretObject'
+        AccessMask: '0x2'
+        ObjectName|contains: 'BCKUPKEY'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Persistence and Execution at Scale via GPO Scheduled Task
+id: a8f29a7b-b137-4446-80a0-b804272f3da2
+status: test
+description: Detect lateral movement using GPO scheduled task, usually used to deploy ransomware at scale
+references:
+    - https://twitter.com/menasec1/status/1106899890377052160
+    - https://www.secureworks.com/blog/ransomware-as-a-distraction
+    - https://www.elastic.co/guide/en/security/7.17/prebuilt-rule-0-16-1-scheduled-task-execution-at-scale-via-gpo.html
+author: Samir Bousseaden
+date: 2019-04-03
+modified: 2024-09-04
+tags:
+    - attack.privilege-escalation
+    - attack.execution
+    - attack.persistence
+    - attack.lateral-movement
+    - attack.t1053.005
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Audit Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection_5136:
+        EventID: 5136
+        AttributeLDAPDisplayName:
+            - 'gPCMachineExtensionNames'
+            - 'gPCUserExtensionNames'
+        AttributeValue|contains:
+            - 'CAB54552-DEEA-4691-817E-ED4A4D1AFC72'
+            - 'AADCED64-746C-4633-A97C-D61349046527'
+    selection_5145:
+        EventID: 5145
+        ShareName|endswith: '\SYSVOL' # looking for the string \\*\SYSVOL
+        RelativeTargetName|endswith: 'ScheduledTasks.xml'
+        AccessList|contains:
+            - 'WriteData'
+            - '%%4417'
+    condition: 1 of selection_*
+falsepositives:
+    - If the source IP is not localhost then it's super suspicious, better to monitor both local and remote changes to GPO scheduled tasks.
+level: high
+---
+title: Hidden Local User Creation
+id: 7b449a5e-1db5-4dd0-a2dc-4e3a67282538
+status: test
+description: Detects the creation of a local hidden user account which should not happen for event ID 4720.
+references:
+    - https://twitter.com/SBousseaden/status/1387743867663958021
+author: Christian Burkard (Nextron Systems)
+date: 2021-05-03
+modified: 2024-01-16
+tags:
+    - attack.persistence
+    - attack.t1136.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4720
+        TargetUserName|endswith: '$'
+    filter_main_homegroup:
+        TargetUserName: 'HomeGroupUser$'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: HackTool - EDRSilencer Execution - Filter Added
+id: 98054878-5eab-434c-85d4-72d4e5a3361b
+status: test
+description: |
+    Detects execution of EDRSilencer, a tool that abuses the Windows Filtering Platform (WFP) to block the outbound traffic of running EDR agents based on specific hardcoded filter names.
+references:
+    - https://github.com/netero1010/EDRSilencer
+author: Thodoris Polyzos (@SmoothDeploy)
+date: 2024-01-29
+modified: 2024-01-30
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Filtering Platform Policy Change needs to be enabled'
+detection:
+    selection:
+        EventID:
+            - 5441
+            - 5447
+        FilterName|contains: 'Custom Outbound Filter'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: HackTool - NoFilter Execution
+id: 7b14c76a-c602-4ae6-9717-eff868153fc0
+status: test
+description: |
+    Detects execution of NoFilter, a tool for abusing the Windows Filtering Platform for privilege escalation via hardcoded policy name indicators
+references:
+    - https://github.com/deepinstinct/NoFilter/blob/121d215ab130c5e8e3ad45a7e7fcd56f4de97b4d/NoFilter/Consts.cpp
+    - https://github.com/deepinstinct/NoFilter
+    - https://www.deepinstinct.com/blog/nofilter-abusing-windows-filtering-platform-for-privilege-escalation
+    - https://x.com/_st0pp3r_/status/1742203752361128162?s=20
+author: Stamatis Chatzimangou (st0pp3r)
+date: 2024-01-05
+tags:
+    - attack.privilege-escalation
+    - attack.stealth
+    - attack.t1134
+    - attack.t1134.001
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Filtering Platform Policy Change needs to be enabled'
+detection:
+    selection_5447:
+        EventID: 5447
+        FilterName|contains: 'RonPolicy'
+    selection_5449:
+        EventID: 5449
+        ProviderContextName|contains: 'RonPolicy'
+    condition: 1 of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: HybridConnectionManager Service Installation
+id: 0ee4d8a5-4e67-4faf-acfa-62a78457d1f2
+status: test
+description: Rule to detect the Hybrid Connection Manager service installation.
+references:
+    - https://twitter.com/Cyb3rWard0g/status/1381642789369286662
+author: Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)
+date: 2021-04-12
+modified: 2022-10-09
+tags:
+    - attack.persistence
+    - attack.t1554
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceName: HybridConnectionManager
+        ServiceFileName|contains: HybridConnectionManager
+    condition: selection
+falsepositives:
+    - Legitimate use of Hybrid Connection Manager via Azure function apps.
+level: high
+---
+title: Impacket PsExec Execution
+id: 32d56ea1-417f-44ff-822b-882873f5f43b
+status: test
+description: Detects execution of Impacket's psexec.py.
+references:
+    - https://web.archive.org/web/20230329171218/https://blog.menasec.net/2019/02/threat-hunting-3-detecting-psexec.html
+author: Bhabesh Raj
+date: 2020-12-14
+modified: 2022-09-22
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Audit Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection1:
+        EventID: 5145
+        ShareName: '\\\\\*\\IPC$' # looking for the string \\*\IPC$
+        RelativeTargetName|contains:
+            - 'RemCom_stdin'
+            - 'RemCom_stdout'
+            - 'RemCom_stderr'
+    condition: selection1
+falsepositives:
+    - Unknown
+level: high
+---
+title: Possible Impacket SecretDump Remote Activity
+id: 252902e3-5830-4cf6-bf21-c22083dfd5cf
+status: test
+description: Detect AD credential dumping using impacket secretdump HKTL
+references:
+    - https://web.archive.org/web/20230329153811/https://blog.menasec.net/2019/02/threat-huting-10-impacketsecretdump.html
+author: Samir Bousseaden, wagga
+date: 2019-04-03
+modified: 2022-08-11
+tags:
+    - attack.credential-access
+    - attack.t1003.002
+    - attack.t1003.004
+    - attack.t1003.003
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Audit Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection:
+        EventID: 5145
+        ShareName: '\\\\\*\\ADMIN$'  # looking for the string  \\*\ADMIN$
+        RelativeTargetName|contains|all:
+            - 'SYSTEM32\'
+            - '.tmp'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation CLIP+ Launcher - Security
+id: 4edf51e1-cb83-4e1a-bc39-800e396068e3
+related:
+    - id: f7385ee2-0e0c-11eb-adc1-0242ac120002
+      type: derived
+status: test
+description: Detects Obfuscated use of Clip.exe to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 26)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-13
+modified: 2022-11-27
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains|all:
+            - 'cmd'
+            - '&&'
+            - 'clipboard]::'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Obfuscated IEX Invocation - Security
+id: fd0f5778-d3cb-4c9a-9695-66759d04702a
+related:
+    - id: 51aa9387-1c53-4153-91cc-d73c59ae1ca9
+      type: derived
+status: test
+description: Detects all variations of obfuscated powershell IEX invocation code generated by Invoke-Obfuscation framework from the code block linked in the references
+references:
+    - https://github.com/danielbohannon/Invoke-Obfuscation/blob/f20e7f843edd0a3a7716736e9eddfa423395dd26/Out-ObfuscatedStringCommand.ps1#L873-L888
+author: Daniel Bohannon (@Mandiant/@FireEye), oscd.community
+date: 2019-11-08
+modified: 2022-11-27
+tags:
+    - attack.stealth
+    - attack.t1027
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection_eid:
+        EventID: 4697
+    selection_servicefilename:
+        - ServiceFileName|re: '\$PSHome\[\s*\d{1,3}\s*\]\s*\+\s*\$PSHome\['
+        - ServiceFileName|re: '\$ShellId\[\s*\d{1,3}\s*\]\s*\+\s*\$ShellId\['
+        - ServiceFileName|re: '\$env:Public\[\s*\d{1,3}\s*\]\s*\+\s*\$env:Public\['
+        - ServiceFileName|re: '\$env:ComSpec\[(\s*\d{1,3}\s*,){2}'
+        - ServiceFileName|re: '\\*mdr\*\W\s*\)\.Name'
+        - ServiceFileName|re: '\$VerbosePreference\.ToString\('
+        - ServiceFileName|re: '\String\]\s*\$VerbosePreference'
+    condition: all of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation STDIN+ Launcher - Security
+id: 0c718a5e-4284-4fb9-b4d9-b9a50b3a1974
+related:
+    - id: 72862bf2-0eb1-11eb-adc1-0242ac120002
+      type: derived
+status: test
+description: Detects Obfuscated use of stdin to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 25)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains|all:
+            - 'cmd'
+            - 'powershell'
+    selection2:
+        ServiceFileName|contains:
+            - '${input}'
+            - 'noexit'
+    selection3:
+        ServiceFileName|contains:
+            - ' /c '
+            - ' /r '
+    condition: all of selection*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR+ Launcher - Security
+id: dcf2db1f-f091-425b-a821-c05875b8925a
+related:
+    - id: 8ca7004b-e620-4ecb-870e-86129b5b8e75
+      type: derived
+status: test
+description: Detects Obfuscated use of Environment Variables to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 24)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        # ServiceFileName|re: 'cmd.{0,5}(?:\/c|\/r)(?:\s|)\"set\s[a-zA-Z]{3,6}.*(?:\{\d\}){1,}\\\"\s+?\-f(?:.*\)){1,}.*\"'
+        # Example 1: C:\winDoWs\SySTeM32\cmd.Exe /C"SET NOtI=Invoke-Expression (New-Object Net.WebClient).DownloadString&& PowERshElL -NOl SET-iteM ( 'VAR' + 'i'+ 'A' + 'blE:Ao6' + 'I0') ( [TYpe](\"{2}{3}{0}{1}\"-F 'iRoN','mENT','e','nv') ) ; ${exECUtIONCOnTEXT}.\"IN`VO`KecOmMaND\".\"inVo`KES`crIPt\"( ( ( GEt-VAriAble ( 'a' + 'o6I0') -vaLU )::(\"{1}{4}{2}{3}{0}\" -f'e','gETenvIR','NtvaRIa','BL','ONme' ).Invoke(( \"{0}{1}\"-f'n','oti' ),( \"{0}{1}\" -f'pRoC','esS') )) )"
+        # Example 2: cMD.exe /C "seT SlDb=Invoke-Expression (New-Object Net.WebClient).DownloadString&& pOWErShell .(( ^&(\"{1}{0}{2}{3}\" -f 'eT-vaR','G','iab','lE' ) (\"{0}{1}\" -f '*m','DR*' ) ).\"na`ME\"[3,11,2]-JOIN'' ) ( ( ^&(\"{0}{1}\" -f'g','CI' ) (\"{0}{1}\" -f 'ENV',':SlDb' ) ).\"VA`luE\" ) "
+        ServiceFileName|contains|all:
+            - 'cmd'
+            - '"set'
+            - '-f'
+        ServiceFileName|contains:
+            - '/c'
+            - '/r'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Stdin - Security
+id: 80b708f3-d034-40e4-a6c8-d23b7a7db3d1
+related:
+    - id: 487c7524-f892-4054-b263-8a0ace63fc25
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via Stdin in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task28)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-12
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains|all:
+            - 'set'
+            - '&&'
+        ServiceFileName|contains:
+            - 'environment'
+            - 'invoke'
+            - '${input)'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Clip - Security
+id: 1a0a2ff1-611b-4dac-8216-8a7b47c618a6
+related:
+    - id: 63e3365d-4824-42d8-8b82-e56810fefa0c
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use Clip.exe in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task29)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-09
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains: '(Clipboard|i'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use MSHTA - Security
+id: 9b8d9203-4e0f-4cd9-bb06-4cc4ea6d0e9a
+related:
+    - id: 7e9c7999-0f9b-4d4a-a6ed-af6d553d4af4
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use MSHTA in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task31)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-09
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains|all:
+            - 'mshta'
+            - 'vbscript:createobject'
+            - '.run'
+            - 'window.close'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Rundll32 - Security
+id: cd0f7229-d16f-42de-8fe3-fba365fbcb3a
+related:
+    - id: 641a4bfb-c017-44f7-800c-2aee0184ce9b
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use Rundll32 in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task30)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-09
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains|all:
+            - '&&'
+            - 'rundll32'
+            - 'shell32.dll'
+            - 'shellexec_rundll'
+        ServiceFileName|contains:
+            - value
+            - invoke
+            - comspec
+            - iex
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR++ LAUNCHER OBFUSCATION - Security
+id: 4c54ba8f-73d2-4d40-8890-d9cf1dca3d30
+related:
+    - id: 14bcba49-a428-42d9-b943-e2ce0f0f7ae6
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via VAR++ LAUNCHER
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task27)
+author: Timur Zinniatullin, oscd.community
+date: 2020-10-13
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        # ServiceFileName|re: '(?i)&&set.*(\{\d\}){2,}\\\"\s+?\-f.*&&.*cmd.*\/c' # FPs with |\/r
+        # Example 1: CMD /C"sET KUR=Invoke-Expression (New-Object Net.WebClient).DownloadString&&Set MxI=C:\wINDowS\sYsWow64\winDOWspoWERSheLl\V1.0\PowerShelL.EXe ${ExEcut`IoN`cON`TExT}.\"invo`kEcoMm`A`ND\".( \"{2}{1}{0}\" -f 'pt','EscRi','INvOk' ).Invoke( ( .( \"{0}{1}\" -f'D','IR' ) ( \"{0}{1}\"-f'ENV:kU','R')).\"vAl`Ue\" )&& CMD /C%mXI%"
+        # Example 2: c:\WiNDOWS\sYSTEm32\CmD.exE /C "sEt DeJLz=Invoke-Expression (New-Object Net.WebClient).DownloadString&&set yBKM=PoWERShelL -noeX ^^^&(\"{2}{0}{1}\"-f '-ItE','m','seT') ( 'V' + 'a'+ 'RiAblE:z8J' +'U2' + 'l' ) ([TYpE]( \"{2}{3}{0}{1}\"-f 'e','NT','e','NViRONM' ) ) ; ^^^& ( ( [sTrIng]${VE`Rbo`SepReFER`Ence})[1,3] + 'X'-joIN'')( ( (.('gI') ('V' + 'a' + 'RIAbLe:z8j' + 'u2' +'l' ) ).vALUe::( \"{2}{5}{0}{1}{6}{4}{3}\" -f 'IRo','Nm','GETE','ABlE','I','nv','enTVAr').Invoke(( \"{0}{1}\"-f'd','ejLz' ),( \"{1}{2}{0}\"-f'cEss','P','RO') )) )&& c:\WiNDOWS\sYSTEm32\CmD.exE /C %ybkm%"
+        ServiceFileName|contains|all:
+            - '&&set'
+            - 'cmd'
+            - '/c'
+            - '-f'
+        ServiceFileName|contains:
+            - '{0}'
+            - '{1}'
+            - '{2}'
+            - '{3}'
+            - '{4}'
+            - '{5}'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: First Time Seen Remote Named Pipe
+id: 52d8b0c6-53d6-439a-9e41-52ad442ad9ad
+status: test
+description: This detection excludes known namped pipes accessible remotely and notify on newly observed ones, may help to detect lateral movement and remote exec using named pipes
+references:
+    - https://twitter.com/menasec1/status/1104489274387451904
+author: Samir Bousseaden
+date: 2019-04-03
+modified: 2023-03-14
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Audit Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection1:
+        EventID: 5145
+        ShareName: '\\\\\*\\IPC$' # looking for the string \\*\IPC$
+    false_positives:
+        RelativeTargetName:
+            - 'atsvc'
+            - 'samr'
+            - 'lsarpc'
+            - 'lsass'
+            - 'winreg'
+            - 'netlogon'
+            - 'srvsvc'
+            - 'protected_storage'
+            - 'wkssvc'
+            - 'browser'
+            - 'netdfs'
+            - 'svcctl'
+            - 'spoolss'
+            - 'ntsvcs'
+            - 'LSM_API_service'
+            - 'HydraLsPipe'
+            - 'TermSrv_API_service'
+            - 'MsFteWds'
+            - 'sql\query'
+            - 'eventlog'
+    condition: selection1 and not false_positives
+falsepositives:
+    - Update the excluded named pipe to filter out any newly observed legit named pipe
+level: high
+---
+title: Credential Dumping Tools Service Execution - Security
+id: f0d1feba-4344-4ca9-8121-a6c97bd6df52
+related:
+    - id: 4976aa50-8f41-45c6-8b15-ab3fc10e79ed
+      type: derived
+status: test
+description: Detects well-known credential dumping tools execution via service execution events
+references:
+    - https://www.slideshare.net/heirhabarov/hunting-for-credentials-dumping-in-windows-environment
+author: Florian Roth (Nextron Systems), Teymur Kheirkhabarov, Daniil Yugoslavskiy, oscd.community
+date: 2017-03-05
+modified: 2022-11-29
+tags:
+    - attack.credential-access
+    - attack.execution
+    - attack.t1003.001
+    - attack.t1003.002
+    - attack.t1003.004
+    - attack.t1003.005
+    - attack.t1003.006
+    - attack.t1569.002
+    - attack.s0005
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains:
+            - 'cachedump'
+            - 'dumpsvc'
+            - 'fgexec'
+            - 'gsecdump'
+            - 'mimidrv'
+            - 'pwdump'
+            - 'servpw'
+    condition: selection
+falsepositives:
+    - Legitimate Administrator using credential dumping tool for password recovery
+level: high
+---
+title: WCE wceaux.dll Access
+id: 1de68c67-af5c-4097-9c85-fe5578e09e67
+status: test
+description: Detects wceaux.dll access while WCE pass-the-hash remote command execution on source host
+references:
+    - https://www.jpcert.or.jp/english/pub/sr/ir_research.html
+    - https://jpcertcc.github.io/ToolAnalysisResultSheet
+author: Thomas Patzke
+date: 2017-06-14
+modified: 2025-01-30
+tags:
+    - attack.credential-access
+    - attack.t1003
+    - attack.s0005
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4656
+            - 4663
+        ObjectName|endswith: '\wceaux.dll'
+    condition: selection
+falsepositives:
+    - Unknown
+level: critical
+---
+title: Metasploit SMB Authentication
+id: 72124974-a68b-4366-b990-d30e0b2a190d
+status: test
+description: Alerts on Metasploit host's authentications on the domain.
+references:
+    - https://github.com/rapid7/metasploit-framework/blob/1416b5776d963f21b7b5b45d19f3e961201e0aed/lib/rex/proto/smb/client.rb
+author: Chakib Gzenayi (@Chak092), Hosni Mribah
+date: 2020-05-06
+modified: 2024-01-25
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection1:
+        EventID:
+            - 4625
+            - 4624
+        LogonType: 3
+        AuthenticationPackageName: 'NTLM'
+        WorkstationName|re: '^[A-Za-z0-9]{16}$'
+    selection2:
+        EventID: 4776
+        Workstation|re: '^[A-Za-z0-9]{16}$'
+    condition: 1 of selection*
+falsepositives:
+    - Linux hostnames composed of 16 characters.
+level: high
+---
+title: Metasploit Or Impacket Service Installation Via SMB PsExec
+id: 6fb63b40-e02a-403e-9ffd-3bcc1d749442
+related:
+    - id: 1a17ce75-ff0d-4f02-9709-2b7bb5618cf0
+      type: derived
+status: test
+description: Detects usage of Metasploit SMB PsExec (exploit/windows/smb/psexec) and Impacket psexec.py by triggering on specific service installation
+references:
+    - https://bczyz1.github.io/2021/01/30/psexec.html
+author: Bartlomiej Czyz, Relativity
+date: 2021-01-21
+modified: 2022-10-05
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+    - attack.t1570
+    - attack.execution
+    - attack.t1569.002
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|re: '^%systemroot%\\[a-zA-Z]{8}\.exe$'
+        ServiceName|re: '(^[a-zA-Z]{4}$)|(^[a-zA-Z]{8}$)|(^[a-zA-Z]{16}$)'
+        ServiceStartType: 3  # on-demand start, see https://www.ultimatewindowssecurity.com/securitylog/encyclopedia/event.aspx?eventID=4697
+        ServiceType: '0x10'
+    filter:
+        ServiceName: 'PSEXESVC'
+    condition: selection and not filter
+falsepositives:
+    - Possible, different agents with a 8 character binary and a 4, 8 or 16 character service name
+level: high
+---
+title: Meterpreter or Cobalt Strike Getsystem Service Installation - Security
+id: ecbc5e16-58e0-4521-9c60-eb9a7ea4ad34
+related:
+    - id: 843544a7-56e0-4dcc-a44f-5cc266dd97d6
+      type: derived
+status: test
+description: Detects the use of getsystem Meterpreter/Cobalt Strike command by detecting a specific service installation
+references:
+    - https://speakerdeck.com/heirhabarov/hunting-for-privilege-escalation-in-windows-environment
+    - https://blog.cobaltstrike.com/2014/04/02/what-happens-when-i-type-getsystem/
+author: Teymur Kheirkhabarov, Ecco, Florian Roth (Nextron Systems)
+date: 2019-10-26
+modified: 2023-11-15
+tags:
+    - attack.privilege-escalation
+    - attack.stealth
+    - attack.t1134.001
+    - attack.t1134.002
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection_eid:
+        EventID: 4697
+    selection_cli_cmd:
+        # meterpreter getsystem technique 1: cmd.exe /c echo 559891bb017 > \\.\pipe\5e120a
+        # cobaltstrike getsystem technique 1: %COMSPEC% /c echo 559891bb017 > \\.\pipe\5e120a
+        # cobaltstrike getsystem technique 1b (expanded %COMSPEC%): %COMSPEC% /c echo 559891bb017 > \\.\pipe\5e120a
+        ServiceFileName|contains|all:
+            - '/c'
+            - 'echo'
+            - '\pipe\'
+        ServiceFileName|contains:
+            - 'cmd'
+            - '%COMSPEC%'
+    selection_cli_rundll:
+        # meterpreter getsystem technique 2: rundll32.exe C:\Users\test\AppData\Local\Temp\tmexsn.dll,a /p:tmexsn
+        ServiceFileName|contains|all:
+            - 'rundll32'
+            - '.dll,a'
+            - '/p:'
+    selection_cli_share:
+        ServiceFileName|startswith: '\\\\127.0.0.1\\ADMIN$\'  # https://twitter.com/svch0st/status/1413688851877416960?lang=en
+    condition: selection_eid and 1 of selection_cli_*
+falsepositives:
+    - Unlikely
+level: high
+---
+title: NetNTLM Downgrade Attack
+id: d3abac66-f11c-4ed0-8acb-50cc29c97eed
+related:
+    - id: d67572a0-e2ec-45d6-b8db-c100d14b8ef2
+      type: derived
+status: test
+description: Detects NetNTLM downgrade attack
+references:
+    - https://www.optiv.com/blog/post-exploitation-using-netntlm-downgrade-attacks
+author: Florian Roth (Nextron Systems), wagga
+date: 2018-03-20
+modified: 2022-10-09
+tags:
+    - attack.persistence
+    - attack.defense-impairment
+    - attack.t1685
+    - attack.t1112
+logsource:
+    product: windows
+    service: security
+    definition: 'Requirements: Audit Policy : Object Access > Audit Registry (Success)'
+detection:
+    selection:
+        EventID: 4657
+        ObjectName|contains|all:
+            - '\REGISTRY\MACHINE\SYSTEM'
+            - 'ControlSet'
+            - '\Control\Lsa'
+        ObjectValueName:
+            - 'LmCompatibilityLevel'
+            - 'NtlmMinClientSec'
+            - 'RestrictSendingNTLMTraffic'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Possible PetitPotam Coerce Authentication Attempt
+id: 1ce8c8a3-2723-48ed-8246-906ac91061a6
+status: test
+description: Detect PetitPotam coerced authentication activity.
+references:
+    - https://github.com/topotam/PetitPotam
+    - https://github.com/splunk/security_content/blob/0dd6de32de2118b2818550df9e65255f4109a56d/detections/endpoint/petitpotam_network_share_access_request.yml
+author: Mauricio Velazco, Michael Haag
+date: 2021-09-02
+modified: 2022-08-11
+tags:
+    - attack.credential-access
+    - attack.t1187
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection:
+        EventID: 5145
+        ShareName|startswith: '\\\\' # looking for the string \\somethink\IPC$
+        ShareName|endswith: '\IPC$'
+        RelativeTargetName: lsarpc
+        SubjectUserName: ANONYMOUS LOGON
+    condition: selection
+falsepositives:
+    - Unknown. Feedback welcomed.
+level: high
+---
+title: PetitPotam Suspicious Kerberos TGT Request
+id: 6a53d871-682d-40b6-83e0-b7c1a6c4e3a5
+status: test
+description: |
+    Detect suspicious Kerberos TGT requests.
+    Once an attacker obtains a computer certificate by abusing Active Directory Certificate Services in combination with PetitPotam, the next step would be to leverage the certificate for malicious purposes.
+    One way of doing this is to request a Kerberos Ticket Granting Ticket using a tool like Rubeus.
+    This request will generate a 4768 event with some unusual fields depending on the environment.
+    This analytic will require tuning, we recommend filtering Account_Name to the Domain Controller computer accounts.
+references:
+    - https://github.com/topotam/PetitPotam
+    - https://isc.sans.edu/forums/diary/Active+Directory+Certificate+Services+ADCS+PKI+domain+admin+vulnerability/27668/
+    - https://github.com/splunk/security_content/blob/88d689fe8a055d8284337b9fad5d9152b42043db/detections/endpoint/petitpotam_suspicious_kerberos_tgt_request.yml
+author: Mauricio Velazco, Michael Haag
+date: 2021-09-02
+modified: 2022-10-05
+tags:
+    - attack.credential-access
+    - attack.t1187
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Account Logon > Kerberos Authentication Service" must be configured for Success/Failure'
+detection:
+    selection:
+        EventID: 4768
+        TargetUserName|endswith: '$'
+        CertThumbprint|contains: '*'
+    filter_local:
+        IpAddress: '::1'
+    filter_thumbprint:
+        CertThumbprint: ''
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - False positives are possible if the environment is using certificates for authentication. We recommend filtering Account_Name to the Domain Controller computer accounts.
+level: high
+---
+title: PowerShell Scripts Installed as Services - Security
+id: 2a926e6a-4b81-4011-8a96-e36cc8c04302
+related:
+    - id: a2e5019d-a658-4c6a-92bf-7197b54e2cae
+      type: derived
+status: test
+description: Detects powershell script installed as a Service
+references:
+    - https://speakerdeck.com/heirhabarov/hunting-for-powershell-abuse
+author: oscd.community, Natalia Shornikova
+date: 2020-10-06
+modified: 2022-11-29
+tags:
+    - attack.execution
+    - attack.t1569.002
+logsource:
+    product: windows
+    service: security
+    definition: The 'System Security Extension' audit subcategory need to be enabled to log the EID 4697
+detection:
+    selection:
+        EventID: 4697
+        ServiceFileName|contains:
+            - 'powershell'
+            - 'pwsh'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Protected Storage Service Access
+id: 45545954-4016-43c6-855e-eae8f1c369dc
+status: test
+description: Detects access to a protected_storage service over the network. Potential abuse of DPAPI to extract domain backup keys from Domain Controllers
+references:
+    - https://threathunterplaybook.com/hunts/windows/190620-DomainDPAPIBackupKeyExtraction/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-08-10
+modified: 2021-11-27
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5145
+        ShareName|contains: 'IPC'
+        RelativeTargetName: 'protected_storage'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: RDP over Reverse SSH Tunnel WFP
+id: 5bed80b6-b3e8-428e-a3ae-d3c757589e41
+status: test
+description: Detects svchost hosting RDP termsvcs communicating with the loopback address
+references:
+    - https://twitter.com/SBousseaden/status/1096148422984384514
+    - https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES/blob/44fbe85f72ee91582876b49678f9a26292a155fb/Command%20and%20Control/DE_RDP_Tunnel_5156.evtx
+author: Samir Bousseaden
+date: 2019-02-16
+modified: 2022-09-02
+tags:
+    - attack.command-and-control
+    - attack.lateral-movement
+    - attack.t1090.001
+    - attack.t1090.002
+    - attack.t1021.001
+    - car.2013-07-002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5156
+    sourceRDP:
+        SourcePort: 3389
+        DestAddress:
+            - '127.*'
+            - '::1'
+    destinationRDP:
+        DestPort: 3389
+        SourceAddress:
+            - '127.*'
+            - '::1'
+    filter_app_container:
+        FilterOrigin: 'AppContainer Loopback'
+    filter_thor:  # checking BlueKeep vulnerability
+        Application|endswith:
+            - '\thor.exe'
+            - '\thor64.exe'
+    condition: selection and ( sourceRDP or destinationRDP ) and not 1 of filter*
+falsepositives:
+    - Programs that connect locally to the RDP port
+level: high
+---
+title: Register new Logon Process by Rubeus
+id: 12e6d621-194f-4f59-90cc-1959e21e69f7
+status: test
+description: Detects potential use of Rubeus via registered new trusted logon process
+references:
+    - https://posts.specterops.io/hunting-in-active-directory-unconstrained-delegation-forests-trusts-71f2b33688e1
+author: Roberto Rodriguez (source), Ilyas Ochkov (rule), oscd.community
+date: 2019-10-24
+modified: 2022-10-09
+tags:
+    - attack.lateral-movement
+    - attack.privilege-escalation
+    - attack.credential-access
+    - attack.t1558.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4611
+        LogonProcessName: 'User32LogonProcesss'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Remote PowerShell Sessions Network Connections (WinRM)
+id: 13acf386-b8c6-4fe0-9a6e-c4756b974698
+status: test
+description: Detects basic PowerShell Remoting (WinRM) by monitoring for network inbound connections to ports 5985 OR 5986
+references:
+    - https://threathunterplaybook.com/hunts/windows/190511-RemotePwshExecution/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-09-12
+modified: 2022-10-09
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5156
+        DestPort:
+            - 5985
+            - 5986
+        LayerRTID: 44
+    condition: selection
+falsepositives:
+    - Legitimate use of remote PowerShell execution
+level: high
+---
+title: Replay Attack Detected
+id: 5a44727c-3b85-4713-8c44-4401d5499629
+status: test
+description: Detects possible Kerberos Replay Attack on the domain controllers when "KRB_AP_ERR_REPEAT" Kerberos response is sent to the client
+references:
+    - https://github.com/Yamato-Security/EnableWindowsLogSettings/blob/7f6d755d45ac7cc9fc35b0cbf498e6aa4ef19def/ConfiguringSecurityLogAuditPolicies.md
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4649
+author: frack113
+date: 2022-10-14
+tags:
+    - attack.credential-access
+    - attack.t1558
+logsource:
+    service: security
+    product: windows
+detection:
+    selection:
+        EventID: 4649
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: SAM Registry Hive Handle Request
+id: f8748f2c-89dc-4d95-afb0-5a2dfdbad332
+status: test
+description: Detects handles requested to SAM registry hive
+references:
+    - https://threathunterplaybook.com/hunts/windows/190725-SAMRegistryHiveHandleRequest/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-08-12
+modified: 2021-11-27
+tags:
+    - attack.discovery
+    - attack.t1012
+    - attack.credential-access
+    - attack.t1552.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4656
+        ObjectType: 'Key'
+        ObjectName|endswith: '\SAM'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Service Installed By Unusual Client - Security
+id: c4e92a97-a9ff-4392-9d2d-7a4c642768ca
+related:
+    - id: 71c276aa-49cd-43d2-b920-2dcd3e6962d5
+      type: similar
+status: test
+description: Detects a service installed by a client which has PID 0 or whose parent has PID 0
+references:
+    - https://www.elastic.co/guide/en/security/current/windows-service-installed-via-an-unusual-client.html
+    - https://www.x86matthew.com/view_post?id=create_svc_rpc
+    - https://twitter.com/SBousseaden/status/1490608838701166596
+author: Tim Rauch (Nextron Systems), Elastic (idea)
+date: 2022-09-15
+modified: 2023-01-04
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1543
+logsource:
+    service: security
+    product: windows
+    definition: 'Requirements: The System Security Extension audit subcategory need to be enabled to log the EID 4697'
+detection:
+    selection_eid:
+        EventID: 4697
+    selection_pid:
+        - ClientProcessId: 0
+        - ParentProcessId: 0
+    condition: all of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: SMB Create Remote File Admin Share
+id: b210394c-ba12-4f89-9117-44a2464b9511
+status: test
+description: Look for non-system accounts SMB accessing a file with write (0x2) access mask via administrative share (i.e C$).
+references:
+    - https://github.com/OTRF/ThreatHunter-Playbook/blob/f7a58156dbfc9b019f17f638b8c62d22e557d350/playbooks/WIN-201012004336.yaml
+    - https://securitydatasets.com/notebooks/atomic/windows/lateral_movement/SDWIN-200806015757.html?highlight=create%20file
+author: Jose Rodriguez (@Cyb3rPandaH), OTR (Open Threat Research)
+date: 2020-08-06
+modified: 2025-10-17
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5145
+        ShareName|endswith: 'C$'
+        AccessMask: '0x2'
+    filter_main_subjectusername:
+        SubjectUserName|endswith: '$'
+    filter_optional_local_ip:
+        IpAddress: '::1'
+    condition: selection and not 1 of filter_main_* and not 1 of filter_optional_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Win Susp Computer Name Containing Samtheadmin
+id: 39698b3f-da92-4bc6-bfb5-645a98386e45
+status: test
+description: Detects suspicious computer name samtheadmin-{1..100}$ generated by hacktool
+references:
+    - https://twitter.com/malmoeb/status/1511760068743766026
+    - https://github.com/helloexp/0day/blob/614227a7b9beb0e91e7e2c6a5e532e6f7a8e883c/00-CVE_EXP/CVE-2021-42287/sam-the-admin/sam_the_admin.py
+author: elhoim
+date: 2022-09-09
+modified: 2023-01-04
+tags:
+    - attack.initial-access
+    - cve.2021-42278
+    - cve.2021-42287
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.stealth
+    - attack.t1078
+logsource:
+    service: security
+    product: windows
+detection:
+    # Not adding an EventID on purpose to try to match on any event in security (including use of account), not just 4741 (computer account created)
+    selection1:
+        SamAccountName|startswith: 'SAMTHEADMIN-'
+        SamAccountName|endswith: '$'
+    selection2:
+        TargetUserName|startswith: 'SAMTHEADMIN-'
+        TargetUserName|endswith: '$'
+    condition: 1 of selection*
+falsepositives:
+    - Unknown
+level: critical
+---
+title: Password Change on Directory Service Restore Mode (DSRM) Account
+id: 53ad8e36-f573-46bf-97e4-15ba5bf4bb51
+related:
+    - id: b61e87c0-50db-4b2e-8986-6a2be94b33b0
+      type: similar
+status: stable
+description: |
+    Detects potential attempts made to set the Directory Services Restore Mode administrator password.
+    The Directory Service Restore Mode (DSRM) account is a local administrator account on Domain Controllers.
+    Attackers may change the password in order to obtain persistence.
+references:
+    - https://adsecurity.org/?p=1714
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4794
+author: Thomas Patzke
+date: 2017-02-19
+modified: 2020-08-23
+tags:
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1098
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4794
+    condition: selection
+falsepositives:
+    - Initial installation of a domain controller.
+level: high
+---
+title: Kerberos Manipulation
+id: f7644214-0eb0-4ace-9455-331ec4c09253
+status: test
+description: Detects failed Kerberos TGT issue operation. This can be a sign of manipulations of TGT messages by an attacker.
+references:
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4771
+author: Florian Roth (Nextron Systems)
+date: 2017-02-10
+modified: 2024-01-16
+tags:
+    - attack.credential-access
+    - attack.t1212
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 675
+            - 4768
+            - 4769
+            - 4771
+        Status:
+            - '0x9'
+            - '0xA'
+            - '0xB'
+            - '0xF'
+            - '0x10'
+            - '0x11'
+            - '0x13'
+            - '0x14'
+            - '0x1A'
+            - '0x1F'
+            - '0x21'
+            - '0x22'
+            - '0x23'
+            - '0x24'
+            - '0x26'
+            - '0x27'
+            - '0x28'
+            - '0x29'
+            - '0x2C'
+            - '0x2D'
+            - '0x2E'
+            - '0x2F'
+            - '0x31'
+            - '0x32'
+            - '0x3E'
+            - '0x3F'
+            - '0x40'
+            - '0x41'
+            - '0x43'
+            - '0x44'
+    condition: selection
+falsepositives:
+    - Faulty legacy applications
+level: high
+---
+title: Suspicious LDAP-Attributes Used
+id: d00a9a72-2c09-4459-ad03-5e0a23351e36
+status: test
+description: Detects the usage of particular AttributeLDAPDisplayNames, which are known for data exchange via LDAP by the tool LDAPFragger and are additionally not commonly used in companies.
+references:
+    - https://medium.com/@ivecodoe/detecting-ldapfragger-a-newly-released-cobalt-strike-beacon-using-ldap-for-c2-communication-c274a7f00961
+    - https://blog.fox-it.com/2020/03/19/ldapfragger-command-and-control-over-ldap-attributes/
+    - https://github.com/fox-it/LDAPFragger
+author: xknow @xknow_infosec
+date: 2019-03-24
+modified: 2022-10-05
+tags:
+    - attack.t1001.003
+    - attack.command-and-control
+logsource:
+    product: windows
+    service: security
+    definition: The "Audit Directory Service Changes" logging policy must be configured in order to receive events. Audit events are generated only for objects with configured system access control lists (SACLs). Audit events are generated only for objects with configured system access control lists (SACLs) and only when accessed in a manner that matches their SACL settings. This policy covers the following events ids - 5136, 5137, 5138, 5139, 5141. Note that the default policy does not cover User objects. For that a custom AuditRule need to be setup (See https://github.com/OTRF/Set-AuditRule)
+detection:
+    selection:
+        EventID: 5136
+        AttributeValue|contains: '*'
+        AttributeLDAPDisplayName:
+            - 'primaryInternationalISDNNumber'
+            - 'otherFacsimileTelephoneNumber'
+            - 'primaryTelexNumber'
+    condition: selection
+falsepositives:
+    - Companies, who may use these default LDAP-Attributes for personal information
+level: high
+---
+title: Suspicious Windows ANONYMOUS LOGON Local Account Created
+id: 1bbf25b9-8038-4154-a50b-118f2a32be27
+status: test
+description: Detects the creation of suspicious accounts similar to ANONYMOUS LOGON, such as using additional spaces. Created as an covering detection for exclusion of Logon Type 3 from ANONYMOUS LOGON accounts.
+references:
+    - https://twitter.com/SBousseaden/status/1189469425482829824
+author: James Pemberton / @4A616D6573
+date: 2019-10-31
+modified: 2022-10-09
+tags:
+    - attack.persistence
+    - attack.t1136.001
+    - attack.t1136.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4720
+        SamAccountName|contains|all:
+            - 'ANONYMOUS'
+            - 'LOGON'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Password Dumper Activity on LSASS
+id: aa1697b7-d611-4f9a-9cb2-5125b4ccfd5c
+status: test
+description: Detects process handle on LSASS process with certain access mask and object type SAM_DOMAIN
+references:
+    - https://twitter.com/jackcr/status/807385668833968128
+author: sigma
+date: 2017-02-12
+modified: 2022-10-09
+tags:
+    - attack.credential-access
+    - attack.t1003.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4656
+        ProcessName|endswith: '\lsass.exe'
+        AccessMask: '0x705'
+        ObjectType: 'SAM_DOMAIN'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Reconnaissance Activity
+id: 968eef52-9cff-4454-8992-1e74b9cbad6c
+status: test
+description: Detects activity as "net user administrator /domain" and "net group domain admins /domain"
+references:
+    - https://findingbad.blogspot.de/2017/01/hunting-what-does-it-look-like.html
+author: Florian Roth (Nextron Systems), Jack Croock (method), Jonhnathan Ribeiro (improvements), oscd.community
+date: 2017-03-07
+modified: 2022-08-22
+tags:
+    - attack.discovery
+    - attack.t1087.002
+    - attack.t1069.002
+    - attack.s0039
+logsource:
+    product: windows
+    service: security
+    definition: The volume of Event ID 4661 is high on Domain Controllers and therefore "Audit SAM" and "Audit Kernel Object" advanced audit policy settings are not configured in the recommendations for server systems
+detection:
+    selection:
+        EventID: 4661
+        AccessMask: '0x2d'
+        ObjectType:
+            - 'SAM_USER'
+            - 'SAM_GROUP'
+        ObjectName|startswith: 'S-1-5-21-'
+        ObjectName|endswith:
+            - '-500'
+            - '-512'
+    condition: selection
+falsepositives:
+    - Administrator activity
+level: high
+---
+title: Password Protected ZIP File Opened (Suspicious Filenames)
+id: 54f0434b-726f-48a1-b2aa-067df14516e4
+status: test
+description: Detects the extraction of password protected ZIP archives with suspicious file names. See the filename variable for more details on which file has been opened.
+references:
+    - https://twitter.com/sbousseaden/status/1523383197513379841
+author: Florian Roth (Nextron Systems)
+date: 2022-05-09
+tags:
+    - attack.command-and-control
+    - attack.stealth
+    - attack.t1027
+    - attack.t1105
+    - attack.t1036
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5379
+        TargetName|contains: 'Microsoft_Windows_Shell_ZipFolder:filename'
+    selection_filename:
+        TargetName|contains:
+            - 'invoice'
+            - 'new order'
+            - 'rechnung'
+            - 'factura'
+            - 'delivery'
+            - 'purchase'
+            - 'order'
+            - 'payment'
+    condition: selection and selection_filename
+falsepositives:
+    - Legitimate used of encrypted ZIP files
+level: high
+---
+title: Password Protected ZIP File Opened (Email Attachment)
+id: 571498c8-908e-40b4-910b-d2369159a3da
+status: test
+description: Detects the extraction of password protected ZIP archives. See the filename variable for more details on which file has been opened.
+references:
+    - https://twitter.com/sbousseaden/status/1523383197513379841
+author: Florian Roth (Nextron Systems)
+date: 2022-05-09
+tags:
+    - attack.initial-access
+    - attack.stealth
+    - attack.t1027
+    - attack.t1566.001
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5379
+        TargetName|contains|all:
+            - 'Microsoft_Windows_Shell_ZipFolder:filename'
+            - '\Temporary Internet Files\Content.Outlook'
+    condition: selection
+falsepositives:
+    - Legitimate used of encrypted ZIP files
+level: high
+---
+title: Possible Shadow Credentials Added
+id: f598ea0c-c25a-4f72-a219-50c44411c791
+status: test
+description: Detects possible addition of shadow credentials to an active directory object.
+references:
+    - https://www.elastic.co/guide/en/security/8.4/potential-shadow-credentials-added-to-ad-object.html
+    - https://cyberstoph.org/posts/2022/03/detecting-shadow-credentials/
+    - https://twitter.com/SBousseaden/status/1581300963650187264?
+author: Nasreddine Bencherchali (Nextron Systems), Elastic (idea)
+date: 2022-10-17
+tags:
+    - attack.persistence
+    - attack.credential-access
+    - attack.defense-impairment
+    - attack.t1556
+logsource:
+    product: windows
+    service: security
+    definition: The "Audit Directory Service Changes" logging policy must be configured in order to receive events. Audit events are generated only for objects with configured system access control lists (SACLs). Audit events are generated only for objects with configured system access control lists (SACLs) and only when accessed in a manner that matches their SACL settings. This policy covers the following events ids - 5136, 5137, 5138, 5139, 5141. Note that the default policy does not cover User objects. For that a custom AuditRule need to be setup (See https://github.com/OTRF/Set-AuditRule)
+detection:
+    selection:
+        EventID: 5136
+        AttributeLDAPDisplayName: 'msDS-KeyCredentialLink'
+        # If you experience a lot of FP you could uncomment the selection below
+        # There could be other cases for other tooling add them accordingly
+        # AttributeValue|contains: 'B:828'
+        # OperationType: '%%14674' # Value Added
+    # As stated in the FP sections it's better to filter out the expected accounts that perform this operation to tighten the logic
+    # Uncomment the filter below and add the account name (or any other specific field) accordingly
+    # Don't forget to add it to the condition section below
+    # filter:
+        # SubjectUserName: "%name%"
+    condition: selection
+falsepositives:
+    - Modifications in the msDS-KeyCredentialLink attribute can be done legitimately by the Azure AD Connect synchronization account or the ADFS service account. These accounts can be added as Exceptions. (From elastic FP section)
+level: high
+---
+title: Suspicious PsExec Execution
+id: c462f537-a1e3-41a6-b5fc-b2c2cef9bf82
+status: test
+description: detects execution of psexec or paexec with renamed service name, this rule helps to filter out the noise if psexec is used for legit purposes or if attacker uses a different psexec client other than sysinternal one
+references:
+    - https://web.archive.org/web/20230329171218/https://blog.menasec.net/2019/02/threat-hunting-3-detecting-psexec.html
+author: Samir Bousseaden
+date: 2019-04-03
+modified: 2022-08-11
+tags:
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+    definition: 'The advanced audit policy setting "Object Access > Audit Detailed File Share" must be configured for Success/Failure'
+detection:
+    selection1:
+        EventID: 5145
+        ShareName: '\\\\\*\\IPC$' # looking for the string \\*\IPC$
+        RelativeTargetName|endswith:
+            - '-stdin'
+            - '-stdout'
+            - '-stderr'
+    filter:
+        RelativeTargetName|startswith: 'PSEXESVC'
+    condition: selection1 and not filter
+falsepositives:
+    - Unknown
+level: high
+---
+title: Suspicious Scheduled Task Creation
+id: 3a734d25-df5c-4b99-8034-af1ddb5883a4
+status: test
+description: Detects suspicious scheduled task creation events. Based on attributes such as paths, commands line flags, etc.
+references:
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4698
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2022-12-05
+modified: 2022-12-07
+tags:
+    - attack.execution
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1053.005
+logsource:
+    product: windows
+    service: security
+    definition: 'The Advanced Audit Policy setting Object Access > Audit Other Object Access Events has to be configured to allow this detection. We also recommend extracting the Command field from the embedded XML in the event data.'
+detection:
+    selection_eid:
+        EventID: 4698
+    selection_paths:
+        TaskContent|contains:
+            - '\AppData\Local\Temp\'
+            - '\AppData\Roaming\'
+            - '\Users\Public\'
+            - '\WINDOWS\Temp\'
+            - 'C:\Temp\'
+            - '\Desktop\'
+            - '\Downloads\'
+            - '\Temporary Internet'
+            - 'C:\ProgramData\'
+            - 'C:\Perflogs\'
+    selection_commands:
+        TaskContent|contains:
+            - 'regsvr32'
+            - 'rundll32'
+            - 'cmd.exe</Command>'
+            - 'cmd</Command>'
+            - '<Arguments>/c '
+            - '<Arguments>/k '
+            - '<Arguments>/r '
+            - 'powershell'
+            - 'pwsh'
+            - 'mshta'
+            - 'wscript'
+            - 'cscript'
+            - 'certutil'
+            - 'bitsadmin'
+            - 'bash.exe'
+            - 'bash '
+            - 'scrcons'
+            - 'wmic '
+            - 'wmic.exe'
+            - 'forfiles'
+            - 'scriptrunner'
+            - 'hh.exe'
+    condition: all of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Important Scheduled Task Deleted/Disabled
+id: 7595ba94-cf3b-4471-aa03-4f6baa9e5fad
+related:
+    - id: dbc1f800-0fe0-4bc0-9c66-292c2abe3f78 # ProcCreation schtasks delete
+      type: similar
+    - id: 9ac94dc8-9042-493c-ba45-3b5e7c86b980 # ProcCreation schtasks disable
+      type: similar
+    - id: 9e3cb244-bdb8-4632-8c90-6079c8f4f16d # TaskScheduler EventLog
+      type: similar
+status: test
+description: Detects when adversaries stop services or processes by deleting or disabling their respective scheduled tasks in order to conduct data destructive activities
+references:
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4699
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4701
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2022-12-05
+modified: 2023-03-13
+tags:
+    - attack.execution
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1053.005
+logsource:
+    product: windows
+    service: security
+    definition: 'The Advanced Audit Policy setting Object Access > Audit Other Object Access Events has to be configured to allow this detection. We also recommend extracting the Command field from the embedded XML in the event data.'
+detection:
+    selection:
+        EventID:
+            - 4699 # Task Deleted Event
+            - 4701 # Task Disabled Event
+        TaskName|contains:
+            # Add more important tasks
+            - '\Windows\SystemRestore\SR'
+            - '\Windows\Windows Defender\'
+            - '\Windows\BitLocker'
+            - '\Windows\WindowsBackup\'
+            - '\Windows\WindowsUpdate\'
+            - '\Windows\UpdateOrchestrator\Schedule'
+            - '\Windows\ExploitGuard'
+    filter_main_defender_update:
+        EventID: 4699
+        SubjectUserName|endswith: '$'  # False positives during upgrades of Defender, where its tasks get removed and added
+        TaskName|contains: '\Windows\Windows Defender\'
+    condition: selection and not 1 of filter_main_*
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/builtin/security/win_security_susp_scheduled_task_delete_or_disable/info.yml
+simulation:
+    - type: atomic-red-team
+      name: Windows - Disable the SR scheduled task
+      technique: T1490
+      atomic_guid: 1c68c68d-83a4-4981-974e-8993055fa034
+---
+title: Suspicious Scheduled Task Update
+id: 614cf376-6651-47c4-9dcc-6b9527f749f4
+related:
+    - id: 1c0e41cd-21bb-4433-9acc-4a2cd6367b9b # ProcCreation schtasks change
+      type: similar
+status: test
+description: Detects update to a scheduled task event that contain suspicious keywords.
+references:
+    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4698
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2022-12-05
+tags:
+    - attack.execution
+    - attack.privilege-escalation
+    - attack.persistence
+    - attack.t1053.005
+logsource:
+    product: windows
+    service: security
+    definition: 'The Advanced Audit Policy setting Object Access > Audit Other Object Access Events has to be configured to allow this detection. We also recommend extracting the Command field from the embedded XML in the event data.'
+detection:
+    selection_eid:
+        EventID: 4702
+    selection_paths:
+        TaskContentNew|contains:
+            - '\AppData\Local\Temp\'
+            - '\AppData\Roaming\'
+            - '\Users\Public\'
+            - '\WINDOWS\Temp\'
+            - 'C:\Temp\'
+            - '\Desktop\'
+            - '\Downloads\'
+            - '\Temporary Internet'
+            - 'C:\ProgramData\'
+            - 'C:\Perflogs\'
+    selection_commands:
+        TaskContentNew|contains:
+            - 'regsvr32'
+            - 'rundll32'
+            - 'cmd.exe</Command>'
+            - 'cmd</Command>'
+            - '<Arguments>/c '
+            - '<Arguments>/k '
+            - '<Arguments>/r '
+            - 'powershell'
+            - 'pwsh'
+            - 'mshta'
+            - 'wscript'
+            - 'cscript'
+            - 'certutil'
+            - 'bitsadmin'
+            - 'bash.exe'
+            - 'bash '
+            - 'scrcons'
+            - 'wmic '
+            - 'wmic.exe'
+            - 'forfiles'
+            - 'scriptrunner'
+            - 'hh.exe'
+    condition: all of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: SysKey Registry Keys Access
+id: 9a4ff3b8-6187-4fd2-8e8b-e0eae1129495
+status: test
+description: Detects handle requests and access operations to specific registry keys to calculate the SysKey
+references:
+    - https://threathunterplaybook.com/hunts/windows/190625-RegKeyAccessSyskey/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g
+date: 2019-08-12
+modified: 2021-11-27
+tags:
+    - attack.discovery
+    - attack.t1012
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4656
+            - 4663
+        ObjectType: 'key'
+        ObjectName|endswith:
+            - 'lsa\JD'
+            - 'lsa\GBG'
+            - 'lsa\Skew1'
+            - 'lsa\Data'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Sysmon Channel Reference Deletion
+id: 18beca67-ab3e-4ee3-ba7a-a46ca8d7d0cc
+status: test
+description: Potential threat actor tampering with Sysmon manifest and eventually disabling it
+references:
+    - https://twitter.com/Flangvik/status/1283054508084473861
+    - https://twitter.com/SecurityJosh/status/1283027365770276866
+    - https://securityjosh.github.io/2020/04/23/Mute-Sysmon.html
+    - https://gist.github.com/Cyb3rWard0g/cf08c38c61f7e46e8404b38201ca01c8
+author: Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)
+date: 2020-07-14
+modified: 2025-10-22
+tags:
+    - attack.persistence
+    - attack.defense-impairment
+    - attack.t1112
+logsource:
+    product: windows
+    service: security
+detection:
+    selection1:
+        EventID: 4657
+        ObjectName|contains:
+            - 'WINEVT\Publishers\{5770385f-c22a-43e0-bf4c-06f5698ffbd9}'
+            - 'WINEVT\Channels\Microsoft-Windows-Sysmon/Operational'
+        ObjectValueName: 'Enabled'
+        NewValue: 0
+    selection2:
+        EventID: 4663
+        ObjectName|contains:
+            - 'WINEVT\Publishers\{5770385f-c22a-43e0-bf4c-06f5698ffbd9}'
+            - 'WINEVT\Channels\Microsoft-Windows-Sysmon/Operational'
+        AccessMask: '0x10000'
+    condition: 1 of selection*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Suspicious Teams Application Related ObjectAcess Event
+id: 25cde13e-8e20-4c29-b949-4e795b76f16f
+status: test
+description: Detects an access to authentication tokens and accounts of Microsoft Teams desktop application.
+references:
+    - https://www.bleepingcomputer.com/news/security/microsoft-teams-stores-auth-tokens-as-cleartext-in-windows-linux-macs/
+    - https://web.archive.org/web/20230726144455/https://www.vectra.ai/blogpost/undermining-microsoft-teams-security-by-mining-tokens
+author: '@SerkinValery'
+date: 2022-09-16
+tags:
+    - attack.credential-access
+    - attack.t1528
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4663
+        ObjectName|contains:
+            - '\Microsoft\Teams\Cookies'
+            - '\Microsoft\Teams\Local Storage\leveldb'
+    filter:
+        ProcessName|contains: '\Microsoft\Teams\current\Teams.exe'
+    condition: selection and not filter
+falsepositives:
+    - Unknown
+level: high
+---
+title: User Couldn't Call a Privileged Service 'LsaRegisterLogonProcess'
+id: 6daac7fc-77d1-449a-a71a-e6b4d59a0e54
+status: test
+description: The 'LsaRegisterLogonProcess' function verifies that the application making the function call is a logon process by checking that it has the SeTcbPrivilege privilege set. Possible Rubeus tries to get a handle to LSA.
+references:
+    - https://posts.specterops.io/hunting-in-active-directory-unconstrained-delegation-forests-trusts-71f2b33688e1
+author: Roberto Rodriguez (source), Ilyas Ochkov (rule), oscd.community
+date: 2019-10-24
+modified: 2022-12-25
+tags:
+    - attack.credential-access
+    - attack.lateral-movement
+    - attack.privilege-escalation
+    - attack.t1558.003
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4673
+        Service: 'LsaRegisterLogonProcess()'
+        Keywords: '0x8010000000000000'     # failure
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: T1047 Wmiprvse Wbemcomn DLL Hijack
+id: f6c68d5f-e101-4b86-8c84-7d96851fd65c
+status: test
+description: Detects a threat actor creating a file named `wbemcomn.dll` in the `C:\Windows\System32\wbem\` directory over the network for a WMI DLL Hijack scenario.
+references:
+    - https://threathunterplaybook.com/hunts/windows/201009-RemoteWMIWbemcomnDLLHijack/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g, Open Threat Research (OTR)
+date: 2020-10-12
+modified: 2022-02-24
+tags:
+    - attack.execution
+    - attack.t1047
+    - attack.lateral-movement
+    - attack.t1021.002
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 5145
+        RelativeTargetName|endswith: '\wbem\wbemcomn.dll'
+    filter:
+        SubjectUserName|endswith: '$'
+    condition: selection and not filter
+falsepositives:
+    - Unknown
+level: high
+---
+title: Delete Volume Shadow Copies Via WMI With PowerShell
+id: 87df9ee1-5416-453a-8a08-e8d4a51e9ce1
+status: stable
+description: Shadow Copies deletion using operating systems utilities via PowerShell
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1490/T1490.md
+    - https://www.fortinet.com/blog/threat-research/stomping-shadow-copies-a-second-look-into-deletion-methods
+author: frack113
+date: 2021-06-03
+modified: 2023-10-27
+tags:
+    - attack.impact
+    - attack.t1490
+logsource:
+    product: windows
+    category: ps_classic_start
+detection:
+    selection:
+        Data|contains|all:
+            - 'Get-WmiObject'
+            - 'Win32_ShadowCopy'
+        Data|contains:
+            - 'Delete()'
+            - 'Remove-WmiObject'
+    condition: selection
+falsepositives:
+    - Legitimate Administrator deletes Shadow Copies using operating systems utilities for legitimate reason
+level: high
+---
+title: PowerShell Called from an Executable Version Mismatch
+id: c70e019b-1479-4b65-b0cc-cd0c6093a599
+status: test
+description: Detects PowerShell called from an executable by the version mismatch method
+references:
+    - https://adsecurity.org/?p=2921
+author: Sean Metcalf (source), Florian Roth (Nextron Systems)
+date: 2017-03-05
+modified: 2023-10-27
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_classic_start
+detection:
+    selection_engine:
+        Data|contains:
+            - 'EngineVersion=2.'
+            - 'EngineVersion=4.'
+            - 'EngineVersion=5.'
+    selection_host:
+        Data|contains: 'HostVersion=3.'
+    condition: all of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Potential RemoteFXvGPUDisablement.EXE Abuse
+id: f65e22f9-819e-4f96-9c7b-498364ae7a25
+related:
+    - id: a6fc3c46-23b8-4996-9ea2-573f4c4d88c5 # ProcCreation
+      type: similar
+    - id: 38a7625e-b2cb-485d-b83d-aff137d859f4 # PS Module
+      type: similar
+    - id: cacef8fc-9d3d-41f7-956d-455c6e881bc5 # PS ScriptBlock
+      type: similar
+status: test
+description: Detects PowerShell module creation where the module Contents are set to "function Get-VMRemoteFXPhysicalVideoAdapter". This could be a sign of potential abuse of  the "RemoteFXvGPUDisablement.exe" binary which is known to be vulnerable to module load-order hijacking.
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1218/T1218.md
+    - https://github.com/redcanaryco/AtomicTestHarnesses/blob/7e1e4da116801e3d6fcc6bedb207064577e40572/TestHarnesses/T1218_SignedBinaryProxyExecution/InvokeRemoteFXvGPUDisablementCommand.ps1
+author: frack113, Nasreddine Bencherchali (Nextron Systems)
+date: 2021-07-13
+modified: 2023-05-09
+tags:
+    - attack.stealth
+    - attack.t1218
+logsource:
+    product: windows
+    service: powershell-classic
+    definition: fields have to be extract from event
+detection:
+    selection:
+        Data|contains: 'ModuleContents=function Get-VMRemoteFXPhysicalVideoAdapter {'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Tamper Windows Defender - PSClassic
+id: ec19ebab-72dc-40e1-9728-4c0b805d722c
+related:
+    - id: 14c71865-6cd3-44ae-adaa-1db923fae5f2
+      type: similar
+status: test
+description: Attempting to disable scheduled scanning and other parts of Windows Defender ATP or set default actions to allow.
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1562.001/T1562.001.md
+author: frack113, Nasreddine Bencherchali (Nextron Systems)
+date: 2021-06-07
+modified: 2024-01-02
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+logsource:
+    product: windows
+    category: ps_classic_provider_start
+detection:
+    selection_set_mppreference:
+        Data|contains: 'Set-MpPreference'
+    selection_options_bool_allow:
+        Data|contains:
+            - '-dbaf $true'
+            - '-dbaf 1'
+            - '-dbm $true'
+            - '-dbm 1'
+            - '-dips $true'
+            - '-dips 1'
+            - '-DisableArchiveScanning $true'
+            - '-DisableArchiveScanning 1'
+            - '-DisableBehaviorMonitoring $true'
+            - '-DisableBehaviorMonitoring 1'
+            - '-DisableBlockAtFirstSeen $true'
+            - '-DisableBlockAtFirstSeen 1'
+            - '-DisableCatchupFullScan $true'
+            - '-DisableCatchupFullScan 1'
+            - '-DisableCatchupQuickScan $true'
+            - '-DisableCatchupQuickScan 1'
+            - '-DisableIntrusionPreventionSystem $true'
+            - '-DisableIntrusionPreventionSystem 1'
+            - '-DisableIOAVProtection $true'
+            - '-DisableIOAVProtection 1'
+            - '-DisableRealtimeMonitoring $true'
+            - '-DisableRealtimeMonitoring 1'
+            - '-DisableRemovableDriveScanning $true'
+            - '-DisableRemovableDriveScanning 1'
+            - '-DisableScanningMappedNetworkDrivesForFullScan $true'
+            - '-DisableScanningMappedNetworkDrivesForFullScan 1'
+            - '-DisableScanningNetworkFiles $true'
+            - '-DisableScanningNetworkFiles 1'
+            - '-DisableScriptScanning $true'
+            - '-DisableScriptScanning 1'
+            - '-MAPSReporting $false'
+            - '-MAPSReporting 0'
+            - '-drdsc $true'
+            - '-drdsc 1'
+            - '-drtm $true'
+            - '-drtm 1'
+            - '-dscrptsc $true'
+            - '-dscrptsc 1'
+            - '-dsmndf $true'
+            - '-dsmndf 1'
+            - '-dsnf $true'
+            - '-dsnf 1'
+            - '-dss $true'
+            - '-dss 1'
+    selection_options_actions_func:
+        Data|contains:
+            - 'HighThreatDefaultAction Allow'
+            - 'htdefac Allow'
+            - 'LowThreatDefaultAction Allow'
+            - 'ltdefac Allow'
+            - 'ModerateThreatDefaultAction Allow'
+            - 'mtdefac Allow'
+            - 'SevereThreatDefaultAction Allow'
+            - 'stdefac Allow'
+    condition: selection_set_mppreference and 1 of selection_options_*
+falsepositives:
+    - Legitimate PowerShell scripts that disable Windows Defender for troubleshooting purposes. Must be investigated.
+level: high
+---
+title: Bad Opsec Powershell Code Artifacts
+id: 8d31a8ce-46b5-4dd6-bdc3-680931f1db86
+related:
+    - id: 73e733cc-1ace-3212-a107-ff2523cc9fc3
+      type: derived
+status: test
+description: |
+    focuses on trivial artifacts observed in variants of prevalent offensive ps1 payloads, including
+    Cobalt Strike Beacon, PoshC2, Powerview, Letmein, Empire, Powersploit, and other attack payloads
+    that often undergo minimal changes by attackers due to bad opsec.
+references:
+    - https://newtonpaul.com/analysing-fileless-malware-cobalt-strike-beacon/
+    - https://labs.sentinelone.com/top-tier-russian-organized-cybercrime-group-unveils-fileless-stealthy-powertrick-backdoor-for-high-value-targets/
+    - https://www.mdeditor.tw/pl/pgRt
+author: 'ok @securonix invrep_de, oscd.community'
+date: 2020-10-09
+modified: 2022-12-25
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|contains:
+            - '$DoIt'
+            - 'harmj0y'
+            - 'mattifestation'
+            - '_RastaMouse'
+            - 'tifkin_'
+            - '0xdeadbeef'
+    condition: selection_4103
+falsepositives:
+    - 'Moderate-to-low; Despite the shorter length/lower entropy for some of these, because of high specificity, fp appears to be fairly limited in many environments.'
+level: critical
+---
+title: Malicious PowerShell Scripts - PoshModule
+id: 41025fd7-0466-4650-a813-574aaacbe7f4
+related:
+    - id: f331aa1f-8c53-4fc3-b083-cc159bc971cb
+      type: similar
+    - id: bf7286e7-c0be-460b-a7e8-5b2e07ecc2f2
+      type: obsolete
+status: test
+description: Detects the execution of known offensive powershell scripts used for exploitation or reconnaissance
+references:
+    - https://github.com/PowerShellMafia/PowerSploit
+    - https://github.com/NetSPI/PowerUpSQL
+    - https://github.com/CsEnox/EventViewer-UACBypass
+    - https://web.archive.org/web/20210511204621/https://github.com/AlsidOfficial/WSUSpendu
+    - https://github.com/nettitude/Invoke-PowerThIEf
+    - https://github.com/S3cur3Th1sSh1t/WinPwn
+    - https://github.com/S3cur3Th1sSh1t/PowerSharpPack/tree/master/PowerSharpBinaries
+    - https://github.com/BC-SECURITY/Invoke-ZeroLogon/blob/111d17c7fec486d9bb23387e2e828b09a26075e4/Invoke-ZeroLogon.ps1
+    - https://github.com/xorrior/RandomPS-Scripts/blob/848c919bfce4e2d67b626cbcf4404341cfe3d3b6/Get-DXWebcamVideo.ps1
+    - https://github.com/rvrsh3ll/Misc-Powershell-Scripts/blob/6f23bb41f9675d7e2d32bacccff75e931ae00554/OfficeMemScraper.ps1
+    - https://github.com/dafthack/DomainPasswordSpray/blob/b13d64a5834694aa73fd2aea9911a83027c465a7/DomainPasswordSpray.ps1
+    - https://unit42.paloaltonetworks.com/threat-assessment-black-basta-ransomware/ # Invoke-TotalExec
+    - https://www.nccgroup.com/research/shining-the-light-on-black-basta/ # Invoke-TotalExec
+    - https://github.com/HarmJ0y/DAMP
+    - https://github.com/samratashok/nishang
+    - https://github.com/DarkCoderSc/PowerRunAsSystem/
+    - https://github.com/besimorhino/powercat
+    - https://github.com/sadshade/veeam-creds/blob/6010eaf31ba41011b58d6af3950cffbf6f5cea32/Veeam-Get-Creds.ps1
+    - https://github.com/The-Viper-One/Invoke-PowerDPAPI/
+    - https://github.com/Arno0x/DNSExfiltrator/
+author: frack113, Nasreddine Bencherchali (Nextron Systems)
+date: 2023-01-23
+modified: 2025-12-10
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_generic:
+        ContextInfo|contains:
+            - 'Add-ConstrainedDelegationBackdoor.ps1'
+            - 'Add-Exfiltration.ps1'
+            - 'Add-Persistence.ps1'
+            - 'Add-RegBackdoor.ps1'
+            - 'Add-RemoteRegBackdoor.ps1'
+            - 'Add-ScrnSaveBackdoor.ps1'
+            - 'BadSuccessor.ps1'
+            - 'Check-VM.ps1'
+            - 'ConvertTo-ROT13.ps1'
+            - 'Copy-VSS.ps1'
+            - 'Create-MultipleSessions.ps1'
+            - 'DNS_TXT_Pwnage.ps1'
+            - 'dnscat2.ps1'
+            - 'Do-Exfiltration.ps1'
+            - 'DomainPasswordSpray.ps1'
+            - 'Download_Execute.ps1'
+            - 'Download-Execute-PS.ps1'
+            - 'Enabled-DuplicateToken.ps1'
+            - 'Enable-DuplicateToken.ps1'
+            - 'Execute-Command-MSSQL.ps1'
+            - 'Execute-DNSTXT-Code.ps1'
+            - 'Execute-OnTime.ps1'
+            - 'ExetoText.ps1'
+            - 'Exploit-Jboss.ps1'
+            - 'Find-AVSignature.ps1'
+            - 'Find-Fruit.ps1'
+            - 'Find-GPOLocation.ps1'
+            - 'Find-TrustedDocuments.ps1'
+            - 'FireBuster.ps1'
+            - 'FireListener.ps1'
+            - 'Get-ApplicationHost.ps1'
+            - 'Get-ChromeDump.ps1'
+            - 'Get-ClipboardContents.ps1'
+            - 'Get-ComputerDetail.ps1'
+            - 'Get-FoxDump.ps1'
+            - 'Get-GPPAutologon.ps1'
+            - 'Get-GPPPassword.ps1'
+            - 'Get-IndexedItem.ps1'
+            - 'Get-Keystrokes.ps1'
+            - 'Get-LSASecret.ps1'
+            - 'Get-MicrophoneAudio.ps1'
+            - 'Get-PassHashes.ps1'
+            - 'Get-PassHints.ps1'
+            - 'Get-RegAlwaysInstallElevated.ps1'
+            - 'Get-RegAutoLogon.ps1'
+            - 'Get-RickAstley.ps1'
+            - 'Get-Screenshot.ps1'
+            - 'Get-SecurityPackages.ps1'
+            - 'Get-ServiceFilePermission.ps1'
+            - 'Get-ServicePermission.ps1'
+            - 'Get-ServiceUnquoted.ps1'
+            - 'Get-SiteListPassword.ps1'
+            - 'Get-System.ps1'
+            - 'Get-TimedScreenshot.ps1'
+            - 'Get-UnattendedInstallFile.ps1'
+            - 'Get-Unconstrained.ps1'
+            - 'Get-USBKeystrokes.ps1'
+            - 'Get-VaultCredential.ps1'
+            - 'Get-VulnAutoRun.ps1'
+            - 'Get-VulnSchTask.ps1'
+            - 'Get-WebConfig.ps1'
+            - 'Get-WebCredentials.ps1'
+            - 'Get-WLAN-Keys.ps1'
+            - 'Gupt-Backdoor.ps1'
+            - 'HTTP-Backdoor.ps1'
+            - 'HTTP-Login.ps1'
+            - 'Install-ServiceBinary.ps1'
+            - 'Install-SSP.ps1'
+            - 'Invoke-ACLScanner.ps1'
+            - 'Invoke-ADSBackdoor.ps1'
+            - 'Invoke-AmsiBypass.ps1'
+            - 'Invoke-ARPScan.ps1'
+            - 'Invoke-BackdoorLNK.ps1'
+            - 'Invoke-BadPotato.ps1'
+            - 'Invoke-BetterSafetyKatz.ps1'
+            - 'Invoke-BruteForce.ps1'
+            - 'Invoke-BypassUAC.ps1'
+            - 'Invoke-Carbuncle.ps1'
+            - 'Invoke-Certify.ps1'
+            - 'Invoke-ConPtyShell.ps1'
+            - 'Invoke-CredentialInjection.ps1'
+            - 'Invoke-CredentialsPhish.ps1'
+            - 'Invoke-DAFT.ps1'
+            - 'Invoke-DCSync.ps1'
+            - 'Invoke-Decode.ps1'
+            - 'Invoke-DinvokeKatz.ps1'
+            - 'Invoke-DllInjection.ps1'
+            - 'Invoke-DNSExfiltrator.ps1'
+            - 'Invoke-DowngradeAccount.ps1'
+            - 'Invoke-EgressCheck.ps1'
+            - 'Invoke-Encode.ps1'
+            - 'Invoke-EventViewer.ps1'
+            - 'Invoke-Eyewitness.ps1'
+            - 'Invoke-FakeLogonScreen.ps1'
+            - 'Invoke-Farmer.ps1'
+            - 'Invoke-Get-RBCD-Threaded.ps1'
+            - 'Invoke-Gopher.ps1'
+            - 'Invoke-Grouper2.ps1'
+            - 'Invoke-Grouper3.ps1'
+            - 'Invoke-HandleKatz.ps1'
+            - 'Invoke-Interceptor.ps1'
+            - 'Invoke-Internalmonologue.ps1'
+            - 'Invoke-Inveigh.ps1'
+            - 'Invoke-InveighRelay.ps1'
+            - 'Invoke-JSRatRegsvr.ps1'
+            - 'Invoke-JSRatRundll.ps1'
+            - 'Invoke-KrbRelay.ps1'
+            - 'Invoke-KrbRelayUp.ps1'
+            - 'Invoke-LdapSignCheck.ps1'
+            - 'Invoke-Lockless.ps1'
+            - 'Invoke-MalSCCM.ps1'
+            - 'Invoke-Mimikatz.ps1'
+            - 'Invoke-MimikatzWDigestDowngrade.ps1'
+            - 'Invoke-Mimikittenz.ps1'
+            - 'Invoke-MITM6.ps1'
+            - 'Invoke-NanoDump.ps1'
+            - 'Invoke-NetRipper.ps1'
+            - 'Invoke-NetworkRelay.ps1'
+            - 'Invoke-NinjaCopy.ps1'
+            - 'Invoke-OxidResolver.ps1'
+            - 'Invoke-P0wnedshell.ps1'
+            - 'Invoke-P0wnedshellx86.ps1'
+            - 'Invoke-Paranoia.ps1'
+            - 'Invoke-PortScan.ps1'
+            - 'Invoke-PoshRatHttp.ps1'
+            - 'Invoke-PoshRatHttps.ps1'
+            - 'Invoke-PostExfil.ps1'
+            - 'Invoke-PowerDump.ps1'
+            - 'Invoke-PowerDPAPI.ps1'
+            - 'Invoke-PowerShellIcmp.ps1'
+            - 'Invoke-PowerShellTCP.ps1'
+            - 'Invoke-PowerShellTcpOneLine.ps1'
+            - 'Invoke-PowerShellTcpOneLineBind.ps1'
+            - 'Invoke-PowerShellUdp.ps1'
+            - 'Invoke-PowerShellUdpOneLine.ps1'
+            - 'Invoke-PowerShellWMI.ps1'
+            - 'Invoke-PowerThIEf.ps1'
+            - 'Invoke-PPLDump.ps1'
+            - 'Invoke-Prasadhak.ps1'
+            - 'Invoke-PsExec.ps1'
+            - 'Invoke-PsGcat.ps1'
+            - 'Invoke-PsGcatAgent.ps1'
+            - 'Invoke-PSInject.ps1'
+            - 'Invoke-PsUaCme.ps1'
+            - 'Invoke-ReflectivePEInjection.ps1'
+            - 'Invoke-ReverseDNSLookup.ps1'
+            - 'Invoke-Rubeus.ps1'
+            - 'Invoke-RunAs.ps1'
+            - 'Invoke-SafetyKatz.ps1'
+            - 'Invoke-SauronEye.ps1'
+            - 'Invoke-SCShell.ps1'
+            - 'Invoke-Seatbelt.ps1'
+            - 'Invoke-ServiceAbuse.ps1'
+            - 'Invoke-SessionGopher.ps1'
+            - 'Invoke-ShellCode.ps1'
+            - 'Invoke-SMBScanner.ps1'
+            - 'Invoke-Snaffler.ps1'
+            - 'Invoke-Spoolsample.ps1'
+            - 'Invoke-SSHCommand.ps1'
+            - 'Invoke-SSIDExfil.ps1'
+            - 'Invoke-StandIn.ps1'
+            - 'Invoke-StickyNotesExtract.ps1'
+            - 'Invoke-Tater.ps1'
+            - 'Invoke-Thunderfox.ps1'
+            - 'Invoke-ThunderStruck.ps1'
+            - 'Invoke-TokenManipulation.ps1'
+            - 'Invoke-Tokenvator.ps1'
+            - 'Invoke-TotalExec.ps1'
+            - 'Invoke-UrbanBishop.ps1'
+            - 'Invoke-UserHunter.ps1'
+            - 'Invoke-VoiceTroll.ps1'
+            - 'Invoke-Whisker.ps1'
+            - 'Invoke-WinEnum.ps1'
+            - 'Invoke-winPEAS.ps1'
+            - 'Invoke-WireTap.ps1'
+            - 'Invoke-WmiCommand.ps1'
+            - 'Invoke-WScriptBypassUAC.ps1'
+            - 'Invoke-Zerologon.ps1'
+            - 'Keylogger.ps1'
+            - 'MailRaider.ps1'
+            - 'New-HoneyHash.ps1'
+            - 'OfficeMemScraper.ps1'
+            - 'Offline_Winpwn.ps1'
+            - 'Out-CHM.ps1'
+            - 'Out-DnsTxt.ps1'
+            - 'Out-Excel.ps1'
+            - 'Out-HTA.ps1'
+            - 'Out-Java.ps1'
+            - 'Out-JS.ps1'
+            - 'Out-Minidump.ps1'
+            - 'Out-RundllCommand.ps1'
+            - 'Out-SCF.ps1'
+            - 'Out-SCT.ps1'
+            - 'Out-Shortcut.ps1'
+            - 'Out-WebQuery.ps1'
+            - 'Out-Word.ps1'
+            - 'Parse_Keys.ps1'
+            - 'Port-Scan.ps1'
+            - 'PowerBreach.ps1'
+            - 'powercat.ps1'
+            - 'PowerRunAsSystem.psm1'
+            - 'PowerSharpPack.ps1'
+            - 'PowerUp.ps1'
+            - 'PowerUpSQL.ps1'
+            - 'PowerView.ps1'
+            - 'PSAsyncShell.ps1'
+            - 'RemoteHashRetrieval.ps1'
+            - 'Remove-Persistence.ps1'
+            - 'Remove-PoshRat.ps1'
+            - 'Remove-Update.ps1'
+            - 'Run-EXEonRemote.ps1'
+            - 'Schtasks-Backdoor.ps1'
+            - 'Set-DCShadowPermissions.ps1'
+            - 'Set-MacAttribute.ps1'
+            - 'Set-RemotePSRemoting.ps1'
+            - 'Set-RemoteWMI.ps1'
+            - 'Set-Wallpaper.ps1'
+            - 'Show-TargetScreen.ps1'
+            - 'Speak.ps1'
+            - 'Start-CaptureServer.ps1'
+            - 'Start-WebcamRecorder.ps1'
+            - 'StringToBase64.ps1'
+            - 'TexttoExe.ps1'
+            - 'Veeam-Get-Creds.ps1'
+            - 'VolumeShadowCopyTools.ps1'
+            - 'WinPwn.ps1'
+            - 'WSUSpendu.ps1'
+    selection_invoke_sharp:
+        ContextInfo|contains|all:
+            - 'Invoke-Sharp' # Covers all "Invoke-Sharp" variants
+            - '.ps1'
+    condition: 1 of selection_*
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_module/posh_pm_exploit_scripts/info.yml
+---
+title: Suspicious Get-ADDBAccount Usage
+id: b140afd9-474b-4072-958e-2ebb435abd68
+status: test
+description: Detects suspicious invocation of the Get-ADDBAccount script that reads from a ntds.dit file and may be used to get access to credentials without using any credential dumpers
+references:
+    - https://www.n00py.io/2022/03/manipulating-user-passwords-without-mimikatz/
+    - https://github.com/MichaelGrafnetter/DSInternals/blob/7ba59c12ee9a1cb430d7dc186a3366842dd612c8/Documentation/PowerShell/Get-ADDBAccount.md
+author: Florian Roth (Nextron Systems)
+date: 2022-03-16
+tags:
+    - attack.credential-access
+    - attack.t1003.003
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection:
+        Payload|contains|all:
+            - 'Get-ADDBAccount'
+            - 'BootKey '
+            - 'DatabasePath '
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: HackTool - Evil-WinRm Execution - PowerShell Module
+id: 9fe55ea2-4cd6-4491-8a54-dd6871651b51
+status: test
+description: |
+    Detects the execution of Evil-WinRM via PowerShell Module logs by leveraging the hardcoded strings inside the utility.
+references:
+    - https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb
+    - https://github.com/search?q=repo%3AHackplayers%2Fevil-winrm++shell.run%28&type=code
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2024-02-25
+tags:
+    - attack.lateral-movement
+logsource:
+    product: windows
+    category: ps_module
+detection:
+    selection_wsm:
+        ContextInfo|contains:
+            - ':\Windows\System32\wsmprovhost.exe'
+            - ':\Windows\SysWOW64\wsmprovhost.exe'
+    selection_payload_1:
+        Payload|contains:
+            - value="(get-location).path # https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb#L592
+            - value="(get-item*).length # https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb#L490
+            - 'Invoke-Binary ' # https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb#L740
+            - Donut-Loader -process_id*-donutfile # https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb#L761
+            - Bypass-4MSI
+            - IEX ([System.Text.Encoding]::ASCII.GetString([System.Convert]::FromBase64String($a))).replace('???','')
+    selection_payload_2:
+        Payload|contains|all:
+            - $servicios = Get-ItemProperty "registry::HKLM\System\CurrentControlSet\Services\"
+            - Where-Object {$_.imagepath -notmatch "system" -and $_.imagepath -ne $null } | Select-Object pschildname,imagepath
+    selection_payload_3:
+        Payload|contains|all:
+            - $a +=  \"$($_.FullName.Replace('\\','/'))/\"}else{  $a += \"$($_.FullName.Replace('\\', '/'))\" } # https://github.com/Hackplayers/evil-winrm/blob/7514b055d67ec19836e95c05bd63e7cc47c4c2aa/evil-winrm.rb#L1001
+            - $a=@();$
+    condition: selection_wsm and 1 of selection_payload_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation CLIP+ Launcher - PowerShell Module
+id: a136cde0-61ad-4a61-9b82-8dc490e60dd2
+related:
+    - id: 73e67340-0d25-11eb-adc1-0242ac120002
+      type: derived
+status: test
+description: Detects Obfuscated use of Clip.exe to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 26)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-13
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: 'cmd.{0,5}(?:/c|/r).+clip(?:\.exe)?.{0,4}&&.+clipboard]::\(\s\\"\{\d\}.+-f.+"'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Obfuscated IEX Invocation - PowerShell Module
+id: 2f211361-7dce-442d-b78a-c04039677378
+related:
+    - id: 1b9dc62e-6e9e-42a3-8990-94d7a10007f7
+      type: derived
+status: test
+description: Detects all variations of obfuscated powershell IEX invocation code generated by Invoke-Obfuscation framework from the code block cited in the reference section below
+references:
+    - https://github.com/danielbohannon/Invoke-Obfuscation/blob/f20e7f843edd0a3a7716736e9eddfa423395dd26/Out-ObfuscatedStringCommand.ps1#L873-L888
+author: Daniel Bohannon (@Mandiant/@FireEye), oscd.community
+date: 2019-11-08
+modified: 2022-12-31
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_payload:
+        - Payload|re: '\$PSHome\[\s*\d{1,3}\s*\]\s*\+\s*\$PSHome\['
+        - Payload|re: '\$ShellId\[\s*\d{1,3}\s*\]\s*\+\s*\$ShellId\['
+        - Payload|re: '\$env:Public\[\s*\d{1,3}\s*\]\s*\+\s*\$env:Public\['
+        - Payload|re: '\$env:ComSpec\[(\s*\d{1,3}\s*,){2}'
+        - Payload|re: '\*mdr\*\W\s*\)\.Name'
+        - Payload|re: '\$VerbosePreference\.ToString\('
+        - Payload|re: '\[String\]\s*\$VerbosePreference'
+    condition: selection_payload
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation STDIN+ Launcher - PowerShell Module
+id: 9ac8b09b-45de-4a07-9da1-0de8c09304a3
+related:
+    - id: 779c8c12-0eb1-11eb-adc1-0242ac120002
+      type: derived
+status: test
+description: Detects Obfuscated use of stdin to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 25)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: 'cmd.{0,5}(?:/c|/r).+powershell.+(?:\$\{?input\}?|noexit).+"'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR+ Launcher - PowerShell Module
+id: 6bfb8fa7-b2e7-4f6c-8d9d-824e5d06ea9e
+related:
+    - id: 0adfbc14-0ed1-11eb-adc1-0242ac120002
+      type: derived
+status: test
+description: Detects Obfuscated use of Environment Variables to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 24)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: 'cmd.{0,5}(?:/c|/r)(?:\s|)"set\s[a-zA-Z]{3,6}.*(?:\{\d\}){1,}\\"\s+?-f(?:.*\)){1,}.*"'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Stdin - PowerShell Module
+id: c72aca44-8d52-45ad-8f81-f96c4d3c755e
+related:
+    - id: 86b896ba-ffa1-4fea-83e3-ee28a4c915c7
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via Stdin in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task28)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-12
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: '(?i)(set).*&&\s?set.*(environment|invoke|\$?\{?input).*&&.*"'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Clip - PowerShell Module
+id: ebdf49d8-b89c-46c9-8fdf-2c308406f6bd
+related:
+    - id: db92dd33-a3ad-49cf-8c2c-608c3e30ace0
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use Clip.exe in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task29)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-09
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: '(?i)echo.*clip.*&&.*(Clipboard|i`?n`?v`?o`?k`?e`?)'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use MSHTA - PowerShell Module
+id: 07ad2ea8-6a55-4ac6-bf3e-91b8e59676eb
+related:
+    - id: e55a5195-4724-480e-a77e-3ebe64bd3759
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use MSHTA in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task31)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-08
+modified: 2023-01-04
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection:
+        Payload|contains|all:
+            - 'set'
+            - '&&'
+            - 'mshta'
+            - 'vbscript:createobject'
+            - '.run'
+            - '(window.close)'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Rundll32 - PowerShell Module
+id: 88a22f69-62f9-4b8a-aa00-6b0212f2f05a
+related:
+    - id: a5a30a6e-75ca-4233-8b8c-42e0f2037d3b
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via use Rundll32 in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009
+author: Nikita Nazarov, oscd.community
+date: 2019-10-08
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|contains|all:
+            - '&&'
+            - 'rundll32'
+            - 'shell32.dll'
+            - 'shellexec_rundll'
+        Payload|contains:
+            - 'value'
+            - 'invoke'
+            - 'comspec'
+            - 'iex'
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR++ LAUNCHER OBFUSCATION - PowerShell Module
+id: f3c89218-8c3d-4ba9-9974-f1d8e6a1b4a6
+related:
+    - id: e54f5149-6ba3-49cf-b153-070d24679126
+      type: derived
+status: test
+description: Detects Obfuscated Powershell via VAR++ LAUNCHER
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task27)
+author: Timur Zinniatullin, oscd.community
+date: 2020-10-13
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_4103:
+        Payload|re: '(?i)&&set.*(\{\d\}){2,}\\"\s+?-f.*&&.*cmd.*/c' # FPs with |\/r
+    condition: selection_4103
+falsepositives:
+    - Unknown
+level: high
+---
+title: Malicious PowerShell Commandlets - PoshModule
+id: 7d0d0329-0ef1-4e84-a9f5-49500f9d7c6c
+related:
+    - id: 89819aa4-bbd6-46bc-88ec-c7f7fe30efa6
+      type: similar
+    - id: 02030f2f-6199-49ec-b258-ea71b07e03dc
+      type: similar
+status: test
+description: Detects Commandlet names from well-known PowerShell exploitation frameworks
+references:
+    - https://adsecurity.org/?p=2921
+    - https://github.com/S3cur3Th1sSh1t/PowerSharpPack/tree/master/PowerSharpBinaries
+    - https://github.com/BC-SECURITY/Invoke-ZeroLogon/blob/111d17c7fec486d9bb23387e2e828b09a26075e4/Invoke-ZeroLogon.ps1
+    - https://github.com/xorrior/RandomPS-Scripts/blob/848c919bfce4e2d67b626cbcf4404341cfe3d3b6/Get-DXWebcamVideo.ps1
+    - https://github.com/rvrsh3ll/Misc-Powershell-Scripts/blob/6f23bb41f9675d7e2d32bacccff75e931ae00554/OfficeMemScraper.ps1
+    - https://github.com/dafthack/DomainPasswordSpray/blob/b13d64a5834694aa73fd2aea9911a83027c465a7/DomainPasswordSpray.ps1
+    - https://unit42.paloaltonetworks.com/threat-assessment-black-basta-ransomware/ # Invoke-TotalExec
+    - https://www.nccgroup.com/research/shining-the-light-on-black-basta/ # Invoke-TotalExec
+    - https://github.com/calebstewart/CVE-2021-1675 # Invoke-Nightmare
+    - https://github.com/BloodHoundAD/BloodHound/blob/0927441f67161cc6dc08a53c63ceb8e333f55874/Collectors/AzureHound.ps1
+    - https://bloodhound.specterops.io/collect-data/ce-collection/azurehound
+    - https://github.com/HarmJ0y/DAMP
+    - https://github.com/samratashok/nishang
+    - https://github.com/DarkCoderSc/PowerRunAsSystem/
+    - https://github.com/besimorhino/powercat
+    - https://github.com/Kevin-Robertson/Powermad
+    - https://github.com/adrecon/ADRecon
+    - https://github.com/adrecon/AzureADRecon
+    - https://github.com/sadshade/veeam-creds/blob/6010eaf31ba41011b58d6af3950cffbf6f5cea32/Veeam-Get-Creds.ps1
+    - https://github.com/The-Viper-One/Invoke-PowerDPAPI/
+    - https://github.com/Arno0x/DNSExfiltrator/
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2023-01-20
+modified: 2025-12-10
+tags:
+    - attack.execution
+    - attack.discovery
+    - attack.t1482
+    - attack.t1087
+    - attack.t1087.001
+    - attack.t1087.002
+    - attack.t1069.001
+    - attack.t1069.002
+    - attack.t1069
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection:
+        Payload|contains:
+            # Note: Please ensure alphabetical order when adding new entries
+            - 'Add-Exfiltration'
+            - 'Add-Persistence'
+            - 'Add-RegBackdoor'
+            - 'Add-RemoteRegBackdoor'
+            - 'Add-ScrnSaveBackdoor'
+            - 'BadSuccessor'
+            - 'Check-VM'
+            - 'ConvertTo-Rc4ByteStream'
+            - 'Decrypt-Hash'
+            - 'Disable-ADIDNSNode'
+            - 'Disable-MachineAccount'
+            - 'Do-Exfiltration'
+            - 'Enable-ADIDNSNode'
+            - 'Enable-MachineAccount'
+            - 'Enabled-DuplicateToken'
+            - 'Exploit-Jboss'
+            - 'Export-ADR' # # ADRecon related cmdlets
+            - 'Export-ADRCSV' # # ADRecon related cmdlets
+            - 'Export-ADRExcel' # # ADRecon related cmdlets
+            - 'Export-ADRHTML' # # ADRecon related cmdlets
+            - 'Export-ADRJSON' # # ADRecon related cmdlets
+            - 'Export-ADRXML' # # ADRecon related cmdlets
+            - 'Find-Fruit'
+            - 'Find-GPOLocation'
+            - 'Find-TrustedDocuments'
+            - 'Get-ADIDNS' # Covers: Get-ADIDNSNodeAttribute, Get-ADIDNSNodeOwner, Get-ADIDNSNodeTombstoned, Get-ADIDNSPermission, Get-ADIDNSZone
+            - 'Get-ApplicationHost'
+            - 'Get-ChromeDump'
+            - 'Get-ClipboardContents'
+            - 'Get-FoxDump'
+            - 'Get-GPPPassword'
+            - 'Get-IndexedItem'
+            - 'Get-KerberosAESKey'
+            - 'Get-Keystrokes'
+            - 'Get-LSASecret'
+            - 'Get-MachineAccountAttribute'
+            - 'Get-MachineAccountCreator'
+            - 'Get-PassHashes'
+            - 'Get-RegAlwaysInstallElevated'
+            - 'Get-RegAutoLogon'
+            - 'Get-RemoteBootKey'
+            - 'Get-RemoteCachedCredential'
+            - 'Get-RemoteLocalAccountHash'
+            - 'Get-RemoteLSAKey'
+            - 'Get-RemoteMachineAccountHash'
+            - 'Get-RemoteNLKMKey'
+            - 'Get-RickAstley'
+            - 'Get-Screenshot'
+            - 'Get-SecurityPackages'
+            - 'Get-ServiceFilePermission'
+            - 'Get-ServicePermission'
+            - 'Get-ServiceUnquoted'
+            - 'Get-SiteListPassword'
+            - 'Get-System'
+            - 'Get-TimedScreenshot'
+            - 'Get-UnattendedInstallFile'
+            - 'Get-Unconstrained'
+            - 'Get-USBKeystrokes'
+            - 'Get-VaultCredential'
+            - 'Get-VulnAutoRun'
+            - 'Get-VulnSchTask'
+            - 'Grant-ADIDNSPermission'
+            - 'Gupt-Backdoor'
+            - 'HTTP-Login'
+            - 'Install-ServiceBinary'
+            - 'Install-SSP'
+            - 'Invoke-ACLScanner'
+            - 'Invoke-ADRecon' # # ADRecon related cmdlets
+            - 'Invoke-ADSBackdoor'
+            - 'Invoke-AgentSmith'
+            - 'Invoke-AllChecks'
+            - 'Invoke-ARPScan'
+            - 'Invoke-AzureHound'
+            - 'Invoke-BackdoorLNK'
+            - 'Invoke-BadPotato'
+            - 'Invoke-BetterSafetyKatz'
+            - 'Invoke-BypassUAC'
+            - 'Invoke-Carbuncle'
+            - 'Invoke-Certify'
+            - 'Invoke-ConPtyShell'
+            - 'Invoke-CredentialInjection'
+            - 'Invoke-DAFT'
+            - 'Invoke-DCSync'
+            - 'Invoke-DinvokeKatz'
+            - 'Invoke-DllInjection'
+            - 'Invoke-DNSUpdate'
+            - 'Invoke-DNSExfiltrator'
+            - 'Invoke-DomainPasswordSpray'
+            - 'Invoke-DowngradeAccount'
+            - 'Invoke-EgressCheck'
+            - 'Invoke-Eyewitness'
+            - 'Invoke-FakeLogonScreen'
+            - 'Invoke-Farmer'
+            - 'Invoke-Get-RBCD-Threaded'
+            - 'Invoke-Gopher'
+            - 'Invoke-Grouper' # Also Covers Invoke-GrouperX
+            - 'Invoke-HandleKatz'
+            - 'Invoke-ImpersonatedProcess'
+            - 'Invoke-ImpersonateSystem'
+            - 'Invoke-InteractiveSystemPowerShell'
+            - 'Invoke-Internalmonologue'
+            - 'Invoke-Inveigh'
+            - 'Invoke-InveighRelay'
+            - 'Invoke-KrbRelay'
+            - 'Invoke-LdapSignCheck'
+            - 'Invoke-Lockless'
+            - 'Invoke-MalSCCM'
+            - 'Invoke-Mimikatz'
+            - 'Invoke-Mimikittenz'
+            - 'Invoke-MITM6'
+            - 'Invoke-NanoDump'
+            - 'Invoke-NetRipper'
+            - 'Invoke-Nightmare'
+            - 'Invoke-NinjaCopy'
+            - 'Invoke-OfficeScrape'
+            - 'Invoke-OxidResolver'
+            - 'Invoke-P0wnedshell'
+            - 'Invoke-Paranoia'
+            - 'Invoke-PortScan'
+            - 'Invoke-PoshRatHttp' # Also Covers Invoke-PoshRatHttps
+            - 'Invoke-PostExfil'
+            - 'Invoke-PowerDump'
+            - 'Invoke-PowerDPAPI'
+            - 'Invoke-PowerShellTCP'
+            - 'Invoke-PowerShellWMI'
+            - 'Invoke-PPLDump'
+            - 'Invoke-PsExec'
+            - 'Invoke-PSInject'
+            - 'Invoke-PsUaCme'
+            - 'Invoke-ReflectivePEInjection'
+            - 'Invoke-ReverseDNSLookup'
+            - 'Invoke-Rubeus'
+            - 'Invoke-RunAs'
+            - 'Invoke-SafetyKatz'
+            - 'Invoke-SauronEye'
+            - 'Invoke-SCShell'
+            - 'Invoke-Seatbelt'
+            - 'Invoke-ServiceAbuse'
+            - 'Invoke-ShadowSpray'
+            - 'Invoke-Sharp' # Covers all "Invoke-Sharp" variants
+            - 'Invoke-Shellcode'
+            - 'Invoke-SMBScanner'
+            - 'Invoke-Snaffler'
+            - 'Invoke-Spoolsample'
+            - 'Invoke-SpraySinglePassword'
+            - 'Invoke-SSHCommand'
+            - 'Invoke-StandIn'
+            - 'Invoke-StickyNotesExtract'
+            - 'Invoke-SystemCommand'
+            - 'Invoke-Tasksbackdoor'
+            - 'Invoke-Tater'
+            - 'Invoke-Thunderfox'
+            - 'Invoke-ThunderStruck'
+            - 'Invoke-TokenManipulation'
+            - 'Invoke-Tokenvator'
+            - 'Invoke-TotalExec'
+            - 'Invoke-UrbanBishop'
+            - 'Invoke-UserHunter'
+            - 'Invoke-VoiceTroll'
+            - 'Invoke-Whisker'
+            - 'Invoke-WinEnum'
+            - 'Invoke-winPEAS'
+            - 'Invoke-WireTap'
+            - 'Invoke-WmiCommand'
+            - 'Invoke-WMIExec'
+            - 'Invoke-WScriptBypassUAC'
+            - 'Invoke-Zerologon'
+            - 'MailRaider'
+            - 'New-ADIDNSNode'
+            - 'New-DNSRecordArray'
+            - 'New-HoneyHash'
+            - 'New-InMemoryModule'
+            - 'New-MachineAccount'
+            - 'New-SOASerialNumberArray'
+            - 'Out-Minidump'
+            - 'Port-Scan'
+            - 'PowerBreach'
+            - 'powercat '
+            - 'PowerUp'
+            - 'PowerView'
+            - 'Remove-ADIDNSNode'
+            - 'Remove-MachineAccount'
+            - 'Remove-Update'
+            - 'Rename-ADIDNSNode'
+            - 'Revoke-ADIDNSPermission'
+            - 'Set-ADIDNSNode' # Covers: Set-ADIDNSNodeAttribute, Set-ADIDNSNodeOwner
+            - 'Set-MacAttribute'
+            - 'Set-MachineAccountAttribute'
+            - 'Set-Wallpaper'
+            - 'Show-TargetScreen'
+            - 'Start-CaptureServer'
+            - 'Start-Dnscat2'
+            - 'Start-WebcamRecorder'
+            - 'Veeam-Get-Creds'
+            - 'VolumeShadowCopyTools'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Remote PowerShell Session (PS Module)
+id: 96b9f619-aa91-478f-bacb-c3e50f8df575
+status: test
+description: Detects remote PowerShell sessions
+references:
+    - https://threathunterplaybook.com/hunts/windows/190511-RemotePwshExecution/notebook.html
+author: Roberto Rodriguez @Cyb3rWard0g, Tim Shelton
+date: 2019-08-10
+modified: 2023-01-20
+tags:
+    - attack.execution
+    - attack.t1059.001
+    - attack.lateral-movement
+    - attack.t1021.006
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection:
+        ContextInfo|contains|all:
+            - ' = ServerRemoteHost ' #  HostName: 'ServerRemoteHost'  french : Nom d’hôte =
+            - 'wsmprovhost.exe'      #  HostApplication|contains: 'wsmprovhost.exe' french  Application hôte =
+    filter_pwsh_archive:
+        ContextInfo|contains: '\Windows\system32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psm1'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Legitimate use remote PowerShell sessions
+level: high
+---
+title: Potential RemoteFXvGPUDisablement.EXE Abuse - PowerShell Module
+id: 38a7625e-b2cb-485d-b83d-aff137d859f4
+related:
+    - id: a6fc3c46-23b8-4996-9ea2-573f4c4d88c5 # ProcCreation
+      type: similar
+    - id: f65e22f9-819e-4f96-9c7b-498364ae7a25 # PS Classic
+      type: similar
+    - id: cacef8fc-9d3d-41f7-956d-455c6e881bc5 # PS ScriptBlock
+      type: similar
+status: test
+description: Detects PowerShell module creation where the module Contents are set to "function Get-VMRemoteFXPhysicalVideoAdapter". This could be a sign of potential abuse of the "RemoteFXvGPUDisablement.exe" binary which is known to be vulnerable to module load-order hijacking.
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1218/T1218.md
+    - https://github.com/redcanaryco/AtomicTestHarnesses/blob/7e1e4da116801e3d6fcc6bedb207064577e40572/TestHarnesses/T1218_SignedBinaryProxyExecution/InvokeRemoteFXvGPUDisablementCommand.ps1
+author: Nasreddine Bencherchali (Nextron Systems), frack113
+date: 2021-07-13
+modified: 2023-05-09
+tags:
+    - attack.stealth
+    - attack.t1218
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection:
+        Payload|contains: 'ModuleContents=function Get-VMRemoteFXPhysicalVideoAdapter {'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Suspicious PowerShell Invocations - Generic - PowerShell Module
+id: bbb80e91-5746-4fbe-8898-122e2cafdbf4
+related:
+    - id: 3d304fda-78aa-43ed-975c-d740798a49c1
+      type: derived
+    - id: ed965133-513f-41d9-a441-e38076a0798f
+      type: similar
+status: test
+description: Detects suspicious PowerShell invocation command parameters
+references:
+    - Internal Research
+author: Florian Roth (Nextron Systems)
+date: 2017-03-12
+modified: 2023-01-03
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_encoded:
+        ContextInfo|contains:
+            - ' -enc '
+            - ' -EncodedCommand '
+            - ' -ec '
+    selection_hidden:
+        ContextInfo|contains:
+            - ' -w hidden '
+            - ' -window hidden '
+            - ' -windowstyle hidden '
+            - ' -w 1 '
+    selection_noninteractive:
+        ContextInfo|contains:
+            - ' -noni '
+            - ' -noninteractive '
+    condition: all of selection*
+falsepositives:
+    - Very special / sneaky PowerShell scripts
+level: high
+---
+title: Suspicious PowerShell Invocations - Specific - PowerShell Module
+id: 8ff28fdd-e2fa-4dfa-aeda-ef3d61c62090
+related:
+    - id: fce5f582-cc00-41e1-941a-c6fabf0fdb8c
+      type: obsolete
+    - id: ae7fbf8e-f3cb-49fd-8db4-5f3bed522c71
+      type: similar
+    - id: 536e2947-3729-478c-9903-745aaffe60d2
+      type: similar
+status: test
+description: Detects suspicious PowerShell invocation command parameters
+references:
+    - Internal Research
+    - https://github.com/HackTricks-wiki/hacktricks/blob/e4c7b21b8f36c97c35b7c622732b38a189ce18f7/src/windows-hardening/windows-local-privilege-escalation/privilege-escalation-with-autorun-binaries.md
+author: Florian Roth (Nextron Systems), Jonhnathan Ribeiro
+date: 2017-03-05
+modified: 2025-02-17
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_module
+    definition: 0ad03ef1-f21b-4a79-8ce8-e6900c54b65b
+detection:
+    selection_convert_b64:
+        ContextInfo|contains|all:
+            - '-nop'
+            - ' -w '
+            - 'hidden'
+            - ' -c '
+            - '[Convert]::FromBase64String'
+    selection_iex:
+        ContextInfo|contains|all:
+            - ' -w '
+            - 'hidden'
+            - '-noni'
+            - '-nop'
+            - ' -c '
+            - 'iex'
+            - 'New-Object'
+    selection_enc:
+        ContextInfo|contains|all:
+            - ' -w '
+            - 'hidden'
+            - '-ep'
+            - 'bypass'
+            - '-Enc'
+    selection_reg:
+        ContextInfo|contains|all:
+            - 'powershell'
+            - 'reg'
+            - 'add'
+        ContextInfo|contains:
+            - '\software\microsoft\windows\currentversion\run'
+            - '\software\wow6432node\microsoft\windows\currentversion\run'
+            - '\software\microsoft\windows\currentversion\policies\explorer\run'
+    selection_webclient:
+        ContextInfo|contains|all:
+            - 'bypass'
+            - '-noprofile'
+            - '-windowstyle'
+            - 'hidden'
+            - 'new-object'
+            - 'system.net.webclient'
+            - '.download'
+    selection_iex_webclient:
+        ContextInfo|contains|all:
+            - 'iex'
+            - 'New-Object'
+            - 'Net.WebClient'
+            - '.Download'
+    filter_chocolatey:
+        ContextInfo|contains:
+            - "(New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1"
+            - 'Write-ChocolateyWarning'
+    condition: 1 of selection_* and not 1 of filter_*
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_module/posh_pm_susp_invocation_specific/info.yml
+---
+title: AADInternals PowerShell Cmdlets Execution - PsScript
+id: 91e69562-2426-42ce-a647-711b8152ced6
+related:
+    - id: c86500e9-a645-4680-98d7-f882c70c1ea3
+      type: similar
+status: test
+description: Detects ADDInternals Cmdlet execution. A tool for administering Azure AD and Office 365. Which can be abused by threat actors to attack Azure AD or Office 365.
+references:
+    - https://aadinternals.com/aadinternals/
+    - https://github.com/Gerenios/AADInternals
+author: Austin Songer (@austinsonger), Nasreddine Bencherchali (Nextron Systems), Swachchhanda Shrawan Poudel (Nextron Systems)
+date: 2022-12-23
+modified: 2025-02-06
+tags:
+    - attack.execution
+    - attack.reconnaissance
+    - attack.discovery
+    - attack.credential-access
+    - attack.impact
+logsource:
+    product: windows
+    category: ps_script
+    definition: Script Block Logging must be enable
+detection:
+    selection:
+        ScriptBlockText|contains:
+            # Since most of the cmdlets use a unique enough string which is "-AADInt" we only used that portion. For a complete list please check the references linked above
+            - 'Add-AADInt'
+            - 'ConvertTo-AADInt'
+            - 'Disable-AADInt'
+            - 'Enable-AADInt'
+            - 'Export-AADInt'
+            - 'Find-AADInt'
+            - 'Get-AADInt'
+            - 'Grant-AADInt'
+            - 'Initialize-AADInt'
+            - 'Install-AADInt'
+            - 'Invoke-AADInt'
+            - 'Join-AADInt'
+            - 'New-AADInt'
+            - 'Open-AADInt'
+            - 'Read-AADInt'
+            - 'Register-AADInt'
+            - 'Remove-AADInt'
+            - 'Reset-AADInt'
+            - 'Resolve-AADInt'
+            - 'Restore-AADInt'
+            - 'Save-AADInt'
+            - 'Search-AADInt'
+            - 'Send-AADInt'
+            - 'Set-AADInt'
+            - 'Start-AADInt'
+            - 'Unprotect-AADInt'
+            - 'Update-AADInt'
+    condition: selection
+falsepositives:
+    - Legitimate use of the library for administrative activity
+level: high
+---
+title: Powershell Add Name Resolution Policy Table Rule
+id: 4368354e-1797-463c-bc39-a309effbe8d7
+status: test
+description: |
+  Detects powershell scripts that adds a Name Resolution Policy Table (NRPT) rule for the specified namespace.
+  This will bypass the default DNS server and uses a specified server for answering the query.
+references:
+    - https://twitter.com/NathanMcNulty/status/1569497348841287681
+    - https://learn.microsoft.com/en-us/powershell/module/dnsclient/add-dnsclientnrptrule?view=windowsserver2022-ps
+author: Borna Talebi
+date: 2021-09-14
+modified: 2022-10-09
+tags:
+    - attack.impact
+    - attack.t1565
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains|all:
+            - 'Add-DnsClientNrptRule'
+            - '-Namesp'
+            - '-NameSe'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: PowerShell ADRecon Execution
+id: bf72941a-cba0-41ea-b18c-9aca3925690d
+status: test
+description: Detects execution of ADRecon.ps1 for AD reconnaissance which has been reported to be actively used by FIN7
+references:
+    - https://github.com/sense-of-security/ADRecon/blob/11881a24e9c8b207f31b56846809ce1fb189bcc9/ADRecon.ps1
+    - https://bi-zone.medium.com/from-pentest-to-apt-attack-cybercriminal-group-fin7-disguises-its-malware-as-an-ethical-hackers-c23c9a75e319
+author: Bhabesh Raj
+date: 2021-07-16
+modified: 2022-09-06
+tags:
+    - attack.discovery
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains:
+            - 'Function Get-ADRExcelComOb'
+            - 'Get-ADRGPO'
+            - 'Get-ADRDomainController'
+            - 'ADRecon-Report.xlsx' # Default
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: AMSI Bypass Pattern Assembly GetType
+id: e0d6c087-2d1c-47fd-8799-3904103c5a98
+status: test
+description: Detects code fragments found in small and obfuscated AMSI bypass PowerShell scripts
+references:
+    - https://www.mdsec.co.uk/2018/06/exploring-powershell-amsi-and-logging-evasion/
+    - https://twitter.com/cyb3rops/status/1588574518057979905?s=20&t=A7hh93ONM7ni1Rj1jO5OaA
+author: Florian Roth (Nextron Systems)
+date: 2022-11-09
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+    - attack.execution
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains|all:
+            - '[Ref].Assembly.GetType'
+            - 'SetValue($null,$true)'
+            - 'NonPublic,Static'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+---
+title: Silence.EDA Detection
+id: 3ceb2083-a27f-449a-be33-14ec1b7cc973
+status: test
+description: Detects Silence EmpireDNSAgent as described in the Group-IP report
+references:
+    - https://www.group-ib.com/resources/threat-research/silence_2.0.going_global.pdf
+author: Alina Stepchenkova, Group-IB, oscd.community
+date: 2019-11-01
+modified: 2023-04-03
+tags:
+    - attack.execution
+    - attack.t1059.001
+    - attack.command-and-control
+    - attack.t1071.004
+    - attack.t1572
+    - attack.impact
+    - attack.t1529
+    - attack.g0091
+    - attack.s0363
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    empire:
+        # better to randomise the order
+        ScriptBlockText|contains|all:
+            - 'System.Diagnostics.Process'
+            - 'Stop-Computer'
+            - 'Restart-Computer'
+            - 'Exception in execution'
+            - '$cmdargs'
+            - 'Close-Dnscat2Tunnel'
+    dnscat:
+        # better to randomise the order
+        ScriptBlockText|contains|all:
+            - 'set type=$LookupType`nserver'
+            - '$Command | nslookup 2>&1 | Out-String'
+            - 'New-RandomDNSField'
+            - '[Convert]::ToString($SYNOptions, 16)'
+            - '$Session.Dead = $True'
+            - '$Session["Driver"] -eq'
+    condition: empire and dnscat
+falsepositives:
+    - Unknown
+level: critical
+---
+title: Clearing Windows Console History
+id: bde47d4b-9987-405c-94c7-b080410e8ea7
+status: test
+description: Identifies when a user attempts to clear console history. An adversary may clear the command history of a compromised account to conceal the actions undertaken during an intrusion.
+references:
+    - https://web.archive.org/web/20240425035922/https://stefanos.cloud/kb/how-to-clear-the-powershell-command-history/
+    - https://www.shellhacks.com/clear-history-powershell/
+    - https://community.sophos.com/sophos-labs/b/blog/posts/powershell-command-history-forensics
+author: Austin Songer @austinsonger
+date: 2021-11-25
+modified: 2022-12-25
+tags:
+    - attack.stealth
+    - attack.t1070
+    - attack.t1070.003
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection1:
+        ScriptBlockText|contains: Clear-History
+    selection2a:
+        ScriptBlockText|contains:
+            - Remove-Item
+            - rm
+    selection2b:
+        ScriptBlockText|contains:
+            - ConsoleHost_history.txt
+            - (Get-PSReadlineOption).HistorySavePath
+    condition: selection1 or selection2a and selection2b
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_clearing_windows_console_history/info.yml
+---
+title: Powershell Install a DLL in System Directory
+id: 63bf8794-9917-45bc-88dd-e1b5abc0ecfd
+status: test
+description: Uses PowerShell to install/copy a file into a system directory such as "System32" or "SysWOW64"
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1556.002/T1556.002.md#atomic-test-1---install-and-register-password-filter-dll
+author: frack113, Nasreddine Bencherchali (Nextron Systems)
+date: 2021-12-27
+modified: 2024-01-22
+tags:
+    - attack.persistence
+    - attack.credential-access
+    - attack.defense-impairment
+    - attack.t1556.002
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|re: '(Copy-Item|cpi) .{2,128} -Destination .{1,32}\\Windows\\(System32|SysWOW64)'
+    condition: selection
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_copy_item_system_directory/info.yml
+---
+title: Create Volume Shadow Copy with Powershell
+id: afd12fed-b0ec-45c9-a13d-aa86625dac81
+status: test
+description: Adversaries may attempt to access or create a copy of the Active Directory domain database in order to steal credential information
+references:
+    - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-wmiobject?view=powershell-5.1&viewFallbackFrom=powershell-7
+author: frack113
+date: 2022-01-12
+tags:
+    - attack.credential-access
+    - attack.t1003.003
+    - attack.ds0005
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains|all:
+            - Win32_ShadowCopy
+            - ').Create('
+            - ClientAccessible
+    condition: selection
+falsepositives:
+    - Legitimate PowerShell scripts
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_create_volume_shadow_copy/info.yml
+---
+title: Disable Powershell Command History
+id: 602f5669-6927-4688-84db-0d4b7afb2150
+status: test
+description: Detects scripts or commands that disabled the Powershell command history by removing psreadline module
+references:
+    - https://twitter.com/DissectMalware/status/1062879286749773824
+author: Ali Alwashali
+date: 2022-08-21
+tags:
+    - attack.stealth
+    - attack.t1070.003
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains|all:
+            - Remove-Module
+            - psreadline
+    condition: selection
+falsepositives:
+    - Legitimate script that disables the command history
+level: high
+---
+title: Disable-WindowsOptionalFeature Command PowerShell
+id: 99c4658d-2c5e-4d87-828d-7c066ca537c3
+status: test
+description: |
+    Detect built in PowerShell cmdlet Disable-WindowsOptionalFeature, Deployment Image Servicing and Management tool.
+    Similar to DISM.exe, this cmdlet is used to enumerate, install, uninstall, configure, and update features and packages in Windows images
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/5b67c9b141fa3918017f8fa44f2f88f0b1ecb9e1/atomics/T1562.001/T1562.001.md
+    - https://learn.microsoft.com/en-us/powershell/module/dism/disable-windowsoptionalfeature?view=windowsserver2022-ps
+author: frack113
+date: 2022-09-10
+tags:
+    - attack.defense-impairment
+    - attack.t1685
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_cmd:
+        ScriptBlockText|contains|all:
+            - 'Disable-WindowsOptionalFeature'
+            - '-Online'
+            - '-FeatureName'
+    selection_feature:
+        # Add any important windows features
+        ScriptBlockText|contains:
+            - 'Windows-Defender-Gui'
+            - 'Windows-Defender-Features'
+            - 'Windows-Defender'
+            - 'Windows-Defender-ApplicationGuard'
+            # - 'Containers-DisposableClientVM' # Windows Sandbox
+    condition: all of selection*
+falsepositives:
+    - Unknown
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_disable_windows_optional_feature/info.yml
+---
+title: DSInternals Suspicious PowerShell Cmdlets - ScriptBlock
+id: 846c7a87-8e14-4569-9d49-ecfd4276a01c
+related:
+    - id: 43d91656-a9b2-4541-b7e2-6a9bd3a13f4e
+      type: similar
+status: test
+description: |
+    Detects execution and usage of the DSInternals PowerShell module. Which can be used to perform what might be considered as suspicious activity such as dumping DPAPI backup keys or manipulating NTDS.DIT files.
+    The DSInternals PowerShell Module exposes several internal features of Active Directory and Azure Active Directory. These include FIDO2 and NGC key auditing, offline ntds.dit file manipulation, password auditing, DC recovery from IFM backups and password hash calculation.
+references:
+    - https://github.com/MichaelGrafnetter/DSInternals/blob/39ee8a69bbdc1cfd12c9afdd7513b4788c4895d4/Src/DSInternals.PowerShell/DSInternals.psd1
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2024-06-26
+tags:
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains:
+            - 'Add-ADDBSidHistory'
+            - 'Add-ADNgcKey'
+            - 'Add-ADReplNgcKey'
+            - 'ConvertFrom-ADManagedPasswordBlob'
+            - 'ConvertFrom-GPPrefPassword'
+            - 'ConvertFrom-ManagedPasswordBlob'
+            - 'ConvertFrom-UnattendXmlPassword'
+            - 'ConvertFrom-UnicodePassword'
+            - 'ConvertTo-AADHash'
+            - 'ConvertTo-GPPrefPassword'
+            - 'ConvertTo-KerberosKey'
+            - 'ConvertTo-LMHash'
+            - 'ConvertTo-MsoPasswordHash'
+            - 'ConvertTo-NTHash'
+            - 'ConvertTo-OrgIdHash'
+            - 'ConvertTo-UnicodePassword'
+            - 'Disable-ADDBAccount'
+            - 'Enable-ADDBAccount'
+            - 'Get-ADDBAccount'
+            - 'Get-ADDBBackupKey'
+            - 'Get-ADDBDomainController'
+            - 'Get-ADDBGroupManagedServiceAccount'
+            - 'Get-ADDBKdsRootKey'
+            - 'Get-ADDBSchemaAttribute'
+            - 'Get-ADDBServiceAccount'
+            - 'Get-ADDefaultPasswordPolicy'
+            - 'Get-ADKeyCredential' # Covers 'Get-ADKeyCredentialLink'
+            - 'Get-ADPasswordPolicy'
+            - 'Get-ADReplAccount'
+            - 'Get-ADReplBackupKey'
+            - 'Get-ADReplicationAccount'
+            - 'Get-ADSIAccount'
+            - 'Get-AzureADUserEx'
+            - 'Get-BootKey'
+            - 'Get-KeyCredential'
+            - 'Get-LsaBackupKey'
+            - 'Get-LsaPolicy' # Covers 'Get-LsaPolicyInformation'
+            - 'Get-SamPasswordPolicy'
+            - 'Get-SysKey'
+            - 'Get-SystemKey'
+            - 'New-ADDBRestoreFromMediaScript'
+            - 'New-ADKeyCredential' # Covers 'New-ADKeyCredentialLink'
+            - 'New-ADNgcKey'
+            - 'New-NTHashSet'
+            - 'Remove-ADDBObject'
+            - 'Save-DPAPIBlob'
+            - 'Set-ADAccountPasswordHash'
+            - 'Set-ADDBAccountPassword' # Covers 'Set-ADDBAccountPasswordHash'
+            - 'Set-ADDBBootKey'
+            - 'Set-ADDBDomainController'
+            - 'Set-ADDBPrimaryGroup'
+            - 'Set-ADDBSysKey'
+            - 'Set-AzureADUserEx'
+            - 'Set-LsaPolicy' # Covers 'Set-LSAPolicyInformation'
+            - 'Set-SamAccountPasswordHash'
+            - 'Set-WinUserPasswordHash'
+            - 'Test-ADDBPasswordQuality'
+            - 'Test-ADPasswordQuality'
+            - 'Test-ADReplPasswordQuality'
+            - 'Test-PasswordQuality'
+            - 'Unlock-ADDBAccount'
+            - 'Write-ADNgcKey'
+            - 'Write-ADReplNgcKey'
+    condition: selection
+falsepositives:
+    - Legitimate usage of DSInternals for administration or audit purpose.
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_dsinternals_cmdlets/info.yml
+---
+title: Disable of ETW Trace - Powershell
+id: 115fdba9-f017-42e6-84cf-d5573bf2ddf8
+related:
+    - id: a238b5d0-ce2d-4414-a676-7a531b3d13d6
+      type: derived
+status: test
+description: Detects usage of powershell cmdlets to disable or remove ETW trace sessions
+references:
+    - https://medium.com/palantir/tampering-with-windows-event-tracing-background-offense-and-defense-4be7ac62ac63
+author: Nasreddine Bencherchali (Nextron Systems)
+date: 2022-06-28
+modified: 2026-11-28
+tags:
+    - attack.stealth
+    - attack.defense-impairment
+    - attack.t1070
+    - attack.t1685
+    - car.2016-04-002
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_pwsh_remove:   # Autologger provider removal
+        ScriptBlockText|contains: 'Remove-EtwTraceProvider '
+    selection_pwsh_set_hex:   # Provider “Enable” property modification (hex form)
+        ScriptBlockText|contains|all:
+            - 'Set-EtwTraceProvider '
+            - '0x11'
+    selection_pwsh_set_dec:   # Provider “Enable” property modification (decimal form, equivalent to 0x11)
+        - ScriptBlockText|contains|all:
+              - 'Set-EtwTraceProvider '
+              - ' 17'
+        - ScriptBlockText|contains|all:
+              - 'Set-EtwTraceProvider '
+              - "'17'"
+        - ScriptBlockText|contains|all:
+              - 'Set-EtwTraceProvider '
+              - '"17"'
+    condition: 1 of selection_*
+falsepositives:
+    - Unknown
+level: high
+---
+title: HackTool - Rubeus Execution - ScriptBlock
+id: 3245cd30-e015-40ff-a31d-5cadd5f377ec
+related:
+    - id: 7ec2c172-dceb-4c10-92c9-87c1881b7e18
+      type: similar
+status: test
+description: Detects the execution of the hacktool Rubeus using specific command line flags
+references:
+    - https://blog.harmj0y.net/redteaming/from-kekeo-to-rubeus
+    - https://m0chan.github.io/2019/07/31/How-To-Attack-Kerberos-101.html
+    - https://github.com/GhostPack/Rubeus
+author: Christian Burkard (Nextron Systems), Florian Roth (Nextron Systems)
+date: 2023-04-27
+tags:
+    - attack.credential-access
+    - attack.t1003
+    - attack.t1558.003
+    - attack.lateral-movement
+    - attack.t1550.003
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains:
+            - 'asreproast '
+            - 'dump /service:krbtgt '
+            - 'dump /luid:0x'
+            - 'kerberoast '
+            - 'createnetonly /program:'
+            - 'ptt /ticket:'
+            - '/impersonateuser:'
+            - 'renew /ticket:'
+            - 'asktgt /user:'
+            - 'harvest /interval:'
+            - 's4u /user:'
+            - 's4u /ticket:'
+            - 'hash /password:'
+            - 'golden /aes256:'
+            - 'silver /user:'
+    condition: selection
+falsepositives:
+    - Unlikely
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_hktl_rubeus/info.yml
+---
+title: HackTool - WinPwn Execution - ScriptBlock
+id: 851fd622-b675-4d26-b803-14bc7baa517a
+related:
+    - id: d557dc06-62e8-4468-a8e8-7984124908ce
+      type: similar
+status: test
+description: |
+    Detects scriptblock text keywords indicative of potential usge of the tool WinPwn. A tool for Windows and Active Directory reconnaissance and exploitation.
+author: Swachchhanda Shrawan Poudel
+date: 2023-12-04
+references:
+    - https://github.com/S3cur3Th1sSh1t/WinPwn
+    - https://www.publicnow.com/view/EB87DB49C654D9B63995FAD4C9DE3D3CC4F6C3ED?1671634841
+    - https://web.archive.org/web/20250117201210/https://reconshell.com/winpwn-tool-for-internal-windows-pentesting-and-ad-security/
+    - https://github.com/redcanaryco/atomic-red-team/blob/4d6c4e8e23d465af7a2388620cfe3f8c76e16cf0/atomics/T1082/T1082.md
+    - https://grep.app/search?q=winpwn&filter[repo][0]=redcanaryco/atomic-red-team
+tags:
+    - attack.credential-access
+    - attack.discovery
+    - attack.execution
+    - attack.privilege-escalation
+    - attack.t1046
+    - attack.t1082
+    - attack.t1106
+    - attack.t1518
+    - attack.t1548.002
+    - attack.t1552.001
+    - attack.t1555
+    - attack.t1555.003
+logsource:
+    category: ps_script
+    product: windows
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection:
+        ScriptBlockText|contains:
+            - 'Offline_Winpwn'
+            - 'WinPwn '
+            - 'WinPwn.exe'
+            - 'WinPwn.ps1'
+    condition: selection
+falsepositives:
+    - As the script block is a blob of text. False positive may occur with scripts that contain the keyword as a reference or simply use it for detection.
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_hktl_winpwn/info.yml
+---
+title: Powershell DNSExfiltration
+id: d59d7842-9a21-4bc6-ba98-64bfe0091355
+status: test
+description: DNSExfiltrator allows for transferring (exfiltrate) a file over a DNS request covert channel
+references:
+    - https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1048/T1048.md#atomic-test-3---dnsexfiltration-doh
+    - https://github.com/Arno0x/DNSExfiltrator
+author: frack113
+date: 2022-01-07
+tags:
+    - attack.exfiltration
+    - attack.t1048
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_cmdlet:
+        - ScriptBlockText|contains: 'Invoke-DNSExfiltrator'
+        - ScriptBlockText|contains|all:
+              - ' -i '
+              - ' -d '
+              - ' -p '
+              - ' -doh '
+              - ' -t '
+    condition: selection_cmdlet
+falsepositives:
+    - Legitimate script
+level: high
+regression_tests_path: regression_data/rules/windows/powershell/powershell_script/posh_ps_invoke_dnsexfiltration/info.yml
+---
+title: Invoke-Obfuscation CLIP+ Launcher - PowerShell
+id: 73e67340-0d25-11eb-adc1-0242ac120002
+status: test
+description: Detects Obfuscated use of Clip.exe to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 26)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-13
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: 'cmd.{0,5}(?:/c|/r).+clip(?:\.exe)?.{0,4}&&.+clipboard]::\(\s\\"\{\d\}.+-f.+"'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Obfuscated IEX Invocation - PowerShell
+id: 1b9dc62e-6e9e-42a3-8990-94d7a10007f7
+status: test
+description: Detects all variations of obfuscated powershell IEX invocation code generated by Invoke-Obfuscation framework from the following code block \u2014
+references:
+    - https://github.com/danielbohannon/Invoke-Obfuscation/blob/f20e7f843edd0a3a7716736e9eddfa423395dd26/Out-ObfuscatedStringCommand.ps1#L873-L888
+author: 'Daniel Bohannon (@Mandiant/@FireEye), oscd.community'
+date: 2019-11-08
+modified: 2022-12-31
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_iex:
+        - ScriptBlockText|re: '\$PSHome\[\s*\d{1,3}\s*\]\s*\+\s*\$PSHome\['
+        - ScriptBlockText|re: '\$ShellId\[\s*\d{1,3}\s*\]\s*\+\s*\$ShellId\['
+        - ScriptBlockText|re: '\$env:Public\[\s*\d{1,3}\s*\]\s*\+\s*\$env:Public\['
+        - ScriptBlockText|re: '\$env:ComSpec\[(\s*\d{1,3}\s*,){2}'
+        - ScriptBlockText|re: '\*mdr\*\W\s*\)\.Name'
+        - ScriptBlockText|re: '\$VerbosePreference\.ToString\('
+    condition: selection_iex
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation STDIN+ Launcher - Powershell
+id: 779c8c12-0eb1-11eb-adc1-0242ac120002
+status: test
+description: Detects Obfuscated use of stdin to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 25)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: 'cmd.{0,5}(?:/c|/r).+powershell.+(?:\$?\{?input\}?|noexit).+"'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR+ Launcher - PowerShell
+id: 0adfbc14-0ed1-11eb-adc1-0242ac120002
+status: test
+description: Detects Obfuscated use of Environment Variables to execute PowerShell
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task 24)
+author: Jonathan Cheong, oscd.community
+date: 2020-10-15
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: 'cmd.{0,5}(?:/c|/r)(?:\s|)"set\s[a-zA-Z]{3,6}.*(?:\{\d\}){1,}\\"\s+?-f(?:.*\)){1,}.*"'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Stdin - Powershell
+id: 86b896ba-ffa1-4fea-83e3-ee28a4c915c7
+status: test
+description: Detects Obfuscated Powershell via Stdin in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task28)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-12
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: '(?i)(set).*&&\s?set.*(environment|invoke|\$\{?input).*&&.*"'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Clip - Powershell
+id: db92dd33-a3ad-49cf-8c2c-608c3e30ace0
+status: test
+description: Detects Obfuscated Powershell via use Clip.exe in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009  # (Task29)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-09
+modified: 2024-04-15
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: '(?i)echo.*clip.*&&.*(Clipboard|i`?n`?v`?o`?k`?e`?)'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use MSHTA - PowerShell
+id: e55a5195-4724-480e-a77e-3ebe64bd3759
+status: test
+description: Detects Obfuscated Powershell via use MSHTA in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task31)
+author: Nikita Nazarov, oscd.community
+date: 2020-10-08
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|contains|all:
+            - 'set'
+            - '&&'
+            - 'mshta'
+            - 'vbscript:createobject'
+            - '.run'
+            - '(window.close)'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation Via Use Rundll32 - PowerShell
+id: a5a30a6e-75ca-4233-8b8c-42e0f2037d3b
+status: test
+description: Detects Obfuscated Powershell via use Rundll32 in Scripts
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009
+author: Nikita Nazarov, oscd.community
+date: 2019-10-08
+modified: 2022-11-29
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|contains|all:
+            - '&&'
+            - 'rundll32'
+            - 'shell32.dll'
+            - 'shellexec_rundll'
+        ScriptBlockText|contains:
+            - 'value'
+            - 'invoke'
+            - 'comspec'
+            - 'iex'
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high
+---
+title: Invoke-Obfuscation VAR++ LAUNCHER OBFUSCATION - PowerShell
+id: e54f5149-6ba3-49cf-b153-070d24679126
+status: test
+description: Detects Obfuscated Powershell via VAR++ LAUNCHER
+references:
+    - https://github.com/SigmaHQ/sigma/issues/1009 # (Task27)
+author: Timur Zinniatullin, oscd.community
+date: 2020-10-13
+modified: 2024-04-05
+tags:
+    - attack.stealth
+    - attack.t1027
+    - attack.execution
+    - attack.t1059.001
+logsource:
+    product: windows
+    category: ps_script
+    definition: 'Requirements: Script Block Logging must be enabled'
+detection:
+    selection_4104:
+        ScriptBlockText|re: '(?i)&&set.*(\{\d\}){2,}\\"\s+?-f.*&&.*cmd.*/c' # FPs with |\/r
+    condition: selection_4104
+falsepositives:
+    - Unknown
+level: high

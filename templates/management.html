@@ -26,6 +26,7 @@
         <div class="mgmt-nav-group-label">Rule &amp; Detection Management</div>
         <a href="/management/exclusions" class="mgmt-nav-item {% if active_tab == 'exclusions' %}selected{% endif %}">Findings Exclusion Rules</a>
         <a href="/management/yara-sigma" class="mgmt-nav-item {% if active_tab == 'yara-sigma' %}selected{% endif %}">YARA &amp; Sigma Rules</a>
+        <a href="/management/iocs" class="mgmt-nav-item {% if active_tab == 'iocs' %}selected{% endif %}">IOC Threat-Intel Feeds</a>
         <a href="/management/baselines" class="mgmt-nav-item {% if active_tab == 'baselines' %}selected{% endif %}">Baseline / Golden-Image Whitelisting</a>
 
         <div class="mgmt-nav-group-label">AI &amp; Agent Orchestration</div>
@@ -122,37 +123,147 @@
         </div>
 
         {% elif active_tab == 'yara-sigma' %}
+        <div class="panel" id="mgmt-yara-packs-panel">
+            <div class="panel-header">
+                <div class="panel-title">On-Disk YARA Rule Packs (<code>tools/yara_rules/</code>)</div>
+                <div class="flex gap-2">
+                    <button class="btn btn-outline btn-sm" onclick="openYaraUploadModal('pack')">Upload YARA Pack (.yar / .zip)</button>
+                </div>
+            </div>
+            <p class="panel-meta">Pre-compiled offline rule packs (such as YARA-Forge Core). Uploading a new <code>.yar</code> or <code>.zip</code> validates compilation with <code>includes=False</code> and hot-reloads immediately without restarting the server.</p>
+            <table class="mgmt-table" id="yara-packs-table">
+                <thead><tr><th>Pack Filename</th><th>Rules</th><th>Size</th><th>Last Updated</th><th></th></tr></thead>
+                <tbody id="yara-packs-table-body"></tbody>
+            </table>
+            <div class="empty-state" id="yara-packs-empty" style="display:none;">No on-disk YARA packs found.</div>
+        </div>
+
         <div class="panel" id="mgmt-yara-panel">
             <div class="panel-header">
-                <div class="panel-title">YARA Rules</div>
-                <button class="btn btn-primary" onclick="openYaraDrawer()">+ Add YARA Rule</button>
+                <div class="panel-title">Custom YARA Rules (Database)</div>
+                <div class="flex gap-2">
+                    <button class="btn btn-outline" onclick="openYaraUploadModal('db')">Upload .yar to DB</button>
+                    <button class="btn btn-primary" onclick="openYaraDrawer()">+ Write YARA Rule</button>
+                </div>
             </div>
-            <p class="panel-meta">Executed against every raw evidence file during the File Analysis pass. A match becomes a finding on the dashboard.</p>
+            <p class="panel-meta">Executed alongside on-disk packs against every raw evidence file during File Analysis.</p>
             <table class="mgmt-table" id="yara-table">
                 <thead><tr><th>Name</th><th>Created by</th><th>Status</th><th>Active</th><th></th></tr></thead>
                 <tbody id="yara-table-body"></tbody>
             </table>
-            <div class="empty-state" id="yara-empty" style="display:none;">No YARA rules yet.</div>
+            <div class="empty-state" id="yara-empty" style="display:none;">No custom DB YARA rules yet.</div>
         </div>
 
         <div class="panel" id="mgmt-sigma-panel">
             <div class="panel-header">
-                <div class="panel-title">Sigma Rules</div>
-                <button class="btn btn-primary" onclick="openSigmaDrawer()">+ Add Sigma Rule</button>
+                <div class="panel-title">Sigma Detection Rules</div>
+                <div class="flex gap-2" style="flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="loadBundledSigmaPack()">Load Bundled SigmaHQ Pack</button>
+                    <button class="btn btn-outline" onclick="openSigmaUploadModal()">Upload Sigma (.yml / .zip)</button>
+                    <button class="btn btn-primary" onclick="openSigmaDrawer()">+ Write Sigma Rule</button>
+                </div>
             </div>
-            <p class="panel-meta form-hint">Active rules execute for real against every event the EVTX/Sysmon Correlator extracts (<code>core/sigma_engine.py</code>). Supports named detection blocks, <code>|contains</code>/<code>|startswith</code>/<code>|endswith</code>/<code>|re</code> modifiers, value-list OR, and <code>and</code>/<code>or</code>/<code>not</code>/<code>1 of x*</code>/<code>all of x*</code> conditions -- not aggregation functions (<code>count()</code>, <code>near</code>, timeframes) or field-to-field comparisons.</p>
+            <p class="panel-meta form-hint">Active rules execute deterministically against EVTX/Sysmon events (<code>core/sigma_engine.py</code>). Supports uploading single/multi-doc <code>.yml</code> files or <code>.zip</code> packs, or writing rules manually.</p>
             <table class="mgmt-table" id="sigma-table">
                 <thead><tr><th>Name</th><th>Created by</th><th>Active</th><th></th></tr></thead>
                 <tbody id="sigma-table-body"></tbody>
             </table>
-            <div class="empty-state" id="sigma-empty" style="display:none;">No Sigma rules yet.</div>
+            <div class="empty-state" id="sigma-empty" style="display:none;">No Sigma rules loaded yet. Click "Load Bundled SigmaHQ Pack" or upload/write rules.</div>
+        </div>
+
+        {% elif active_tab == 'iocs' %}
+        <div class="panel" id="mgmt-iocs-controls-panel">
+            <div class="panel-header">
+                <div class="panel-title">IOC Threat-Intel Feed Management</div>
+                <div class="flex gap-2" style="flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="loadBundledIocPack()">Load Bundled abuse.ch / Threat-Intel Pack</button>
+                    <a href="/api/iocs/export?format=stix" class="btn btn-outline btn-sm">Export STIX 2.1</a>
+                    <a href="/api/iocs/export?format=csv" class="btn btn-outline btn-sm">Export CSV</a>
+                    <button class="btn btn-danger btn-sm" onclick="clearAllMgmtIocs()">Clear All</button>
+                </div>
+            </div>
+            <p class="panel-meta">Add individual IOCs manually or upload threat-intel feeds (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1 bundles) to keep your air-gapped server up to date.</p>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); margin-top: var(--sp-3);">
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:700; margin-bottom:0.6rem;">Add IOC Manually</div>
+                    <div class="form-group">
+                        <label class="form-label">Indicator value (Hash / IP / Domain / Path)</label>
+                        <input type="text" id="mgmt-ioc-value" class="form-input mono" placeholder="e.g. 198.51.100.42 or evil.example or SHA-256">
+                    </div>
+                    <div class="flex gap-2">
+                        <div class="form-group" style="flex:1;">
+                            <label class="form-label">Type</label>
+                            <select id="mgmt-ioc-type" class="form-select">
+                                <option value="">Auto-detect</option>
+                                <option value="file_hash">File Hash</option>
+                                <option value="ip">IP Address</option>
+                                <option value="domain">Domain</option>
+                                <option value="filepath">File Path</option>
+                                <option value="registry_key">Registry Key</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="flex:1;">
+                            <label class="form-label">TLP</label>
+                            <select id="mgmt-ioc-tlp" class="form-select">
+                                <option value="amber">TLP:AMBER</option>
+                                <option value="red">TLP:RED</option>
+                                <option value="green">TLP:GREEN</option>
+                                <option value="clear">TLP:CLEAR</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Notes / Campaign</label>
+                        <input type="text" id="mgmt-ioc-notes" class="form-input" placeholder="Source, malware family, ticket #...">
+                    </div>
+                    <button class="btn btn-primary btn-sm" onclick="submitManualMgmtIoc()">+ Add IOC</button>
+                </div>
+
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:700; margin-bottom:0.6rem;">Upload IOC Feed File</div>
+                    <div class="form-group">
+                        <label class="form-label">Feed file (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1)</label>
+                        <input type="file" id="mgmt-ioc-file" class="form-input" accept=".csv,.txt,.json">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Default TLP</label>
+                        <select id="mgmt-ioc-upload-tlp" class="form-select">
+                            <option value="amber">TLP:AMBER</option>
+                            <option value="clear">TLP:CLEAR</option>
+                            <option value="green">TLP:GREEN</option>
+                            <option value="red">TLP:RED</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Default source note</label>
+                        <input type="text" id="mgmt-ioc-upload-notes" class="form-input" placeholder="e.g. Monthly offline TI sync">
+                    </div>
+                    <button class="btn btn-primary btn-sm" onclick="submitUploadMgmtIocs()">Upload &amp; Import Feed</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel" id="mgmt-iocs-list-panel">
+            <div class="panel-header">
+                <div class="panel-title">Stored IOCs (<span id="mgmt-iocs-count">0</span>)</div>
+                <input type="text" id="mgmt-iocs-search" class="form-input" style="max-width: 280px;" placeholder="Search IOCs..." oninput="renderMgmtIocsTable()">
+            </div>
+            <table class="mgmt-table" id="mgmt-iocs-table">
+                <thead><tr><th>Type</th><th>Value</th><th>TLP</th><th>Notes</th><th>Added By</th><th></th></tr></thead>
+                <tbody id="mgmt-iocs-table-body"></tbody>
+            </table>
+            <div class="empty-state" id="mgmt-iocs-empty" style="display:none;">No IOCs stored yet. Add manually, upload a feed, or click "Load Bundled abuse.ch / Threat-Intel Pack".</div>
         </div>
 
         {% elif active_tab == 'baselines' %}
         <div class="panel" id="mgmt-baselines-panel">
             <div class="panel-header">
                 <div class="panel-title">Baseline / Golden-Image Whitelisting</div>
-                <button class="btn btn-primary" onclick="openBaselineImportModal()">+ Import Hash List</button>
+                <div class="flex gap-2">
+                    <button class="btn btn-outline" onclick="openBaselineUploadModal()">Upload Hash File (.txt / .csv)</button>
+                    <button class="btn btn-primary" onclick="openBaselineImportModal()">+ Paste Hash List</button>
+                </div>
             </div>
             <p class="panel-meta">Bulk-imports a known-good file hash list (e.g. from a clean golden image) as "mark as excluded" file-hash exclusion rules, so known-good binaries stop cluttering triage.</p>
             <table class="mgmt-table" id="baselines-table">
@@ -465,6 +576,73 @@
         <div class="confirm-actions">
             <button class="btn btn-outline" onclick="closeSweepPreviewModal()">Cancel</button>
             <button class="btn btn-danger" onclick="executeSweepSelected()">Delete Selected</button>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== UPLOAD YARA PACK MODAL ===================== -->
+<div class="modal-overlay" id="yara-upload-modal-overlay" onclick="if(event.target===this) closeYaraUploadModal()">
+    <div class="modal-box">
+        <div class="modal-title">Upload YARA Rules / Pack</div>
+        <p class="modal-copy">Upload a <code>.yar</code>, <code>.yara</code>, or <code>.zip</code> archive of YARA rules. Every rule is compiled with <code>includes=False</code> before saving and hot-reloaded immediately.</p>
+        <div class="form-group">
+            <label class="form-label">Destination</label>
+            <select id="yara-upload-target" class="form-select">
+                <option value="pack">On-Disk Rule Pack (tools/yara_rules/ -- recommended for large packs like YARA-Forge)</option>
+                <option value="db">Custom Database Rules (manageable individually in UI)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label class="form-label">YARA file or ZIP pack</label>
+            <input type="file" id="yara-upload-file" class="form-input" accept=".yar,.yara,.zip">
+        </div>
+        <div id="yara-upload-status" class="form-hint"></div>
+        <div class="confirm-actions">
+            <button class="btn btn-outline" onclick="closeYaraUploadModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitYaraUpload()">Validate &amp; Upload</button>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== UPLOAD SIGMA RULES MODAL ===================== -->
+<div class="modal-overlay" id="sigma-upload-modal-overlay" onclick="if(event.target===this) closeSigmaUploadModal()">
+    <div class="modal-box">
+        <div class="modal-title">Upload Sigma Detection Rules</div>
+        <p class="modal-copy">Upload a single <code>.yml</code>/<code>.yaml</code>, a multi-document YAML pack, or a <code>.zip</code> archive of Sigma rules. Incompatible rules are skipped safely.</p>
+        <div class="form-group">
+            <label class="form-label">Sigma file or ZIP pack</label>
+            <input type="file" id="sigma-upload-file" class="form-input" accept=".yml,.yaml,.zip">
+        </div>
+        <div class="form-group">
+            <label style="display:flex; align-items:center; gap:0.45rem; font-size:0.85rem; cursor:pointer;">
+                <input type="checkbox" id="sigma-upload-overwrite">
+                Overwrite existing rules with the same title
+            </label>
+        </div>
+        <div id="sigma-upload-status" class="form-hint"></div>
+        <div class="confirm-actions">
+            <button class="btn btn-outline" onclick="closeSigmaUploadModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitSigmaUpload()">Validate &amp; Import</button>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== UPLOAD BASELINE HASH FILE MODAL ===================== -->
+<div class="modal-overlay" id="baseline-upload-modal-overlay" onclick="if(event.target===this) closeBaselineUploadModal()">
+    <div class="modal-box">
+        <div class="modal-title">Upload Baseline Hash File (.txt / .csv)</div>
+        <p class="modal-copy">Upload a golden-image hash list or <code>hash_manifest.csv</code>. Valid MD5, SHA-1, and SHA-256 hashes are automatically extracted and deduplicated.</p>
+        <div class="form-group">
+            <label class="form-label">Hash file (.txt or .csv)</label>
+            <input type="file" id="baseline-upload-file" class="form-input" accept=".txt,.csv">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Reason / Baseline label</label>
+            <input type="text" id="baseline-upload-reason" class="form-input" value="Golden-image baseline file upload">
+        </div>
+        <div class="confirm-actions">
+            <button class="btn btn-outline" onclick="closeBaselineUploadModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="submitBaselineFileUpload()">Upload &amp; Import</button>
         </div>
     </div>
 </div>

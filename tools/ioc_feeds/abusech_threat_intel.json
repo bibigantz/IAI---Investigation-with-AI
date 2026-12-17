@@ -1,0 +1,1967 @@
+{
+  "pack_name": "abuse.ch Curated Threat Intelligence Pack",
+  "updated_at": "2026-12-17T13:46:15.263264+00:00",
+  "count": 245,
+  "iocs": [
+    {
+      "ioc_type": "ip",
+      "value": "162.243.103.246",
+      "tlp": "amber",
+      "notes": "abuse.ch Feodo Tracker C2 (Emotet, port 8080)",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "50.16.16.211",
+      "tlp": "amber",
+      "notes": "abuse.ch Feodo Tracker C2 (QakBot, port 443)",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "34.204.119.63",
+      "tlp": "amber",
+      "notes": "abuse.ch Feodo Tracker C2 (QakBot, port 443)",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "178.62.3.223",
+      "tlp": "amber",
+      "notes": "abuse.ch Feodo Tracker C2 (QakBot, port 443)",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "27.133.154.218",
+      "tlp": "amber",
+      "notes": "abuse.ch Feodo Tracker C2 (QakBot, port 443)",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "162-19-214-220.eyeohost.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "9800540.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "aav3.dyndns.tv",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "amoamosss.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "amoamoxxx.org",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "annoyingfiler.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "app.cumpar-auto-orice-tip.ro",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "app.rtpdgox.info",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "apslline.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "arcsystem.rodopibg.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "arthurmaes.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "assets.gziraq.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "asurastrike.de",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "aureanet.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastcsw.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastcv.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastop.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastpst.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastpy.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastsf.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastsp.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastwp.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avastxo.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "avisojudicial.org",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "azqewrtynuytcdrxrszaesxcdtfvbgu.shop",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "bafybeihxqop3q2g3f6dd6ermzqn3xg7jbtz762papo5eye2nermqothtie.ipfs.nftstorage.link",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "blaconmachine.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "bradescu.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "bulletenergyllc.homes",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "by.haory.cn",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cache.ussc.org",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "campingkaymakis.ath.forthnet.gr",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cashewzenith.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cdn.glitch.global",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cg.nvatrx.site",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cldup.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "coach.028csc.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "conn.masjesu.zip",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "cryptolabstudio.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "datarey.com.br",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "data.yhydl.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "dcdsecurity.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "desquer.ens.uabc.mx",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "dhcp-232-249-59-5.metro86.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "di-nai.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "d.kma.kz",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "dl.natgo.cn",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "dow.andylab.cn",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "download.innovare.no",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "download.yourfileinfo.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ebaltrahal.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "elanc.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ergrtgrtgwrgrgrgrgwregergerg.cloud",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "erhonics.cc",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "fish.hackbiji.cc",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "furymetin2.3x.ro",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "gdent.bg",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "gdstatus.7m.pl",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "gdx.o7lab.me",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "givesc.link",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "gouged-out.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "hacked.urbox.lol",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "hfs.t1linux.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "hnjgdl.geps.glodon.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "illuminazioneproduzione.it",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "jeffmorales.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "joscramp.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "k2ygoods.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "kanavurchristianmatrimony.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "laracat.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "larsvanderwal.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "loopback.axelvasquez.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "metacarpusget.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "microsoftcomdefenderupdate.vercel.app",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "monastery.mlnk.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "moneylandry.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ms-email-recoveryid.line.pm",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "net.igxhost.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "normanhoffman.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "nunta.8z.ro",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "odoo.kseibitools.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "onemk3.teracomm.mk",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "oys0ro.static.otenet.gr",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "paonancs.cn",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "pid.fly160.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ppp077069099253.access.hol.gr",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "proxy.siteterbaru.xyz",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "rdl.raysysacc.ir",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "reshenie.info",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "rl.a4on.tv",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ronaldlitt.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ruterk.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "samson.hr",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "se.maina-vira.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "seocompanypensacola.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ser.nrovn.xyz",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "server.eye-network.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "sfa.com.ar",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "sftp.wddidgo.site",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "shopping-nice.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "soportegira.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "specificsecurity.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "static.242.130.55.162.clients.your-server.de",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "systemupdate-microsoft.top",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "technoweb.homeip.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "the-server.duckdns.org",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "tjrivbgnjkdigghhkkl.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "topsoft.info",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "triujbnkrjtuigtjgivg.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "trixsmpp.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ttykok.320.io",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "twizt.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "vapecracked.7m.pl",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "verideposu.net",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "vps-5fc33f45.vps.ovh.ca",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "web.johnmccrea.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "ws.elanc.ru",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "www.bclick.com.br",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "www.beiletoys.com",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "domain",
+      "value": "www.draconian.co.za",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware domain",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "100.42.189.107",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.100.235",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.102.4",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.106.255",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.109.14",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.11.231",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.128.101",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.13.132",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.133.193",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.14.55",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.146.126",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.147.71",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.15.199",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.2.196",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.2.31",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.240.15",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.241.104",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.245.166",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.246.158",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.248.94",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.251.190",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.255.188",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.2.64",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.5.50",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.60.104",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.60.141",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.64.146",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.64.52",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.67.141",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.69.62",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.71.139",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.71.155",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.72.152",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.76.228",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.76.248",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.77.11",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.78.180",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.7.87",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.78.74",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.79.129",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.98.13",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.108.99.125",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.126.102",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.164.117",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.202.6",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.207.68",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.232.107",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.234.144",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.234.248",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.109.236.192",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.126.11.168",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.161.231.223",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.16.183.6",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.17.49.194",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.19.254.10",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.21.253.88",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.3.154.218",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.34.82.183",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.51.148.159",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.51.196.193",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.51.60.203",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.58.214.125",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.58.83.134",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.59.0.126",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.67.196.101",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.67.225.52",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.68.57.247",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.68.58.161",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.68.58.84",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.68.59.233",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "101.69.67.100",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.0.4.86",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.182.208.177",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.182.212.206",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.189.183.198",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.212.241.73",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.216.34.194",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.216.34.48",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.216.69.112",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.218.172.134",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.221.44.55",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.221.44.84",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.221.45.170",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.221.45.242",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.22.216.28",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.22.217.148",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.22.221.99",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.22.246.10",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.36.229.155",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "102.68.17.99",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.101.81.142",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.103.213.252",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.104.45.122",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.104.58.163",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.106.0.20",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.111.210.6",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.1.157.126",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.118.45.13",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.127.186.236",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.130.147.211",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.131.60.178",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.133.58.204",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.137.36.6",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.138.137.12",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.138.139.134",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.139.255.3",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.140.19.195",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.143.195.161",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.146.233.159",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.147.119.30",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.149.87.69",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.151.157.81",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.151.46.134",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.156.200.253",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.15.62.113",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.161.230.107",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.161.230.57",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.162.59.218",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.164.200.170",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    },
+    {
+      "ioc_type": "ip",
+      "value": "103.16.75.50",
+      "tlp": "amber",
+      "notes": "DigitalSide Threat-Intel active malware IP",
+      "source": "abuse.ch",
+      "updated_at": "2026-12-17T13:46:15.263264+00:00"
+    }
+  ]
+}

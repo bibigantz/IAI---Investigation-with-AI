@@ -3008,8 +3008,10 @@ document.addEventListener("DOMContentLoaded", () => {
         refreshPendingUsersBadge();
     }
     if (document.getElementById("exclusions-table-body")) fetchExclusions();
+    if (document.getElementById("yara-packs-table-body")) fetchYaraPacks();
     if (document.getElementById("yara-table-body")) fetchYaraRules();
     if (document.getElementById("sigma-table-body")) fetchSigmaRules();
+    if (document.getElementById("mgmt-iocs-table-body")) fetchMgmtIocs();
     if (document.getElementById("baselines-table-body")) fetchBaselineHashes();
     if (document.getElementById("llm-provider-label")) fetchLlmConfig();
     if (document.getElementById("retention-summary-cards")) { fetchRetentionSummary(); fetchRetentionPolicies(); }
@@ -4478,4 +4480,285 @@ async function uploadHostInvestigationZip() {
     } finally {
         if (btn) btn.disabled = false;
     }
+}
+
+// ==========================================
+// HIGH-FREQUENCY THREAT-INTEL PACK UPLOADS (YARA, SIGMA, BASELINE, IOCs)
+// ==========================================
+
+async function fetchYaraPacks() {
+    const body = document.getElementById("yara-packs-table-body");
+    const empty = document.getElementById("yara-packs-empty");
+    if (!body) return;
+    try {
+        const res = await fetch("/api/management/yara-packs");
+        if (!res.ok) return;
+        const data = await res.json();
+        const packs = data.packs || [];
+        body.innerHTML = "";
+        if (empty) empty.style.display = packs.length === 0 ? "block" : "none";
+        packs.forEach(p => {
+            const tr = document.createElement("tr");
+            const tdName = document.createElement("td"); tdName.className = "mono"; tdName.textContent = p.filename; tr.appendChild(tdName);
+            const tdCnt = document.createElement("td"); tdCnt.textContent = String(p.rule_count || 0); tr.appendChild(tdCnt);
+            const tdSize = document.createElement("td"); tdSize.textContent = humanBytes(p.size_bytes || 0); tr.appendChild(tdSize);
+            const tdUpd = document.createElement("td"); tdUpd.textContent = (p.updated_at || "").slice(0, 19).replace("T", " "); tr.appendChild(tdUpd);
+            const tdAct = document.createElement("td");
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn btn-ghost btn-sm";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", async () => {
+                const ok = await showConfirm(`Delete YARA pack ${p.filename}?`, { title: "Delete YARA Pack", confirmLabel: "Delete", tone: "danger" });
+                if (!ok) return;
+                const r = await fetch(`/api/management/yara-packs/${encodeURIComponent(p.filename)}`, { method: "DELETE" });
+                const d = await r.json();
+                if (!r.ok || !d.success) showToast(d.error || "Delete failed.", "error");
+                else showToast(`Deleted ${p.filename}.`, "success");
+                fetchYaraPacks();
+            });
+            tdAct.appendChild(delBtn);
+            tr.appendChild(tdAct);
+            body.appendChild(tr);
+        });
+    } catch (e) {
+        console.error("Fetch YARA packs error:", e);
+    }
+}
+
+function openYaraUploadModal(target) {
+    const sel = document.getElementById("yara-upload-target");
+    if (sel && target) sel.value = target;
+    const inp = document.getElementById("yara-upload-file");
+    if (inp) inp.value = "";
+    const st = document.getElementById("yara-upload-status");
+    if (st) st.textContent = "";
+    document.getElementById("yara-upload-modal-overlay").classList.add("open");
+}
+function closeYaraUploadModal() {
+    document.getElementById("yara-upload-modal-overlay").classList.remove("open");
+}
+async function submitYaraUpload() {
+    const inp = document.getElementById("yara-upload-file");
+    const target = (document.getElementById("yara-upload-target") || {}).value || "pack";
+    const st = document.getElementById("yara-upload-status");
+    if (!inp || !inp.files || !inp.files.length) { showToast("Select a .yar, .yara, or .zip file.", "warning"); return; }
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    fd.append("target", target);
+    if (st) st.textContent = "Validating and compiling YARA rules...";
+    try {
+        const res = await fetch("/api/management/yara-rules/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            const msg = data.error || "YARA upload failed.";
+            if (st) st.textContent = msg;
+            showToast(msg, "error");
+            return;
+        }
+        showToast(`Uploaded ${(data.saved || []).length} YARA file(s) and hot-reloaded engine.`, "success");
+        closeYaraUploadModal();
+        fetchYaraPacks();
+        fetchYaraRules();
+    } catch (e) {
+        showToast("YARA upload request failed.", "error");
+    }
+}
+
+function openSigmaUploadModal() {
+    const inp = document.getElementById("sigma-upload-file");
+    if (inp) inp.value = "";
+    const st = document.getElementById("sigma-upload-status");
+    if (st) st.textContent = "";
+    document.getElementById("sigma-upload-modal-overlay").classList.add("open");
+}
+function closeSigmaUploadModal() {
+    document.getElementById("sigma-upload-modal-overlay").classList.remove("open");
+}
+async function submitSigmaUpload() {
+    const inp = document.getElementById("sigma-upload-file");
+    const overwrite = !!(document.getElementById("sigma-upload-overwrite") || {}).checked;
+    const st = document.getElementById("sigma-upload-status");
+    if (!inp || !inp.files || !inp.files.length) { showToast("Select a .yml, .yaml, or .zip file.", "warning"); return; }
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    fd.append("overwrite", overwrite ? "true" : "false");
+    if (st) st.textContent = "Validating and importing Sigma rules...";
+    try {
+        const res = await fetch("/api/management/sigma-rules/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            showToast(data.error || "Sigma upload failed.", "error");
+            if (st) st.textContent = data.error || "Sigma upload failed.";
+            return;
+        }
+        showToast(`Sigma import: ${data.imported} added, ${data.updated} updated, ${data.skipped} skipped.`, "success");
+        closeSigmaUploadModal();
+        fetchSigmaRules();
+    } catch (e) {
+        showToast("Sigma upload request failed.", "error");
+    }
+}
+
+async function loadBundledSigmaPack() {
+    try {
+        showToast("Loading bundled SigmaHQ Windows/Sysmon pack...", "info");
+        const res = await fetch("/api/management/sigma-rules/load-bundled", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.success) { showToast(data.error || "Failed to load SigmaHQ pack.", "error"); return; }
+        showToast(`SigmaHQ Pack loaded: ${data.imported} added, ${data.skipped} already present.`, "success");
+        fetchSigmaRules();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+function openBaselineUploadModal() {
+    const inp = document.getElementById("baseline-upload-file");
+    if (inp) inp.value = "";
+    document.getElementById("baseline-upload-modal-overlay").classList.add("open");
+}
+function closeBaselineUploadModal() {
+    document.getElementById("baseline-upload-modal-overlay").classList.remove("open");
+}
+async function submitBaselineFileUpload() {
+    const inp = document.getElementById("baseline-upload-file");
+    const reason = (document.getElementById("baseline-upload-reason") || {}).value || "Golden-image baseline upload";
+    if (!inp || !inp.files || !inp.files.length) { showToast("Select a .txt or .csv hash file.", "warning"); return; }
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    fd.append("description_reason", reason);
+    try {
+        const res = await fetch("/api/management/exclusions/upload-baseline", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.success) { showToast(data.error || "Baseline upload failed.", "error"); return; }
+        showToast(`Imported ${data.created_count} baseline hash(es) (${data.skipped_count} duplicates skipped).`, "success");
+        closeBaselineUploadModal();
+        fetchBaselineHashes();
+    } catch (e) {
+        showToast("Baseline upload request failed.", "error");
+    }
+}
+
+let mgmtIocsCache = [];
+
+async function fetchMgmtIocs() {
+    const body = document.getElementById("mgmt-iocs-table-body");
+    if (!body) return;
+    try {
+        const res = await fetch("/api/iocs");
+        if (!res.ok) return;
+        const data = await res.json();
+        mgmtIocsCache = data.iocs || [];
+        renderMgmtIocsTable();
+    } catch (e) {
+        console.error("Fetch management IOCs error:", e);
+    }
+}
+
+function renderMgmtIocsTable() {
+    const body = document.getElementById("mgmt-iocs-table-body");
+    const empty = document.getElementById("mgmt-iocs-empty");
+    const countEl = document.getElementById("mgmt-iocs-count");
+    if (!body) return;
+    const q = ((document.getElementById("mgmt-iocs-search") || {}).value || "").trim().toLowerCase();
+    const filtered = q
+        ? mgmtIocsCache.filter(i => `${i.ioc_type} ${i.value} ${i.notes || ""} ${i.tlp}`.toLowerCase().includes(q))
+        : mgmtIocsCache;
+    if (countEl) countEl.textContent = String(filtered.length);
+    body.innerHTML = "";
+    if (empty) empty.style.display = filtered.length === 0 ? "block" : "none";
+    filtered.slice(0, 300).forEach(ioc => {
+        const tr = document.createElement("tr");
+        const tdType = document.createElement("td"); tdType.textContent = ioc.ioc_type; tr.appendChild(tdType);
+        const tdVal = document.createElement("td"); tdVal.className = "mono"; tdVal.textContent = ioc.value; tr.appendChild(tdVal);
+        const tdTlp = document.createElement("td"); tdTlp.textContent = (ioc.tlp || "amber").toUpperCase(); tr.appendChild(tdTlp);
+        const tdNotes = document.createElement("td"); tdNotes.textContent = ioc.notes || ""; tr.appendChild(tdNotes);
+        const tdBy = document.createElement("td"); tdBy.textContent = ioc.added_by || ""; tr.appendChild(tdBy);
+        const tdAct = document.createElement("td");
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-ghost btn-sm";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+            const r = await fetch(`/api/iocs/${encodeURIComponent(ioc.ioc_id)}`, { method: "DELETE" });
+            if (r.ok) fetchMgmtIocs();
+        });
+        tdAct.appendChild(delBtn);
+        tr.appendChild(tdAct);
+        body.appendChild(tr);
+    });
+}
+
+async function submitManualMgmtIoc() {
+    const valEl = document.getElementById("mgmt-ioc-value");
+    const typeEl = document.getElementById("mgmt-ioc-type");
+    const tlpEl = document.getElementById("mgmt-ioc-tlp");
+    const notesEl = document.getElementById("mgmt-ioc-notes");
+    const value = (valEl ? valEl.value : "").trim();
+    if (!value) { showToast("Enter an IOC value.", "warning"); return; }
+    try {
+        const res = await fetch("/api/management/iocs/manual", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                value,
+                ioc_type: typeEl ? typeEl.value : "",
+                tlp: tlpEl ? tlpEl.value : "amber",
+                notes: notesEl ? notesEl.value.trim() : "",
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) { showToast(data.error || "Could not add IOC.", "error"); return; }
+        showToast("IOC added to threat-intel library.", "success");
+        if (valEl) valEl.value = "";
+        if (notesEl) notesEl.value = "";
+        fetchMgmtIocs();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+async function submitUploadMgmtIocs() {
+    const inp = document.getElementById("mgmt-ioc-file");
+    const tlp = (document.getElementById("mgmt-ioc-upload-tlp") || {}).value || "amber";
+    const notes = (document.getElementById("mgmt-ioc-upload-notes") || {}).value || "";
+    if (!inp || !inp.files || !inp.files.length) { showToast("Select a .csv, .txt, or .json IOC feed file.", "warning"); return; }
+    const fd = new FormData();
+    fd.append("file", inp.files[0]);
+    fd.append("tlp", tlp);
+    fd.append("notes", notes);
+    try {
+        const res = await fetch("/api/management/iocs/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.success) { showToast(data.error || "IOC upload failed.", "error"); return; }
+        showToast(`Imported ${data.imported} IOC(s) (${data.skipped} duplicates skipped).`, "success");
+        inp.value = "";
+        fetchMgmtIocs();
+    } catch (e) {
+        showToast("IOC upload request failed.", "error");
+    }
+}
+
+async function loadBundledIocPack() {
+    try {
+        showToast("Loading bundled abuse.ch / Threat-Intel IOC pack...", "info");
+        const res = await fetch("/api/management/iocs/load-bundled", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.success) { showToast(data.error || "Failed to load IOC pack.", "error"); return; }
+        showToast(`Threat-Intel Pack loaded: ${data.imported} added, ${data.skipped} already present.`, "success");
+        fetchMgmtIocs();
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+async function clearAllMgmtIocs() {
+    const ok = await showConfirm("Delete ALL stored IOCs from the local library?", {
+        title: "Clear IOC Library", confirmLabel: "Clear All", tone: "danger"
+    });
+    if (!ok) return;
+    const res = await fetch("/api/management/iocs/clear", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok || !data.success) { showToast(data.error || "Failed to clear IOCs.", "error"); return; }
+    showToast(`Cleared ${data.deleted} IOC(s).`, "warning");
+    fetchMgmtIocs();
 }

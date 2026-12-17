@@ -290,6 +290,49 @@ def run_api_and_security_qa(data_dir: str):
     r_pdf = client.get("/api/sop/pdf")
     assert r_pdf.status_code == 200 and r_pdf.data.startswith(b"%PDF-")
 
+    print("[QA-9] Testing High-Frequency Pack Uploads (YARA, Sigma, Baseline Hashes, IOCs) & Bundled Packs...")
+    assert client.get("/management/iocs").status_code == 200
+
+    # YARA pack upload (compile check + hot reload)
+    yar_src = b'rule qa_test_rule { strings: $a = "QA_MARKER" condition: $a }\n'
+    r_yu = client.post(
+        "/api/management/yara-rules/upload",
+        data={"file": (io.BytesIO(yar_src), "qa_custom.yar"), "target": "pack"},
+        headers=hdrs,
+        content_type="multipart/form-data",
+    )
+    assert r_yu.status_code == 200 and "qa_custom.yar" in r_yu.get_json()["saved"]
+    packs = client.get("/api/management/yara-packs").get_json()["packs"]
+    assert any(p["filename"] == "qa_custom.yar" for p in packs)
+    assert client.delete("/api/management/yara-packs/qa_custom.yar", headers=hdrs).status_code == 200
+
+    # SigmaHQ bundled pack + file upload
+    r_sb = client.post("/api/management/sigma-rules/load-bundled", headers=hdrs)
+    assert r_sb.status_code == 200 and r_sb.get_json()["imported"] >= 100
+
+    # Baseline hash file upload (.csv)
+    csv_hashes = b"file,sha256\nsample.exe," + (b"a" * 64) + b"\n"
+    r_bu = client.post(
+        "/api/management/exclusions/upload-baseline",
+        data={"file": (io.BytesIO(csv_hashes), "baseline.csv"), "description_reason": "QA baseline"},
+        headers=hdrs,
+        content_type="multipart/form-data",
+    )
+    assert r_bu.status_code == 200 and r_bu.get_json()["created_count"] == 1
+
+    # IOC manual add + bundled abuse.ch/DigitalSide pack + file upload
+    r_im = client.post("/api/management/iocs/manual", json={"value": "203.0.113.99", "tlp": "red", "notes": "QA manual"}, headers=hdrs)
+    assert r_im.status_code == 200
+    r_ib = client.post("/api/management/iocs/load-bundled", headers=hdrs)
+    assert r_ib.status_code == 200 and r_ib.get_json()["imported"] >= 200
+    r_iu = client.post(
+        "/api/management/iocs/upload",
+        data={"file": (io.BytesIO(b"evil-qa-domain.example\n"), "feed.txt"), "tlp": "amber"},
+        headers=hdrs,
+        content_type="multipart/form-data",
+    )
+    assert r_iu.status_code == 200 and r_iu.get_json()["imported"] == 1
+
     print("[+] All API & Security QA assertions PASSED!")
 
 
@@ -364,7 +407,7 @@ def run_playwright_browser_qa(data_dir: str):
 
             for route in ["/", "/topology", "/agents", "/findings", "/iocs", "/help", "/sop",
                           "/management/overview", "/management/logs", "/management/access",
-                          "/management/exclusions", "/management/yara-sigma",
+                          "/management/exclusions", "/management/yara-sigma", "/management/iocs",
                           "/management/baselines", "/management/llm", "/management/retention"]:
                 resp = page.goto(f"http://127.0.0.1:{port}{route}", wait_until="load")
                 assert resp.status == 200, f"Route {route} returned {resp.status}"

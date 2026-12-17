@@ -1,25 +1,32 @@
 import asyncio
+import csv
 import ctypes
+import io
 import ipaddress
+import json
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import tempfile
 import threading
 import time
+import uuid
+import zipfile
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from flask import render_template, jsonify, request, redirect, Response, send_file
 from werkzeug.security import generate_password_hash
+from werkzeug.utils import secure_filename
 
 from bridge.hitl_bridge import bridge
-from core import exclusion_engine, yara_engine, retention, sigma_engine
+from core import exclusion_engine, yara_engine, retention, sigma_engine, finding_utils
 from web.auth import current_user
 from db.database import get_session, get_project_root, DB_PATH
 from db.models import (
     ExclusionRule, User, LlmProviderConfig, YaraRule, SigmaRule, RetentionPolicy,
-    AuditLogEntry, EnrichmentJob,
+    AuditLogEntry, EnrichmentJob, LocalIOC,
 )
 
 MANAGEMENT_TABS = [
@@ -28,6 +35,7 @@ MANAGEMENT_TABS = [
     "access",
     "exclusions",
     "yara-sigma",
+    "iocs",
     "baselines",
     "llm",
     "retention",
@@ -421,6 +429,62 @@ def register_management_routes(app):
         bridge.log_event("MANAGEMENT", f"Baseline import: {len(created)} hash exclusion rules created by {current_user()['username']}", level="WARN")
         return jsonify({"success": True, "created_count": len(created)})
 
+    @app.route("/api/management/exclusions/upload-baseline", methods=["POST"])
+    def upload_baseline_hashes_file():
+        """Upload a .txt or .csv golden-image hash file (e.g. hash_manifest.csv)
+        and bulk-create deduplicated file_hash exclusion rules."""
+        if "file" not in request.files:
+            return jsonify({"success": False, "error": "No file uploaded"}), 400
+        up = request.files["file"]
+        fname = (up.filename or "").lower()
+        if not fname.endswith((".txt", ".csv")):
+            return jsonify({"success": False, "error": "Only .txt or .csv hash files are supported"}), 400
+        raw = up.read(20 * 1024 * 1024)
+        text = raw.decode("utf-8", errors="replace")
+        reason = (request.form.get("description_reason") or f"Baseline upload ({secure_filename(up.filename or 'hashes')})").strip()
+
+        hash_re = re.compile(r"\b(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32})\b")
+        found = set()
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            for m in hash_re.findall(s):
+                found.add(m.lower())
+
+        if not found:
+            return jsonify({"success": False, "error": "No valid MD5, SHA-1, or SHA-256 hashes found in file"}), 400
+
+        now = datetime.now(timezone.utc).isoformat()
+        actor = current_user()["username"]
+        created = 0
+        skipped = 0
+        with get_session() as session:
+            existing = {
+                r.pattern_value.strip().lower()
+                for r in session.query(ExclusionRule).filter(ExclusionRule.rule_type == "file_hash").all()
+            }
+            for h in sorted(found):
+                if h in existing:
+                    skipped += 1
+                    continue
+                session.add(ExclusionRule(
+                    rule_id=exclusion_engine.new_rule_id(),
+                    rule_type="file_hash",
+                    pattern_value=h,
+                    pattern_mode="exact",
+                    matching_action="mark_excluded",
+                    description_reason=reason,
+                    created_by=actor,
+                    created_at=now,
+                    is_active=True,
+                ))
+                existing.add(h)
+                created += 1
+        exclusion_engine.invalidate()
+        bridge.log_event("MANAGEMENT", f"Baseline file upload: {created} hashes added ({skipped} duplicates skipped) by {actor}", level="WARN")
+        return jsonify({"success": True, "created_count": created, "skipped_count": skipped})
+
     # ==========================================================================
     # LLM PROVIDER CONFIG
     # ==========================================================================
@@ -584,6 +648,134 @@ def register_management_routes(app):
         yara_engine.invalidate()
         return jsonify({"success": True})
 
+    def _yara_packs_dir():
+        d = os.path.join(PROJECT_ROOT, "tools", "yara_rules")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def _invalidate_all_yara():
+        yara_engine.invalidate()
+        try:
+            from agents.file_analysis import yara_scanner
+            yara_scanner.invalidate_dir_cache()
+        except Exception:
+            pass
+
+    @app.route("/api/management/yara-packs", methods=["GET"])
+    def list_yara_packs():
+        packs_dir = _yara_packs_dir()
+        packs = []
+        for entry in sorted(os.listdir(packs_dir)):
+            if not entry.lower().endswith((".yar", ".yara")):
+                continue
+            full = os.path.join(packs_dir, entry)
+            if not os.path.isfile(full) or os.path.islink(full):
+                continue
+            st = os.stat(full)
+            try:
+                txt = open(full, "r", encoding="utf-8", errors="ignore").read()
+                rule_cnt = len(re.findall(r"^\s*rule\s+[A-Za-z0-9_]+", txt, re.M))
+            except OSError:
+                rule_cnt = 0
+            packs.append({
+                "filename": entry,
+                "size_bytes": st.st_size,
+                "rule_count": rule_cnt,
+                "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            })
+        return jsonify({"packs": packs})
+
+    @app.route("/api/management/yara-packs/<filename>", methods=["DELETE"])
+    def delete_yara_pack(filename):
+        safe = secure_filename(filename or "")
+        if not safe or safe != filename or not safe.lower().endswith((".yar", ".yara")):
+            return jsonify({"success": False, "error": "Invalid pack filename"}), 400
+        full = os.path.join(_yara_packs_dir(), safe)
+        if not os.path.isfile(full):
+            return jsonify({"success": False, "error": "YARA pack not found"}), 404
+        os.remove(full)
+        _invalidate_all_yara()
+        bridge.log_event("MANAGEMENT", f"YARA pack '{safe}' deleted by {current_user()['username']}", level="WARN")
+        return jsonify({"success": True})
+
+    @app.route("/api/management/yara-rules/upload", methods=["POST"])
+    def upload_yara_rules():
+        """Upload a .yar/.yara file or .zip of YARA files into tools/yara_rules/
+        (target='pack', default) or into the DB yara_rules table (target='db')."""
+        if "file" not in request.files:
+            return jsonify({"success": False, "error": "No file uploaded"}), 400
+        up = request.files["file"]
+        orig = (up.filename or "").strip()
+        target = (request.form.get("target") or "pack").strip().lower()
+        if not orig.lower().endswith((".yar", ".yara", ".zip")):
+            return jsonify({"success": False, "error": "Only .yar, .yara, or .zip files are supported"}), 400
+
+        raw = up.read(50 * 1024 * 1024)
+        items = []  # list of (safe_name, rule_text)
+        if orig.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                    total_bytes = 0
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        if not info.filename.lower().endswith((".yar", ".yara")):
+                            continue
+                        if ".." in info.filename or info.filename.startswith(("/", "\\")):
+                            return jsonify({"success": False, "error": "Unsafe path in ZIP archive"}), 400
+                        with zf.open(info, "r") as fh:
+                            chunk = fh.read(30 * 1024 * 1024 + 1)
+                        total_bytes += len(chunk)
+                        if total_bytes > 50 * 1024 * 1024:
+                            return jsonify({"success": False, "error": "ZIP exceeds 50 MB YARA limit"}), 400
+                        safe_name = secure_filename(os.path.basename(info.filename))
+                        if safe_name:
+                            items.append((safe_name, chunk.decode("utf-8", errors="replace")))
+            except zipfile.BadZipFile:
+                return jsonify({"success": False, "error": "Invalid ZIP archive"}), 400
+        else:
+            safe_name = secure_filename(orig)
+            if not safe_name:
+                return jsonify({"success": False, "error": "Invalid filename"}), 400
+            items.append((safe_name, raw.decode("utf-8", errors="replace")))
+
+        if not items:
+            return jsonify({"success": False, "error": "No .yar/.yara files found in upload"}), 400
+
+        import yara as _yara_mod
+        externals = {"filename": "", "filepath": "", "extension": "", "filetype": ""}
+        saved = []
+        errors = []
+        actor = current_user()["username"]
+        now = datetime.now(timezone.utc).isoformat()
+        packs_dir = _yara_packs_dir()
+
+        for safe_name, text in items:
+            try:
+                _yara_mod.compile(source=text, externals=externals, includes=False)
+            except Exception as e:
+                errors.append(f"{safe_name}: {e}")
+                continue
+            if target == "db":
+                rule_id = "yara-" + os.urandom(8).hex()
+                with get_session() as session:
+                    session.add(YaraRule(
+                        rule_id=rule_id, name=os.path.splitext(safe_name)[0],
+                        rule_text=text, is_active=True, created_by=actor, created_at=now,
+                    ))
+                saved.append(safe_name)
+            else:
+                out_path = os.path.join(packs_dir, safe_name)
+                with open(out_path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                saved.append(safe_name)
+
+        if not saved:
+            return jsonify({"success": False, "error": "All uploaded YARA files failed compilation.", "errors": errors}), 400
+        _invalidate_all_yara()
+        bridge.log_event("MANAGEMENT", f"Uploaded {len(saved)} YARA file(s) ({target}) by {actor}", level="INFO")
+        return jsonify({"success": True, "saved": saved, "errors": errors})
+
     # ==========================================================================
     # SIGMA RULES
     # ==========================================================================
@@ -667,6 +859,278 @@ def register_management_routes(app):
         if result.get("error"):
             return jsonify({"success": False, "error": result["error"]}), 400
         return jsonify({"success": True, "matches": result["matches"]})
+
+    def _import_sigma_yaml_documents(yaml_blobs, actor: str, overwrite: bool = False):
+        import yaml as _yaml
+        imported = 0
+        updated = 0
+        skipped = 0
+        errors = []
+        now = datetime.now(timezone.utc).isoformat()
+
+        with get_session() as session:
+            existing_by_name = {r.name: r for r in session.query(SigmaRule).all()}
+            for label, raw_text in yaml_blobs:
+                try:
+                    docs = list(_yaml.safe_load_all(raw_text))
+                except Exception as e:
+                    errors.append(f"{label}: invalid YAML ({e})")
+                    continue
+                for idx, doc in enumerate(docs):
+                    if not isinstance(doc, dict) or not isinstance(doc.get("detection"), dict):
+                        continue
+                    title = str(doc.get("title") or f"{label}_{idx}").strip()
+                    try:
+                        cr = sigma_engine.CompiledSigmaRule(
+                            rule_id=str(doc.get("id") or title),
+                            name=title,
+                            detection=doc["detection"],
+                        )
+                        if cr._condition_ast is None:
+                            errors.append(f"{title}: unsupported Sigma condition")
+                            continue
+                    except Exception as e:
+                        errors.append(f"{title}: {e}")
+                        continue
+                    serialized = _yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+                    if title in existing_by_name:
+                        if overwrite:
+                            existing_by_name[title].rule_yaml = serialized
+                            updated += 1
+                        else:
+                            skipped += 1
+                        continue
+                    row = SigmaRule(
+                        rule_id="sigma-" + os.urandom(8).hex(),
+                        name=title,
+                        rule_yaml=serialized,
+                        is_active=True,
+                        created_by=actor,
+                        created_at=now,
+                    )
+                    session.add(row)
+                    existing_by_name[title] = row
+                    imported += 1
+
+        sigma_engine.invalidate()
+        return {"imported": imported, "updated": updated, "skipped": skipped, "errors": errors[:20]}
+
+    @app.route("/api/management/sigma-rules/upload", methods=["POST"])
+    def upload_sigma_rules():
+        """Upload a .yml/.yaml Sigma rule (single or multi-doc) or a .zip pack of Sigma rules."""
+        if "file" not in request.files:
+            return jsonify({"success": False, "error": "No file uploaded"}), 400
+        up = request.files["file"]
+        orig = (up.filename or "").strip()
+        overwrite = (request.form.get("overwrite") or "false").lower() in ("1", "true", "yes", "on")
+        if not orig.lower().endswith((".yml", ".yaml", ".zip")):
+            return jsonify({"success": False, "error": "Only .yml, .yaml, or .zip files are supported"}), 400
+
+        raw = up.read(25 * 1024 * 1024)
+        blobs = []
+        if orig.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                    total = 0
+                    for info in zf.infolist():
+                        if info.is_dir() or not info.filename.lower().endswith((".yml", ".yaml")):
+                            continue
+                        if ".." in info.filename or info.filename.startswith(("/", "\\")):
+                            return jsonify({"success": False, "error": "Unsafe path in ZIP archive"}), 400
+                        with zf.open(info, "r") as fh:
+                            data = fh.read(2 * 1024 * 1024)
+                        total += len(data)
+                        if total > 25 * 1024 * 1024:
+                            return jsonify({"success": False, "error": "ZIP exceeds 25 MB Sigma limit"}), 400
+                        blobs.append((os.path.basename(info.filename), data.decode("utf-8", errors="replace")))
+            except zipfile.BadZipFile:
+                return jsonify({"success": False, "error": "Invalid ZIP archive"}), 400
+        else:
+            blobs.append((orig, raw.decode("utf-8", errors="replace")))
+
+        if not blobs:
+            return jsonify({"success": False, "error": "No .yml/.yaml rules found in upload"}), 400
+
+        actor = current_user()["username"]
+        stats = _import_sigma_yaml_documents(blobs, actor, overwrite=overwrite)
+        bridge.log_event("MANAGEMENT", f"Sigma upload by {actor}: {stats['imported']} imported, {stats['updated']} updated, {stats['skipped']} skipped", level="INFO")
+        return jsonify({"success": True, **stats})
+
+    @app.route("/api/management/sigma-rules/load-bundled", methods=["POST"])
+    def load_bundled_sigma_pack():
+        """One-click load of the bundled SigmaHQ Windows/Sysmon High/Critical pack."""
+        bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(PROJECT_ROOT, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
+            os.path.join(bundle_root, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
+            os.path.join(repo_root, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
+        ]
+        pack_path = next((p for p in candidates if os.path.isfile(p)), None)
+        if not pack_path:
+            return jsonify({"success": False, "error": "Bundled SigmaHQ pack not found."}), 404
+        text = open(pack_path, "r", encoding="utf-8", errors="replace").read()
+        actor = current_user()["username"]
+        stats = _import_sigma_yaml_documents([(os.path.basename(pack_path), text)], actor, overwrite=False)
+        bridge.log_event("MANAGEMENT", f"Loaded bundled SigmaHQ pack by {actor}: {stats['imported']} imported, {stats['skipped']} skipped", level="INFO")
+        return jsonify({"success": True, **stats})
+
+    # ==========================================================================
+    # IOC THREAT-INTEL FEEDS (Manual Add + File Upload + Bundled abuse.ch Pack)
+    # ==========================================================================
+
+    def _bulk_insert_iocs(records, actor: str):
+        now = datetime.now(timezone.utc).isoformat()
+        imported = 0
+        skipped = 0
+        with get_session() as session:
+            existing = {
+                (r.ioc_type.lower(), r.value.strip().lower())
+                for r in session.query(LocalIOC).all()
+            }
+            for rec in records:
+                val = str(rec.get("value") or "").strip()
+                if not val:
+                    continue
+                itype = (rec.get("ioc_type") or finding_utils.classify_ioc_type(val) or "other").strip().lower()
+                tlp = (rec.get("tlp") or "amber").strip().lower()
+                if tlp not in ("white", "clear", "green", "amber", "red"):
+                    tlp = "amber"
+                notes = str(rec.get("notes") or "").strip() or None
+                key = (itype, val.lower())
+                if key in existing:
+                    skipped += 1
+                    continue
+                session.add(LocalIOC(
+                    ioc_id="ioc-" + uuid.uuid4().hex[:16],
+                    ioc_type=itype,
+                    value=val,
+                    source_finding_id=None,
+                    case_staging_dir=None,
+                    tlp=tlp,
+                    added_by=actor,
+                    added_at=now,
+                    notes=notes,
+                ))
+                existing.add(key)
+                imported += 1
+        return {"imported": imported, "skipped": skipped}
+
+    @app.route("/api/management/iocs/manual", methods=["POST"])
+    def management_add_ioc_manual():
+        data = request.get_json(silent=True) or {}
+        value = (data.get("value") or "").strip()
+        if not value:
+            return jsonify({"success": False, "error": "IOC value is required"}), 400
+        stats = _bulk_insert_iocs([{
+            "value": value,
+            "ioc_type": (data.get("ioc_type") or "").strip() or None,
+            "tlp": data.get("tlp") or "amber",
+            "notes": data.get("notes") or "",
+        }], current_user()["username"])
+        if stats["imported"] == 0:
+            return jsonify({"success": False, "error": "This IOC already exists in the library"}), 400
+        return jsonify({"success": True, **stats})
+
+    @app.route("/api/management/iocs/upload", methods=["POST"])
+    def management_upload_iocs():
+        """Upload IOC threat-intel pack (.csv, .txt, .json, or STIX 2.1 bundle)."""
+        if "file" not in request.files:
+            return jsonify({"success": False, "error": "No file uploaded"}), 400
+        up = request.files["file"]
+        orig = (up.filename or "").strip().lower()
+        default_tlp = (request.form.get("tlp") or "amber").strip().lower()
+        default_note = (request.form.get("notes") or f"Imported from {secure_filename(up.filename or 'feed')}").strip()
+        if not orig.endswith((".csv", ".txt", ".json")):
+            return jsonify({"success": False, "error": "Only .csv, .txt, or .json (including STIX 2.1) files are supported"}), 400
+
+        text = up.read(20 * 1024 * 1024).decode("utf-8", errors="replace")
+        records = []
+
+        if orig.endswith(".json"):
+            try:
+                parsed = json.loads(text)
+            except Exception as e:
+                return jsonify({"success": False, "error": f"Invalid JSON: {e}"}), 400
+            if isinstance(parsed, dict) and isinstance(parsed.get("iocs"), list):
+                records = parsed["iocs"]
+            elif isinstance(parsed, dict) and parsed.get("type") == "bundle" and isinstance(parsed.get("objects"), list):
+                # STIX 2.1 bundle extraction
+                pat_re = re.compile(r"=\s*'([^']+)'")
+                for obj in parsed["objects"]:
+                    if isinstance(obj, dict) and obj.get("type") == "indicator":
+                        m = pat_re.search(str(obj.get("pattern") or ""))
+                        if m:
+                            records.append({
+                                "value": m.group(1),
+                                "tlp": default_tlp,
+                                "notes": obj.get("description") or obj.get("name") or default_note,
+                            })
+            elif isinstance(parsed, list):
+                for item in parsed:
+                    if isinstance(item, str):
+                        records.append({"value": item, "tlp": default_tlp, "notes": default_note})
+                    elif isinstance(item, dict) and item.get("value"):
+                        records.append(item)
+        elif orig.endswith(".csv"):
+            lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+            if lines:
+                reader = csv.DictReader(lines)
+                if reader.fieldnames and any(f.lower() in ("value", "ioc", "indicator", "ip", "domain", "sha256", "hash", "dst_ip") for f in reader.fieldnames):
+                    for row in reader:
+                        low = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
+                        val = (low.get("value") or low.get("ioc") or low.get("indicator")
+                               or low.get("sha256") or low.get("hash") or low.get("ip")
+                               or low.get("dst_ip") or low.get("domain") or "")
+                        if val:
+                            records.append({
+                                "value": val,
+                                "ioc_type": low.get("ioc_type") or low.get("type") or None,
+                                "tlp": low.get("tlp") or default_tlp,
+                                "notes": low.get("notes") or low.get("malware") or low.get("description") or default_note,
+                            })
+                else:
+                    for row in csv.reader(lines):
+                        if row and row[0].strip():
+                            records.append({"value": row[0].strip(), "tlp": default_tlp, "notes": default_note})
+        else:
+            for line in text.splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                records.append({"value": s, "tlp": default_tlp, "notes": default_note})
+
+        if not records:
+            return jsonify({"success": False, "error": "No valid IOCs found in uploaded file"}), 400
+        actor = current_user()["username"]
+        stats = _bulk_insert_iocs(records, actor)
+        bridge.log_event("MANAGEMENT", f"IOC pack uploaded by {actor}: {stats['imported']} imported, {stats['skipped']} skipped", level="INFO")
+        return jsonify({"success": True, **stats})
+
+    @app.route("/api/management/iocs/load-bundled", methods=["POST"])
+    def management_load_bundled_iocs():
+        bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(PROJECT_ROOT, "tools", "ioc_feeds", "abusech_threat_intel.json"),
+            os.path.join(bundle_root, "tools", "ioc_feeds", "abusech_threat_intel.json"),
+            os.path.join(repo_root, "tools", "ioc_feeds", "abusech_threat_intel.json"),
+        ]
+        pack_path = next((p for p in candidates if os.path.isfile(p)), None)
+        if not pack_path:
+            return jsonify({"success": False, "error": "Bundled threat-intel IOC pack not found."}), 404
+        payload = json.loads(open(pack_path, "r", encoding="utf-8").read())
+        actor = current_user()["username"]
+        stats = _bulk_insert_iocs(payload.get("iocs") or [], actor)
+        bridge.log_event("MANAGEMENT", f"Loaded bundled abuse.ch/DigitalSide IOC pack by {actor}: {stats['imported']} imported, {stats['skipped']} skipped", level="INFO")
+        return jsonify({"success": True, **stats})
+
+    @app.route("/api/management/iocs/clear", methods=["POST"])
+    def management_clear_iocs():
+        with get_session() as session:
+            deleted = session.query(LocalIOC).delete()
+        bridge.log_event("MANAGEMENT", f"Cleared {deleted} IOC(s) by {current_user()['username']}", level="WARN")
+        return jsonify({"success": True, "deleted": deleted})
 
     # ==========================================================================
     # RETENTION

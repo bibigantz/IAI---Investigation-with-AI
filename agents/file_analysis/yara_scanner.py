@@ -32,12 +32,20 @@ from core.models import FileIntakeRecord
 from core.utils import locate_staging_directory
 from . import file_common as fc
 
+from db.database import get_project_root
+
 AGENT_NAME = "YARA_Signature_Scanner"
 MAX_YARA_FILES = 400
-DEFAULT_RULES_DIR = Path(__file__).resolve().parents[2] / "tools" / "yara_rules"  # used when YARA_RULES_DIR is unset
+DEFAULT_RULES_DIR = Path(get_project_root()) / "tools" / "yara_rules"  # used when YARA_RULES_DIR is unset
 _DIR_RULES_LOCK = threading.Lock()
 _DIR_RULES_CACHE: Dict[str, Tuple[Any, List[str]]] = {}
 _EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": ""}
+
+
+def invalidate_dir_cache() -> None:
+    """Clear compiled on-disk YARA pack cache after an admin uploads/deletes a pack."""
+    with _DIR_RULES_LOCK:
+        _DIR_RULES_CACHE.clear()
 
 
 def _yara_module():
@@ -61,13 +69,13 @@ def _compile_rules_dir(rules_dir: str) -> Tuple[Any, List[str]]:
                 if path.suffix.lower() not in (".yar", ".yara") or not path.is_file():
                     continue
                 try:
-                    yara.compile(filepath=str(path), externals=_EXTERNALS)
+                    yara.compile(filepath=str(path), externals=_EXTERNALS, includes=False)
                     good[f"dir_{len(good)}_{path.stem}"] = str(path)
                 except Exception as e:
                     errors.append(f"{path.name}: {e}")
             if good:
                 try:
-                    compiled = yara.compile(filepaths=good, externals=_EXTERNALS)
+                    compiled = yara.compile(filepaths=good, externals=_EXTERNALS, includes=False)
                 except Exception as e:
                     errors.append(f"combined compile failed: {e}")
         _DIR_RULES_CACHE[rules_dir] = (compiled, errors)
