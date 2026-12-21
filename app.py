@@ -1,5 +1,17 @@
 import os
 import sys
+
+if len(sys.argv) > 1 and sys.argv[1] == "--run-vol3":
+    sys.argv = ["vol"] + sys.argv[2:]
+    from volatility3.cli import main as _vol_main
+    _vol_main()
+    sys.exit(0)
+
+if len(sys.argv) > 1 and sys.argv[1] == "--run-collector":
+    from collectors.collector import main as _collector_main
+    _collector_main(sys.argv[2:])
+    sys.exit(0)
+
 import time
 from datetime import timedelta
 from flask import Flask, jsonify, request
@@ -53,13 +65,15 @@ os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 # every logged-in session.
 _secret_key_path = os.path.join(PROJECT_ROOT, "instance", ".secret_key")
 os.makedirs(os.path.dirname(_secret_key_path), exist_ok=True)
-if not os.path.isfile(_secret_key_path):
-    with open(_secret_key_path, "wb") as f:
+if not os.path.isfile(_secret_key_path) or os.path.getsize(_secret_key_path) < 32:
+    _tmp_secret_path = f"{_secret_key_path}.{os.getpid()}.tmp"
+    with open(_tmp_secret_path, "wb") as f:
         f.write(os.urandom(32))
     try:
-        os.chmod(_secret_key_path, 0o600)
+        os.chmod(_tmp_secret_path, 0o600)
     except OSError:
         pass
+    os.replace(_tmp_secret_path, _secret_key_path)
 with open(_secret_key_path, "rb") as f:
     app.secret_key = f.read()
 

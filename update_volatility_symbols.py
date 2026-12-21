@@ -11,6 +11,7 @@ Volatility 3 reads these .zip packs directly via `-s tools/volatility_symbols --
 for 100% air-gapped memory forensics with zero internet calls.
 """
 import hashlib
+import os
 import urllib.request
 from pathlib import Path
 
@@ -56,16 +57,28 @@ def download_all_symbols():
             expected[parts[1].lstrip("*")] = parts[0].lower()
 
     for pack in PACKS:
+        if pack not in expected:
+            raise RuntimeError(f"SHA-256 checksum missing for {pack} in SHA256SUMS -- refusing unverified download")
         dest = SYM_DIR / pack
-        if dest.is_file() and pack in expected and _sha256_file(dest) == expected[pack]:
+        if dest.is_file() and _sha256_file(dest) == expected[pack]:
             print(f"    [=] {pack} already present and SHA-256 verified ({dest.stat().st_size / (1024*1024):.2f} MB)")
             continue
         print(f"[*] Downloading {pack} ...")
-        _download_file(f"{BASE_URL}/{pack}", dest)
-        actual = _sha256_file(dest)
-        if pack in expected and actual != expected[pack]:
-            raise RuntimeError(f"SHA-256 mismatch for {pack}: expected {expected[pack]}, got {actual}")
-        print(f"    [+] Verified {pack} SHA-256: {actual}")
+        tmp_path = SYM_DIR / f"{pack}.tmp"
+        try:
+            _download_file(f"{BASE_URL}/{pack}", tmp_path)
+            actual = _sha256_file(tmp_path)
+            if actual != expected[pack]:
+                raise RuntimeError(f"SHA-256 mismatch for {pack}: expected {expected[pack]}, got {actual}")
+            os.replace(tmp_path, dest)
+            print(f"    [+] Verified {pack} SHA-256: {actual}")
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise
 
     print(f"[+] All Volatility 3 symbol packs ready in {SYM_DIR}")
 

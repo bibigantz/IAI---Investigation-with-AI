@@ -42,7 +42,7 @@ from xml.etree import ElementTree as ET
 
 from core.base_agent import BaseHITLAgent
 from core.models import BehaviorIndicator, FileIntakeRecord, OfficeDocumentReport
-from core.utils import locate_staging_directory
+from core.utils import locate_staging_directory, safe_xml_fromstring
 from . import file_common as fc
 
 AGENT_NAME = "Office_Macro_Analyzer"
@@ -250,7 +250,7 @@ def _ooxml_checks(path: str, report: OfficeDocumentReport, texts: List[str]) -> 
                         keyword="Suspicious XML DTD/Entity Declaration", technique_id="T1027", severity="High",
                         description=f"OOXML part '{n}' contains <!DOCTYPE or <!ENTITY -- skipped XML parsing (XXE/entity-expansion guard)."))
                     continue
-                root = ET.fromstring(blob)
+                root = safe_xml_fromstring(blob, max_bytes=2_000_000)
             except Exception:
                 continue
             for rel in root.iter(f"{_REL_NS}Relationship"):

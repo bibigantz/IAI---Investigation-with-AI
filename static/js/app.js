@@ -74,11 +74,11 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    const hasLogs = !!document.getElementById("live-terminal-logs");
-    const hasTopology = !!document.getElementById("topology-svg") || !!document.getElementById("topology-canvas");
+    const hasLogs = !!document.getElementById("terminal-stream");
+    const hasTopology = !!document.getElementById("svg-dag") || !!document.getElementById("topology-canvas");
     const hasAgents = !!document.getElementById("agent-sidebar-list");
     const hasFindings = !!document.getElementById("findings-list") || !!document.getElementById("nav-findings-badge");
-    const hasSetup = !!document.getElementById("target-drive-select") || !!document.getElementById("existing-investigations-select");
+    const hasSetup = !!document.getElementById("drive-selector") || !!document.getElementById("existing-sessions-list");
 
     fetchStatus();
     if (hasLogs) fetchLogs();
@@ -89,6 +89,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("host-investigation-zip-panel")) loadCollectorDownloadInfo();
     initCanvasInteraction();
     initFileHints();
+    initLaunchModeTabs();
     initAddFileInput();
     onScopeChange();
 
@@ -139,14 +140,28 @@ function dismissToast(toast) {
     setTimeout(() => toast.remove(), 200);
 }
 
+let confirmCleanupTimer = null;
+
+function isViewerRole() {
+    const meta = document.querySelector('meta[name="current-user-role"]');
+    return (meta ? meta.getAttribute("content") : "") === "viewer";
+}
+
 function showConfirm(message, { title = "Please confirm", confirmLabel = "Confirm", tone = "warning" } = {}) {
     const overlay = document.getElementById("confirm-overlay");
     if (!overlay) return Promise.resolve(window.confirm(message));
+
+    if (confirmCleanupTimer) {
+        clearTimeout(confirmCleanupTimer);
+        confirmCleanupTimer = null;
+    }
 
     return new Promise((resolve) => {
         overlay.innerHTML = "";
         const box = document.createElement("div");
         box.className = "confirm-box";
+        box.setAttribute("role", "dialog");
+        box.setAttribute("aria-modal", "true");
 
         const titleEl = document.createElement("div");
         titleEl.className = "confirm-title";
@@ -168,21 +183,31 @@ function showConfirm(message, { title = "Please confirm", confirmLabel = "Confir
 
         const cancelBtn = document.createElement("button");
         cancelBtn.className = "btn btn-outline";
+        cancelBtn.dataset.confirmCancel = "true";
         cancelBtn.textContent = "Cancel";
 
         const okBtn = document.createElement("button");
         okBtn.className = tone === "danger" ? "btn btn-danger" : "btn btn-warning";
         okBtn.textContent = confirmLabel;
 
+        let settled = false;
+        const onOverlayClick = (e) => { if (e.target === overlay) finish(false); };
+
         const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            overlay.removeEventListener("click", onOverlayClick);
             overlay.classList.remove("open");
-            setTimeout(() => { overlay.innerHTML = ""; }, 180);
+            confirmCleanupTimer = setTimeout(() => {
+                overlay.innerHTML = "";
+                confirmCleanupTimer = null;
+            }, 180);
             resolve(result);
         };
 
         cancelBtn.addEventListener("click", () => finish(false));
         okBtn.addEventListener("click", () => finish(true));
-        overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(false); }, { once: true });
+        overlay.addEventListener("click", onOverlayClick);
 
         actions.appendChild(cancelBtn);
         actions.appendChild(okBtn);
@@ -206,10 +231,71 @@ document.addEventListener("DOMContentLoaded", () => {
             closeUserMenu();
         }
     });
-    document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeUserMenu();
-    });
+    document.addEventListener("keydown", handleGlobalEscape);
 });
+
+function handleGlobalEscape(e) {
+    if (e.key !== "Escape") return;
+
+    // 1. Confirm dialog (highest z-index: 2200)
+    const confirmOverlay = document.getElementById("confirm-overlay");
+    if (confirmOverlay && confirmOverlay.classList.contains("open")) {
+        const cancelBtn = confirmOverlay.querySelector('[data-confirm-cancel="true"]');
+        if (cancelBtn) cancelBtn.click();
+        else confirmOverlay.classList.remove("open");
+        return;
+    }
+
+    // 2. Folder browser dialog (z-index: 2200)
+    const folderOverlay = document.getElementById("folder-browser-overlay");
+    if (folderOverlay && folderOverlay.classList.contains("open")) {
+        closeFolderBrowser();
+        return;
+    }
+
+    // 3. Generic modal overlays (z-index: 2100)
+    const openModals = document.querySelectorAll(".modal-overlay.open");
+    if (openModals.length > 0) {
+        openModals[openModals.length - 1].classList.remove("open");
+        return;
+    }
+
+    // 4. Drawers (z-index: 1000)
+    const findingDrawer = document.getElementById("finding-drawer");
+    if (findingDrawer && findingDrawer.classList.contains("open")) {
+        closeFindingDrawer();
+        return;
+    }
+    const nodeModal = document.getElementById("node-modal");
+    if (nodeModal && nodeModal.classList.contains("open")) {
+        closeModal();
+        return;
+    }
+    const exclusionDrawer = document.getElementById("exclusion-drawer");
+    if (exclusionDrawer && exclusionDrawer.classList.contains("open")) {
+        closeExclusionDrawer();
+        return;
+    }
+    const yaraDrawer = document.getElementById("yara-drawer");
+    if (yaraDrawer && yaraDrawer.classList.contains("open")) {
+        closeYaraDrawer();
+        return;
+    }
+    const sigmaDrawer = document.getElementById("sigma-drawer");
+    if (sigmaDrawer && sigmaDrawer.classList.contains("open")) {
+        closeSigmaDrawer();
+        return;
+    }
+
+    // 5. Maximized topology canvas (z-index: 950)
+    if (isMaximized) {
+        toggleMaximize();
+        return;
+    }
+
+    // 6. Navbar user dropdown
+    closeUserMenu();
+}
 
 function toggleUserMenu(event) {
     event.stopPropagation();
@@ -265,6 +351,7 @@ async function fetchStatus() {
     fetchStatusInFlight = true;
     try {
         const res = await fetch("/api/status");
+        if (!res.ok) return;
         const data = await res.json();
 
         currentState.execution_mode = data.execution_mode;
@@ -370,12 +457,12 @@ function updateCollectionPhaseUI(data) {
     const stoppedControls = document.getElementById("collection-stopped-controls");
     const agentControls = document.getElementById("agent-phase-controls");
     const banner = document.getElementById("collection-status-banner");
-    if (!collectingControls || !stoppedControls || !agentControls || !banner) return; // not on the dashboard
+    if (!banner) return; // not on the dashboard
 
     const status = data.pipeline_status;
-    collectingControls.style.display = status === "COLLECTING" ? "flex" : "none";
-    stoppedControls.style.display = status === "COLLECTION_STOPPED" ? "flex" : "none";
-    agentControls.style.display = (status === "COLLECTING" || status === "COLLECTION_STOPPED") ? "none" : "flex";
+    if (collectingControls) collectingControls.style.display = status === "COLLECTING" ? "flex" : "none";
+    if (stoppedControls) stoppedControls.style.display = status === "COLLECTION_STOPPED" ? "flex" : "none";
+    if (agentControls) agentControls.style.display = (status === "COLLECTING" || status === "COLLECTION_STOPPED") ? "none" : "flex";
 
     if (status === "COLLECTING" || status === "COLLECTION_STOPPED") {
         banner.style.display = "block";
@@ -454,6 +541,44 @@ function initFileHints() {
     });
 }
 
+function switchLaunchTab(tabName) {
+    const zipPanel = document.getElementById("host-investigation-zip-panel");
+    const localPanel = document.getElementById("local-investigation-panel");
+    const isZip = tabName !== "local";
+    if (zipPanel) zipPanel.style.display = isZip ? "block" : "none";
+    if (localPanel) localPanel.style.display = isZip ? "none" : "block";
+    document.querySelectorAll(".launch-mode-tab").forEach(btn => {
+        const active = btn.dataset.launchTab === (isZip ? "host-zip" : "local");
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.setAttribute("tabindex", active ? "0" : "-1");
+    });
+}
+
+function initLaunchModeTabs() {
+    const tablist = document.querySelector(".launch-mode-tabs");
+    if (!tablist) return;
+    tablist.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        const tabs = [...tablist.querySelectorAll(".launch-mode-tab")];
+        if (tabs.length < 2) return;
+        const idx = tabs.indexOf(document.activeElement);
+        if (idx < 0) return;
+        e.preventDefault();
+        const nextIdx = e.key === "ArrowRight"
+            ? (idx + 1) % tabs.length
+            : (idx - 1 + tabs.length) % tabs.length;
+        const nextTab = tabs[nextIdx];
+        switchLaunchTab(nextTab.dataset.launchTab);
+        nextTab.focus();
+    });
+}
+
+function clearSelectedFolder() {
+    const input = document.getElementById("folder-path-input");
+    if (input) input.value = "";
+}
+
 async function loadSetupData() {
     // Load logical drives and existing investigations independently -- a
     // failure in one (e.g. drive enumeration) must not prevent the other
@@ -502,6 +627,7 @@ async function loadExistingInvestigations(showFeedback = false) {
         listContainer.innerHTML = "";
 
         if (!invData.investigations || invData.investigations.length === 0) {
+            currentState.selectedStagingDir = null;
             const empty = document.createElement("div");
             empty.className = "empty-state";
             empty.textContent = "No previous investigations found.";
@@ -536,6 +662,7 @@ function buildSessionRow(inv, checked) {
     radio.id = `session-${inv.folder_name}`;
     radio.value = inv.folder_name;
     radio.checked = checked;
+    radio.addEventListener("change", () => selectStagingFolder(inv.folder_name));
 
     const info = document.createElement("div");
     info.className = "session-info";
@@ -578,16 +705,17 @@ function buildSessionRow(inv, checked) {
         row.appendChild(info);
     }
 
-    const deleteBtn = document.createElement("button");
-    deleteBtn.className = "btn btn-ghost btn-icon";
-    deleteBtn.title = "Delete investigation";
-    deleteBtn.innerHTML = ICONS.trash;
-    deleteBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        deleteInvestigation(inv.folder_name);
-    });
-
-    row.appendChild(deleteBtn);
+    if (!isViewerRole()) {
+        const deleteBtn = document.createElement("button");
+        deleteBtn.className = "btn btn-ghost btn-icon";
+        deleteBtn.title = "Delete investigation";
+        deleteBtn.innerHTML = ICONS.trash;
+        deleteBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            deleteInvestigation(inv.folder_name);
+        });
+        row.appendChild(deleteBtn);
+    }
     row.addEventListener("click", () => selectStagingFolder(inv.folder_name));
 
     return row;
@@ -736,13 +864,21 @@ async function handleFileUploads(stagingDir) {
     const memoryUploader = document.getElementById("memory-uploader");
     const extractorUploader = document.getElementById("extractor-uploader");
 
+    const uploadOne = async (url, formData, filename) => {
+        const res = await fetch(url, { method: "POST", body: formData });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(`Upload failed for ${filename}: ${data.error || "unknown error"}`, "error");
+        }
+    };
+
     if (fileUploader && fileUploader.files.length > 0) {
         for (let i = 0; i < fileUploader.files.length; i++) {
             const formData = new FormData();
             formData.append("category", "ProgramDataList");
             formData.append("staging_dir", stagingDir);
             formData.append("file", fileUploader.files[i]);
-            await fetch("/api/upload/file", { method: "POST", body: formData });
+            await uploadOne("/api/upload/file", formData, fileUploader.files[i].name);
         }
     }
 
@@ -752,7 +888,7 @@ async function handleFileUploads(stagingDir) {
             formData.append("category", "MemoryDumps");
             formData.append("staging_dir", stagingDir);
             formData.append("file", memoryUploader.files[i]);
-            await fetch("/api/upload/file", { method: "POST", body: formData });
+            await uploadOne("/api/upload/file", formData, memoryUploader.files[i].name);
         }
     }
 
@@ -761,7 +897,7 @@ async function handleFileUploads(stagingDir) {
             const formData = new FormData();
             formData.append("staging_dir", stagingDir);
             formData.append("file", extractorUploader.files[i]);
-            await fetch("/api/upload/extract", { method: "POST", body: formData });
+            await uploadOne("/api/upload/extract", formData, extractorUploader.files[i].name);
         }
     }
 }
@@ -772,7 +908,13 @@ async function handleFileUploads(stagingDir) {
 // drives/subfolders on this machine instead of typing an absolute path)
 // ==========================================
 
+let folderBrowserCleanupTimer = null;
+
 function openFolderBrowser() {
+    if (folderBrowserCleanupTimer) {
+        clearTimeout(folderBrowserCleanupTimer);
+        folderBrowserCleanupTimer = null;
+    }
     navigateFolderBrowser("");
     document.getElementById("folder-browser-overlay").classList.add("open");
 }
@@ -781,7 +923,11 @@ function closeFolderBrowser() {
     const overlay = document.getElementById("folder-browser-overlay");
     if (!overlay) return;
     overlay.classList.remove("open");
-    setTimeout(() => { overlay.innerHTML = ""; }, 180);
+    if (folderBrowserCleanupTimer) clearTimeout(folderBrowserCleanupTimer);
+    folderBrowserCleanupTimer = setTimeout(() => {
+        overlay.innerHTML = "";
+        folderBrowserCleanupTimer = null;
+    }, 180);
 }
 
 async function navigateFolderBrowser(path) {
@@ -790,6 +936,8 @@ async function navigateFolderBrowser(path) {
 
     const box = document.createElement("div");
     box.className = "confirm-box folder-browser-box";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
 
     const title = document.createElement("div");
     title.className = "confirm-title";
@@ -835,7 +983,8 @@ async function navigateFolderBrowser(path) {
         list.appendChild(err);
     } else {
         if (browseData.parent !== null) {
-            const backRow = document.createElement("div");
+            const backRow = document.createElement("button");
+            backRow.type = "button";
             backRow.className = "folder-browser-row folder-browser-back";
             backRow.textContent = ".. (up one level)";
             backRow.addEventListener("click", () => navigateFolderBrowser(browseData.parent));
@@ -848,7 +997,8 @@ async function navigateFolderBrowser(path) {
             list.appendChild(empty);
         } else {
             browseData.entries.forEach(entry => {
-                const row = document.createElement("div");
+                const row = document.createElement("button");
+                row.type = "button";
                 row.className = "folder-browser-row";
                 const icon = document.createElement("span");
                 icon.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
@@ -1070,7 +1220,10 @@ function clearLogs() {
         };
     }
     const terminalStream = document.getElementById("terminal-stream");
-    if (terminalStream) terminalStream.innerHTML = "";
+    if (terminalStream) {
+        terminalStream.innerHTML = "";
+        terminalStream.dataset.renderedCount = "0";
+    }
 }
 
 // ==========================================
@@ -1135,8 +1288,18 @@ async function returnToHub() {
         { title: "Return to Launch Hub", confirmLabel: "Return", tone: "danger" }
     );
     if (!ok) return;
-    await fetch("/api/investigation/stop", { method: "POST" });
-    location.reload();
+    try {
+        const res = await fetch("/api/investigation/stop", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(data.error || "Could not stop the active pipeline.", "error");
+            return;
+        }
+        location.reload();
+    } catch (e) {
+        console.error("Return to hub error:", e);
+        showToast("Could not reach the server to return to the Launch Hub.", "error");
+    }
 }
 
 async function injectQuickContext() {
@@ -1169,15 +1332,21 @@ async function injectQuickContext() {
 async function toggleMode() {
     const newMode = currentState.execution_mode === "SUPERVISED" ? "AUTOMATIC" : "SUPERVISED";
     try {
-        await fetch("/api/mode", {
+        const res = await fetch("/api/mode", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ mode: newMode })
         });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not switch mode: " + (data.error || "unknown error"), "error");
+            return;
+        }
         showToast(`Execution mode set to ${newMode}.`, "info");
         fetchStatus();
     } catch (e) {
         console.error("Toggle mode error:", e);
+        showToast("Could not reach the server to switch mode.", "error");
     }
 }
 
@@ -1222,62 +1391,62 @@ function renderTopologyCanvas(data) {
     }
     viewport.innerHTML = "";
 
-    // Set standard high-spacing viewBox (1700 width x 950 height) to prevent text label overlaps
-    svg.setAttribute("viewBox", "0 0 1700 950");
+    // Set wide high-spacing viewBox (2400 width x 1020 height) to prevent text label overlaps
+    svg.setAttribute("viewBox", "0 0 2400 1020");
 
-    // Position coordinates mapping for structured tree columns
+    // Position coordinates mapping for structured tree columns (min 180px same-row spacing)
     const positions = {
         // Master Level
-        "Master_Analyst_Agent": { x: 850, y: 70 },
+        "Master_Analyst_Agent": { x: 1200, y: 70 },
 
         // Father Suite Levels
-        "Windows_Forensics_Father_Agent": { x: 420, y: 190 },
-        "File_Analysis_Father_Agent": { x: 1050, y: 190 },
-        "Memory_Analysis_Father_Agent": { x: 1450, y: 190 },
+        "Windows_Forensics_Father_Agent": { x: 580, y: 195 },
+        "File_Analysis_Father_Agent": { x: 1520, y: 195 },
+        "Memory_Analysis_Father_Agent": { x: 2120, y: 195 },
 
         // Sub-Masters
-        "Master_Execution_Artifacts_Analyzer": { x: 180, y: 310 },
-        "Master_Execution_Paths_Analyzer": { x: 550, y: 310 },
+        "Master_Execution_Artifacts_Analyzer": { x: 220, y: 320 },
+        "Master_Execution_Paths_Analyzer": { x: 780, y: 320 },
 
-        // Execution Artifacts sub-agents (x-spaced, staggered y)
-        "Prefetch_Analyzer": { x: 80, y: 440 },
-        "Amcache_Analyzer": { x: 180, y: 510 },
-        "Shimcache_Analyzer": { x: 280, y: 440 },
+        // Execution Artifacts sub-agents (wide x-spacing, staggered y)
+        "Prefetch_Analyzer": { x: 100, y: 450 },
+        "Amcache_Analyzer": { x: 210, y: 530 },
+        "Shimcache_Analyzer": { x: 320, y: 450 },
 
-        // Malware Paths sub-agents (x-spaced, staggered y)
-        "Temp_Folder_Analyzer": { x: 370, y: 440 },
-        "Downloads_Folder_Analyzer": { x: 410, y: 510 },
-        "AppData_Public_Paths_Analyzer": { x: 450, y: 440 },
-        "ProgramData_Analyzer": { x: 500, y: 510 },
-        "Scheduled_Tasks_Analyzer": { x: 550, y: 440 },
-        "Services_Analyzer": { x: 600, y: 510 },
-        "Drivers_Analyzer": { x: 650, y: 440 },
-        "Autoruns_Analyzer": { x: 700, y: 510 },
+        // Malware Paths sub-agents (wide x-spacing, staggered y)
+        "Temp_Folder_Analyzer": { x: 500, y: 450 },
+        "Downloads_Folder_Analyzer": { x: 595, y: 530 },
+        "AppData_Public_Paths_Analyzer": { x: 690, y: 450 },
+        "ProgramData_Analyzer": { x: 785, y: 530 },
+        "Scheduled_Tasks_Analyzer": { x: 880, y: 450 },
+        "Services_Analyzer": { x: 970, y: 530 },
+        "Drivers_Analyzer": { x: 1060, y: 450 },
+        "Autoruns_Analyzer": { x: 1150, y: 530 },
 
         // Windows Direct sub-agents (y-staggered below submasters)
-        "EVTX_Sysmon_Correlator": { x: 350, y: 640 },
-        "Registry_Hive_Miner": { x: 500, y: 710 },
-        "Timeline_Anomaly_Detector": { x: 650, y: 640 },
+        "EVTX_Sysmon_Correlator": { x: 460, y: 680 },
+        "Registry_Hive_Miner": { x: 680, y: 760 },
+        "Timeline_Anomaly_Detector": { x: 900, y: 680 },
 
         // File Analysis tree: direct children + two sub-masters (staggered)
-        "File_Intake_Classifier": { x: 800, y: 310 },
-        "Binary_Analysis_SubMaster": { x: 930, y: 310 },
-        "Document_Script_SubMaster": { x: 1170, y: 310 },
-        "PeStudio_Static_Triage_Analyzer": { x: 840, y: 440 },
-        "CAPA_Capability_Mapper": { x: 930, y: 510 },
-        "Ghidra_Reverse_Engineering_Agent": { x: 1010, y: 440 },
-        "Office_Macro_Analyzer": { x: 1080, y: 510 },
-        "PDF_Document_Analyzer": { x: 1140, y: 440 },
-        "Script_Deobfuscation_Analyzer": { x: 1200, y: 510 },
-        "LNK_Container_Analyzer": { x: 1270, y: 440 },
-        "YARA_Signature_Scanner": { x: 940, y: 640 },
-        "File_Verdict_Correlator": { x: 1120, y: 700 },
+        "File_Intake_Classifier": { x: 1220, y: 320 },
+        "Binary_Analysis_SubMaster": { x: 1450, y: 320 },
+        "Document_Script_SubMaster": { x: 1750, y: 320 },
+        "PeStudio_Static_Triage_Analyzer": { x: 1280, y: 450 },
+        "CAPA_Capability_Mapper": { x: 1380, y: 530 },
+        "Ghidra_Reverse_Engineering_Agent": { x: 1480, y: 450 },
+        "Office_Macro_Analyzer": { x: 1580, y: 530 },
+        "PDF_Document_Analyzer": { x: 1680, y: 450 },
+        "Script_Deobfuscation_Analyzer": { x: 1780, y: 530 },
+        "LNK_Container_Analyzer": { x: 1870, y: 450 },
+        "YARA_Signature_Scanner": { x: 1400, y: 680 },
+        "File_Verdict_Correlator": { x: 1660, y: 750 },
 
         // Memory Analysis sub-agents (staggered)
-        "PsTree_Process_Mapper": { x: 1350, y: 340 },
-        "Network_Socket_Correlator": { x: 1450, y: 410 },
-        "MalFind_Injected_Code_Analyzer": { x: 1550, y: 340 },
-        "Malfind_Correlator": { x: 1650, y: 410 }
+        "PsTree_Process_Mapper": { x: 1990, y: 350 },
+        "Network_Socket_Correlator": { x: 2090, y: 440 },
+        "MalFind_Injected_Code_Analyzer": { x: 2210, y: 350 },
+        "Malfind_Correlator": { x: 2300, y: 440 }
     };
 
     // Draw connecting edge lines
@@ -1370,30 +1539,12 @@ function resetZoom() {
 
 function toggleMaximize() {
     const canvas = document.getElementById("topology-canvas");
+    const panel = canvas ? canvas.closest(".topology-panel") : null;
     const btn = document.getElementById("btn-maximize");
-    if (!canvas) return;
+    if (!canvas || !panel) return;
     isMaximized = !isMaximized;
-    if (isMaximized) {
-        canvas.style.position = "fixed";
-        canvas.style.top = "0";
-        canvas.style.left = "0";
-        canvas.style.width = "100vw";
-        canvas.style.height = "100vh";
-        canvas.style.zIndex = "999";
-        canvas.style.borderRadius = "0";
-        canvas.style.margin = "0";
-        if (btn) btn.innerHTML = ICONS.minimize;
-    } else {
-        canvas.style.position = "relative";
-        canvas.style.top = "";
-        canvas.style.left = "";
-        canvas.style.width = "100%";
-        canvas.style.height = "620px";
-        canvas.style.zIndex = "";
-        canvas.style.borderRadius = "10px";
-        canvas.style.margin = "";
-        if (btn) btn.innerHTML = ICONS.maximize;
-    }
+    panel.classList.toggle("maximized", isMaximized);
+    if (btn) btn.innerHTML = isMaximized ? ICONS.minimize : ICONS.maximize;
 }
 
 function initCanvasInteraction() {
@@ -1441,44 +1592,53 @@ async function openNodeModal(agentId) {
     document.getElementById("modal-agent-name").textContent = node ? node.label : agentId;
     document.getElementById("modal-agent-role").textContent = node ? node.role : "Agent node";
 
-    // Fetch details
-    const res = await fetch("/api/agents");
-    const data = await res.json();
-    const agentDetail = data.agents.find(a => a.id === agentId);
+    try {
+        // Fetch details
+        const res = await fetch("/api/agents");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (currentState.selectedAgentId !== agentId) return;
+        const agentDetail = (data.agents || []).find(a => a.id === agentId);
 
-    const aiViewer = document.getElementById("modal-ai-report");
-    const rawViewer = document.getElementById("modal-raw-data");
-    const hitlBanner = document.getElementById("modal-hitl-banner");
-    const hitlControls = document.getElementById("modal-hitl-controls");
+        const aiViewer = document.getElementById("modal-ai-report");
+        const rawViewer = document.getElementById("modal-raw-data");
+        const hitlBanner = document.getElementById("modal-hitl-banner");
+        const hitlControls = document.getElementById("modal-hitl-controls");
 
-    if (agentDetail) {
-        setViewerContent(aiViewer, agentDetail.ai_analysis, "No AI report available yet.");
-        setViewerContent(rawViewer, agentDetail.raw_data_parsed, "No raw data available yet.");
+        if (agentDetail) {
+            setViewerContent(aiViewer, agentDetail.ai_analysis, "No AI report available yet.");
+            setViewerContent(rawViewer, agentDetail.raw_data_parsed, "No raw data available yet.");
 
-        if (agentDetail.state === "YELLOW") {
-            hitlBanner.style.display = "flex";
-            hitlControls.style.display = "flex";
-        } else {
-            hitlBanner.style.display = "none";
-            hitlControls.style.display = "none";
+            if (agentDetail.state === "YELLOW") {
+                if (hitlBanner) hitlBanner.style.display = "flex";
+                if (hitlControls) hitlControls.style.display = isViewerRole() ? "none" : "flex";
+            } else {
+                if (hitlBanner) hitlBanner.style.display = "none";
+                if (hitlControls) hitlControls.style.display = "none";
+            }
         }
-    }
 
-    modal.classList.add("open");
-    if (overlay) overlay.classList.add("open");
+        modal.classList.add("open");
+        if (overlay) overlay.classList.add("open");
+    } catch (e) {
+        console.error("Open node modal error:", e);
+        showToast("Could not load agent details.", "error");
+    }
 }
 
 // Renders parsed/AI output safely via textContent -- this data can originate from
 // analyzed malware artifacts, so it must never be interpreted as HTML.
 function setViewerContent(el, value, placeholder) {
     if (!el) return;
-    if (!value) {
-        el.textContent = placeholder;
-        el.classList.add("placeholder");
+    const isPlaceholder = !value;
+    const nextText = isPlaceholder
+        ? placeholder
+        : (typeof value === "string" ? value : JSON.stringify(value, null, 2));
+    if (el.textContent === nextText && el.classList.contains("placeholder") === isPlaceholder) {
         return;
     }
-    el.classList.remove("placeholder");
-    el.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    el.classList.toggle("placeholder", isPlaceholder);
+    el.textContent = nextText;
 }
 
 function closeModal() {
@@ -1505,7 +1665,7 @@ function responseSucceeded(res, data) {
 }
 
 async function submitApproveFromModal() {
-    if (!currentState.selectedAgentId) return;
+    if (isViewerRole() || !currentState.selectedAgentId) return;
     try {
         const res = await fetch("/api/hitl/approve", {
             method: "POST",
@@ -1530,7 +1690,7 @@ async function submitApproveFromModal() {
 }
 
 async function submitReviseFromModal() {
-    if (!currentState.selectedAgentId) return;
+    if (isViewerRole() || !currentState.selectedAgentId) return;
     const input = document.getElementById("modal-feedback-input");
     const feedback = input ? input.value.trim() : "";
     if (!feedback) {
@@ -1575,49 +1735,72 @@ async function fetchAgents() {
 
     try {
         const res = await fetch("/api/agents");
+        if (!res.ok) return;
         const data = await res.json();
-        currentState.agents = data.agents;
+        currentState.agents = data.agents || [];
 
-        sidebar.innerHTML = "";
+        const existingItems = [...sidebar.querySelectorAll(".agent-item")];
+        const existingIds = existingItems.map(el => el.dataset.agentId);
+        const incomingById = new Map(currentState.agents.map(a => [a.id, a]));
+        const canUpdateInPlace = existingIds.length === currentState.agents.length
+            && existingIds.length > 0
+            && existingIds.every(id => incomingById.has(id));
 
-        // Define groupings by Father Agent/Suite
-        const groupings = {
-            "Orchestrator Node": [],
-            "Windows Forensics Suite": [],
-            "File Analysis Suite": [],
-            "Memory Analysis Suite": []
-        };
-
-        data.agents.forEach(agent => {
-            if (agent.type === "master" || agent.type === "father" || agent.type === "submaster") {
-                groupings["Orchestrator Node"].push(agent);
-            } else if (agent.parent === "Master_Execution_Artifacts_Analyzer" ||
-                       agent.parent === "Master_Execution_Paths_Analyzer" ||
-                       agent.parent === "Windows_Forensics_Father_Agent") {
-                groupings["Windows Forensics Suite"].push(agent);
-            } else if (agent.parent === "File_Analysis_Father_Agent" ||
-                       agent.parent === "Binary_Analysis_SubMaster" ||
-                       agent.parent === "Document_Script_SubMaster") {
-                groupings["File Analysis Suite"].push(agent);
-            } else if (agent.parent === "Memory_Analysis_Father_Agent") {
-                groupings["Memory Analysis Suite"].push(agent);
-            }
-        });
-
-        // Render grouped sidebar listing
-        Object.keys(groupings).forEach(groupName => {
-            const list = groupings[groupName];
-            if (list.length === 0) return;
-
-            const header = document.createElement("div");
-            header.className = "agent-group-label";
-            header.textContent = groupName;
-            sidebar.appendChild(header);
-
-            list.forEach(agent => {
-                sidebar.appendChild(buildAgentItem(agent));
+        if (canUpdateInPlace) {
+            existingItems.forEach(item => {
+                const agent = incomingById.get(item.dataset.agentId);
+                if (!agent) return;
+                const dot = item.querySelector(".state-dot");
+                const nextDotClass = `state-dot ${agent.state || "GRAY"}`;
+                if (dot && dot.className !== nextDotClass) {
+                    dot.className = nextDotClass;
+                }
             });
-        });
+        } else {
+            const prevScrollTop = sidebar.scrollTop;
+            sidebar.innerHTML = "";
+
+            // Define groupings by Father Agent/Suite
+            const groupings = {
+                "Orchestrator Node": [],
+                "Windows Forensics Suite": [],
+                "File Analysis Suite": [],
+                "Memory Analysis Suite": []
+            };
+
+            currentState.agents.forEach(agent => {
+                if (agent.type === "master" || agent.type === "father" || agent.type === "submaster") {
+                    groupings["Orchestrator Node"].push(agent);
+                } else if (agent.parent === "Master_Execution_Artifacts_Analyzer" ||
+                           agent.parent === "Master_Execution_Paths_Analyzer" ||
+                           agent.parent === "Windows_Forensics_Father_Agent") {
+                    groupings["Windows Forensics Suite"].push(agent);
+                } else if (agent.parent === "File_Analysis_Father_Agent" ||
+                           agent.parent === "Binary_Analysis_SubMaster" ||
+                           agent.parent === "Document_Script_SubMaster") {
+                    groupings["File Analysis Suite"].push(agent);
+                } else if (agent.parent === "Memory_Analysis_Father_Agent") {
+                    groupings["Memory Analysis Suite"].push(agent);
+                }
+            });
+
+            // Render grouped sidebar listing
+            Object.keys(groupings).forEach(groupName => {
+                const list = groupings[groupName];
+                if (list.length === 0) return;
+
+                const header = document.createElement("div");
+                header.className = "agent-group-label";
+                header.textContent = groupName;
+                sidebar.appendChild(header);
+
+                list.forEach(agent => {
+                    sidebar.appendChild(buildAgentItem(agent));
+                });
+            });
+
+            sidebar.scrollTop = prevScrollTop;
+        }
 
         if (!currentState.selectedAgentId && data.agents.length > 0) {
             selectAgentInControlCenter(data.agents[0].id);
@@ -1632,7 +1815,8 @@ async function fetchAgents() {
 }
 
 function buildAgentItem(agent) {
-    const div = document.createElement("div");
+    const div = document.createElement("button");
+    div.type = "button";
     div.className = `agent-item ${currentState.selectedAgentId === agent.id ? "selected" : ""}`;
     div.dataset.agentId = agent.id;
     div.addEventListener("click", () => selectAgentInControlCenter(agent.id));
@@ -1701,7 +1885,7 @@ function selectAgentInControlCenter(agentId) {
 }
 
 async function savePromptOverride() {
-    if (!currentState.selectedAgentId) return;
+    if (isViewerRole() || !currentState.selectedAgentId) return;
     const promptInput = document.getElementById("agent-system-prompt");
     const newPrompt = promptInput ? promptInput.value.trim() : "";
     if (!newPrompt) return;
@@ -1725,7 +1909,7 @@ async function savePromptOverride() {
 }
 
 async function submitApproveFromPage() {
-    if (!currentState.selectedAgentId) return;
+    if (isViewerRole() || !currentState.selectedAgentId) return;
     try {
         const res = await fetch("/api/hitl/approve", {
             method: "POST",
@@ -1749,7 +1933,7 @@ async function submitApproveFromPage() {
 }
 
 async function submitReviseFromPage() {
-    if (!currentState.selectedAgentId) return;
+    if (isViewerRole() || !currentState.selectedAgentId) return;
     const input = document.getElementById("agent-user-feedback");
     const feedback = input ? input.value.trim() : "";
     if (!feedback) {
@@ -1797,12 +1981,17 @@ let mitreLookupCache = null;
 let currentDrawerFindingId = null;
 let drawerLockInterval = null;
 let enrichPollInterval = null;
+let lastFindingsRenderFingerprint = "";
 
 function confidenceOf(f) {
     return (f.confidence !== undefined && f.confidence !== null) ? f.confidence : 50;
 }
 
 function getActorName() {
+    const nameInput = document.getElementById("analyst-name-input");
+    if (nameInput && nameInput.value && nameInput.value.trim()) {
+        return nameInput.value.trim();
+    }
     return localStorage.getItem("iai_analyst_name") || "Analyst";
 }
 
@@ -1812,7 +2001,9 @@ function setAnalystName(name) {
 
 document.addEventListener("DOMContentLoaded", () => {
     const nameInput = document.getElementById("analyst-name-input");
-    if (nameInput) nameInput.value = getActorName();
+    if (nameInput && !nameInput.readOnly && !nameInput.value) {
+        nameInput.value = getActorName();
+    }
     if (document.getElementById("saved-views-bar")) fetchSavedViews();
     document.addEventListener("keydown", handleTriageKeydown);
 });
@@ -1827,15 +2018,18 @@ async function fetchFindings() {
         // and "Show false positives" are independent client-side filters
         // over the same fetched set, same pattern as the severity chips.
         const res = await fetch(`/api/findings?include_dismissed=true&include_excluded=${findingsShowExcluded}`);
+        if (!res.ok) return;
         const data = await res.json();
         currentState.findings = data.findings || [];
         currentState.findingsCounts = data.counts || {};
 
         const navBadge = document.getElementById("nav-findings-badge");
         if (navBadge) {
-            const total = data.total || 0;
-            navBadge.textContent = total;
-            navBadge.style.display = total > 0 ? "inline-flex" : "none";
+            const activeCount = currentState.findings.filter(
+                f => f.status !== "dismissed" && f.status !== "false_positive" && !f.excluded
+            ).length;
+            navBadge.textContent = activeCount;
+            navBadge.style.display = activeCount > 0 ? "inline-flex" : "none";
         }
 
         renderFindingsChips();
@@ -1847,18 +2041,36 @@ async function fetchFindings() {
     }
 }
 
+function getChipScopeFindings() {
+    let findings = currentState.findings || [];
+    if (findingsApprovedOnly) {
+        findings = findings.filter(f => f.approved);
+    }
+    if (!findingsShowDismissed) {
+        findings = findings.filter(f => f.status !== "dismissed");
+    }
+    if (!findingsShowFalsePositives) {
+        findings = findings.filter(f => f.status !== "false_positive");
+    }
+    return findings;
+}
+
 function renderFindingsChips() {
     // Only present on the /findings page -- no-op elsewhere.
     if (!document.getElementById("findings-filter-bar")) return;
 
-    const counts = currentState.findingsCounts || {};
-    const total = (counts.CRITICAL || 0) + (counts.HIGH || 0) + (counts.MEDIUM || 0) + (counts.LOW || 0) + (counts.OTHER || 0);
+    const scopeFindings = getChipScopeFindings();
+    const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+    scopeFindings.forEach(f => {
+        const sev = (f.severity || "").toUpperCase();
+        if (sev in counts) counts[sev]++;
+    });
     const setCount = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    setCount("chip-count-ALL", total);
-    setCount("chip-count-CRITICAL", counts.CRITICAL || 0);
-    setCount("chip-count-HIGH", counts.HIGH || 0);
-    setCount("chip-count-MEDIUM", counts.MEDIUM || 0);
-    setCount("chip-count-LOW", counts.LOW || 0);
+    setCount("chip-count-ALL", scopeFindings.length);
+    setCount("chip-count-CRITICAL", counts.CRITICAL);
+    setCount("chip-count-HIGH", counts.HIGH);
+    setCount("chip-count-MEDIUM", counts.MEDIUM);
+    setCount("chip-count-LOW", counts.LOW);
 
     document.querySelectorAll(".filter-chip[data-severity]").forEach(chip => {
         chip.classList.toggle("active", chip.dataset.severity === findingsSeverityFilter);
@@ -1875,6 +2087,7 @@ function toggleFindingsApprovedOnly() {
     findingsApprovedOnly = !findingsApprovedOnly;
     const chip = document.getElementById("chip-approved-only");
     if (chip) chip.classList.toggle("active", findingsApprovedOnly);
+    renderFindingsChips();
     renderFindingsList();
 }
 
@@ -1882,6 +2095,7 @@ function toggleFindingsShowDismissed() {
     findingsShowDismissed = !findingsShowDismissed;
     const chip = document.getElementById("chip-dismissed");
     if (chip) chip.classList.toggle("active", findingsShowDismissed);
+    renderFindingsChips();
     renderFindingsList();
 }
 
@@ -1889,6 +2103,7 @@ function toggleFindingsShowFalsePositives() {
     findingsShowFalsePositives = !findingsShowFalsePositives;
     const chip = document.getElementById("chip-false-positive");
     if (chip) chip.classList.toggle("active", findingsShowFalsePositives);
+    renderFindingsChips();
     renderFindingsList();
 }
 
@@ -1939,11 +2154,28 @@ function groupFindingsByCluster(findings) {
     return [...grouped, ...singles];
 }
 
-function renderFindingsList() {
+function renderFindingsList(force = false) {
     const container = document.getElementById("findings-list");
     if (!container) return; // not on the findings page
 
     const findings = getFilteredFindings();
+
+    // Prune stale selections that are no longer in the current visible filtered list
+    const visibleIds = new Set(findings.map(f => f.finding_id));
+    for (const id of [...selectedFindingIds]) {
+        if (!visibleIds.has(id)) selectedFindingIds.delete(id);
+    }
+
+    const fingerprint = findings.map(f =>
+        `${f.finding_id}|${f.severity || ""}|${f.status || ""}|${f.approved ? 1 : 0}|${f.excluded ? 1 : 0}|${confidenceOf(f)}|${f.assigned_to || ""}|${f.locked_by || ""}|${f.cluster_key || ""}|${(f.tags || []).join(",")}|${(f.mitre_techniques || []).join(",")}`
+    ).join(";") + `||exp:${[...expandedClusterKeys].sort().join(",")}||sel:${[...selectedFindingIds].sort().join(",")}`;
+
+    if (!force && fingerprint === lastFindingsRenderFingerprint) {
+        updateBulkBar();
+        return;
+    }
+    lastFindingsRenderFingerprint = fingerprint;
+
     container.innerHTML = "";
     if (findings.length === 0) {
         const empty = document.createElement("div");
@@ -1957,7 +2189,7 @@ function renderFindingsList() {
     const rows = groupFindingsByCluster(findings);
     rows.forEach((row, idx) => container.appendChild(buildFindingCard(row.primary, row.extra, idx)));
     updateBulkBar();
-    updateKeyboardFocusHighlight();
+    updateKeyboardFocusHighlight(false);
 }
 
 // Every field on `f` (filepath, justification, recommended_action, ...) is LLM
@@ -1976,13 +2208,15 @@ function buildFindingCard(f, extra, rowIndex) {
     const head = document.createElement("div");
     head.className = "finding-head";
 
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "finding-checkbox";
-    checkbox.checked = selectedFindingIds.has(f.finding_id);
-    checkbox.addEventListener("click", (e) => e.stopPropagation());
-    checkbox.addEventListener("change", () => toggleFindingSelection(f.finding_id, checkbox.checked));
-    head.appendChild(checkbox);
+    if (!isViewerRole()) {
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "finding-checkbox";
+        checkbox.checked = selectedFindingIds.has(f.finding_id);
+        checkbox.addEventListener("click", (e) => e.stopPropagation());
+        checkbox.addEventListener("change", () => toggleFindingSelection(f.finding_id, checkbox.checked));
+        head.appendChild(checkbox);
+    }
 
     const title = document.createElement("div");
     title.className = "finding-title";
@@ -2161,19 +2395,23 @@ function updateBulkBar() {
     if (countEl) countEl.textContent = `${n} selected`;
 }
 
-async function bulkDismissSelected(status) {
-    if (selectedFindingIds.size === 0) return;
-    const reason = window.prompt(`Reason for marking ${selectedFindingIds.size} finding(s) as "${status}":`, "");
+async function dismissFindingIds(ids, status, { clearSelection = false } = {}) {
+    if (!ids || ids.length === 0) return;
+    const reason = window.prompt(`Reason for marking ${ids.length} finding(s) as "${status}":`, "");
     if (reason === null) return;
     try {
         const res = await fetch("/api/findings/bulk-dismiss", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ finding_ids: [...selectedFindingIds], status, reason, actor: getActorName() })
+            body: JSON.stringify({ finding_ids: ids, status, reason, actor: getActorName() })
         });
         const data = await res.json();
         if (data.success) {
             showToast(`${data.count} finding(s) updated.`, "success");
-            selectedFindingIds.clear();
+            if (clearSelection) {
+                selectedFindingIds.clear();
+            } else {
+                ids.forEach(id => selectedFindingIds.delete(id));
+            }
             fetchFindings();
         } else {
             showToast("Bulk update failed: " + (data.error || "unknown error"), "error");
@@ -2181,6 +2419,11 @@ async function bulkDismissSelected(status) {
     } catch (e) {
         showToast("Bulk update request failed.", "error");
     }
+}
+
+async function bulkDismissSelected(status) {
+    if (selectedFindingIds.size === 0) return;
+    return dismissFindingIds([...selectedFindingIds], status, { clearSelection: true });
 }
 
 async function bulkDeletePermanently() {
@@ -2246,10 +2489,10 @@ function toggleKeyboardMode() {
     const hintBar = document.getElementById("keyboard-hint-bar");
     if (hintBar) hintBar.style.display = keyboardModeOn ? "block" : "none";
     if (keyboardModeOn && keyboardFocusIndex < 0) keyboardFocusIndex = 0;
-    updateKeyboardFocusHighlight();
+    updateKeyboardFocusHighlight(true);
 }
 
-function updateKeyboardFocusHighlight() {
+function updateKeyboardFocusHighlight(shouldScroll = false) {
     document.querySelectorAll(".finding-card").forEach(el => el.classList.remove("keyboard-focused"));
     if (!keyboardModeOn) return;
     const cards = document.querySelectorAll(".finding-card");
@@ -2258,37 +2501,38 @@ function updateKeyboardFocusHighlight() {
     const focused = cards[keyboardFocusIndex];
     if (focused) {
         focused.classList.add("keyboard-focused");
-        focused.scrollIntoView({ block: "nearest" });
+        if (shouldScroll) focused.scrollIntoView({ block: "nearest" });
     }
 }
 
 function handleTriageKeydown(e) {
     if (!keyboardModeOn) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!document.getElementById("findings-list")) return;
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (document.querySelector(".modal-overlay.open, #confirm-overlay.open, #finding-drawer.open")) return;
+    if (["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(document.activeElement?.tagName)) return;
 
     const cards = [...document.querySelectorAll(".finding-card")];
     if (cards.length === 0) return;
 
-    if (e.key === "j") { keyboardFocusIndex = Math.min(keyboardFocusIndex + 1, cards.length - 1); updateKeyboardFocusHighlight(); }
-    else if (e.key === "k") { keyboardFocusIndex = Math.max(keyboardFocusIndex - 1, 0); updateKeyboardFocusHighlight(); }
+    if (e.key === "j") { keyboardFocusIndex = Math.min(keyboardFocusIndex + 1, cards.length - 1); updateKeyboardFocusHighlight(true); }
+    else if (e.key === "k") { keyboardFocusIndex = Math.max(keyboardFocusIndex - 1, 0); updateKeyboardFocusHighlight(true); }
     else if (e.key === "x") {
+        if (isViewerRole()) return;
         const card = cards[keyboardFocusIndex];
         if (card) {
             const cb = card.querySelector(".finding-checkbox");
             if (cb) { cb.checked = !cb.checked; toggleFindingSelection(card.dataset.findingId, cb.checked); }
         }
     } else if (e.key === "a" || e.key === "d") {
+        if (isViewerRole()) return;
         const card = cards[keyboardFocusIndex];
         if (card) {
-            selectedFindingIds = new Set([card.dataset.findingId]);
-            bulkDismissSelected(e.key === "a" ? "acknowledged" : "dismissed");
+            dismissFindingIds([card.dataset.findingId], e.key === "a" ? "acknowledged" : "dismissed");
         }
     } else if (e.key === "Enter") {
         const card = cards[keyboardFocusIndex];
         if (card) openFindingDrawer(card.dataset.findingId);
-    } else if (e.key === "Escape") {
-        closeFindingDrawer();
     }
 }
 
@@ -2311,44 +2555,87 @@ function renderSavedViews(views) {
     if (!container) return;
     container.innerHTML = "";
     views.forEach(v => {
+        const group = document.createElement("div");
+        group.className = "saved-view-chip-group";
         const chip = document.createElement("button");
+        chip.type = "button";
         chip.className = "saved-view-chip";
         chip.textContent = v.name;
         chip.addEventListener("click", () => applySavedView(v));
-        const del = document.createElement("span");
-        del.className = "saved-view-delete";
-        del.textContent = "✕";
-        del.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            await fetch(`/api/saved-views/${v.id}`, { method: "DELETE" });
-            fetchSavedViews();
-        });
-        chip.appendChild(del);
-        container.appendChild(chip);
+        group.appendChild(chip);
+        if (!isViewerRole()) {
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "saved-view-delete";
+            del.setAttribute("aria-label", `Delete saved view ${v.name}`);
+            del.textContent = "✕";
+            del.addEventListener("click", async () => {
+                try {
+                    const res = await fetch(`/api/saved-views/${encodeURIComponent(v.id)}`, { method: "DELETE" });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) {
+                        showToast(data.error || "Could not delete saved view.", "error");
+                        return;
+                    }
+                    fetchSavedViews();
+                } catch (err) {
+                    showToast("Could not delete saved view.", "error");
+                }
+            });
+            group.appendChild(del);
+        }
+        container.appendChild(group);
     });
 }
 
 function applySavedView(view) {
     const f = view.filters || {};
+    const prevShowExcluded = findingsShowExcluded;
     findingsSeverityFilter = f.severity || "ALL";
     findingsApprovedOnly = !!f.approved_only;
+    findingsShowDismissed = !!f.show_dismissed;
+    findingsShowFalsePositives = !!f.show_false_positives;
+    findingsShowExcluded = !!f.show_excluded;
+
     const approvedChip = document.getElementById("chip-approved-only");
     if (approvedChip) approvedChip.classList.toggle("active", findingsApprovedOnly);
-    renderFindingsChips();
-    renderFindingsList();
+    const dismissedChip = document.getElementById("chip-dismissed");
+    if (dismissedChip) dismissedChip.classList.toggle("active", findingsShowDismissed);
+    const fpChip = document.getElementById("chip-false-positive");
+    if (fpChip) fpChip.classList.toggle("active", findingsShowFalsePositives);
+    const excludedChip = document.getElementById("chip-excluded");
+    if (excludedChip) excludedChip.classList.toggle("active", findingsShowExcluded);
+
+    if (findingsShowExcluded !== prevShowExcluded) {
+        fetchFindings();
+    } else {
+        renderFindingsChips();
+        renderFindingsList();
+    }
 }
 
 async function saveCurrentView() {
     const name = window.prompt("Name this saved view:", "");
     if (!name) return;
     try {
-        await fetch("/api/saved-views", {
+        const res = await fetch("/api/saved-views", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 name, created_by: getActorName(),
-                filters: { severity: findingsSeverityFilter, approved_only: findingsApprovedOnly }
+                filters: {
+                    severity: findingsSeverityFilter,
+                    approved_only: findingsApprovedOnly,
+                    show_dismissed: findingsShowDismissed,
+                    show_false_positives: findingsShowFalsePositives,
+                    show_excluded: findingsShowExcluded,
+                }
             })
         });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not save view: " + (data.error || "unknown error"), "error");
+            return;
+        }
         showToast("Saved view created.", "success");
         fetchSavedViews();
     } catch (e) {
@@ -2448,11 +2735,18 @@ function closeExportModal() {
 }
 async function submitExportReport() {
     const format = document.getElementById("export-format").value;
+    const ids = selectedFindingIds.size > 0
+        ? [...selectedFindingIds]
+        : getFilteredFindings().map(f => f.finding_id);
+    if (ids.length === 0) {
+        showToast("No findings available to export.", "error");
+        return;
+    }
     try {
         const res = await fetch("/api/findings/export", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                finding_ids: [...selectedFindingIds],
+                finding_ids: ids,
                 format,
                 template: document.getElementById("export-template").value,
                 redact_pii: document.getElementById("export-redact-pii").checked,
@@ -2528,11 +2822,19 @@ async function openFindingDrawer(findingId) {
     // click, cluster extra row, j/k+Enter) never goes through
     // closeFindingDrawer(), so release the previous finding's lock here.
     if (currentDrawerFindingId && currentDrawerFindingId !== findingId) {
-        // Stop the old heartbeat first so it can't re-acquire the old lock.
+        // Stop the old heartbeat and enrichment poller first so they can't update the new drawer.
         if (drawerLockInterval) { clearInterval(drawerLockInterval); drawerLockInterval = null; }
-        fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/lock`, { method: "DELETE" }).catch(() => {});
+        if (enrichPollInterval) { clearInterval(enrichPollInterval); enrichPollInterval = null; }
+        if (!isViewerRole()) {
+            fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/lock`, { method: "DELETE" }).catch(() => {});
+        }
     }
     currentDrawerFindingId = findingId;
+
+    const restoreBtn = document.getElementById("btn-fd-restore");
+    if (restoreBtn) {
+        restoreBtn.style.display = (f.status === "dismissed" || f.status === "false_positive") ? "inline-flex" : "none";
+    }
 
     document.getElementById("fd-title").textContent = f.anomaly_type || "Finding";
     document.getElementById("fd-subtitle").textContent = `${f.agent_label || f.agent_id} · ${f.finding_id}`;
@@ -2554,6 +2856,7 @@ async function openFindingDrawer(findingId) {
     });
 
     await ensureMitreLookup();
+    if (currentDrawerFindingId !== findingId) return;
     const mitreSelect = document.getElementById("fd-mitre-select");
     mitreSelect.innerHTML = "";
     (mitreLookupCache || []).forEach(t => {
@@ -2568,7 +2871,7 @@ async function openFindingDrawer(findingId) {
     const pivotValue = f.filepath;
     if (pivotValue) {
         pivotGroup.style.display = "block";
-        loadPivotLinks(pivotValue);
+        loadPivotLinks(pivotValue, findingId);
     } else {
         pivotGroup.style.display = "none";
     }
@@ -2579,13 +2882,20 @@ async function openFindingDrawer(findingId) {
     loadFindingComments(findingId);
     loadFindingAuditLog(findingId);
     loadEnrichmentHistory(findingId);
-    acquireFindingLock(findingId);
+    if (!isViewerRole()) {
+        acquireFindingLock(findingId);
+    } else {
+        const banner = document.getElementById("fd-lock-banner");
+        if (banner) banner.style.display = "none";
+    }
 
     document.getElementById("finding-drawer-overlay").classList.add("open");
     document.getElementById("finding-drawer").classList.add("open");
 
     if (drawerLockInterval) clearInterval(drawerLockInterval);
-    drawerLockInterval = setInterval(() => acquireFindingLock(findingId), 15000);
+    if (!isViewerRole()) {
+        drawerLockInterval = setInterval(() => acquireFindingLock(findingId), 15000);
+    }
 }
 
 function closeFindingDrawer() {
@@ -2593,21 +2903,24 @@ function closeFindingDrawer() {
     document.getElementById("finding-drawer").classList.remove("open");
     if (drawerLockInterval) { clearInterval(drawerLockInterval); drawerLockInterval = null; }
     if (enrichPollInterval) { clearInterval(enrichPollInterval); enrichPollInterval = null; }
-    if (currentDrawerFindingId) {
+    if (currentDrawerFindingId && !isViewerRole()) {
         fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/lock`, { method: "DELETE" }).catch(() => {});
     }
     currentDrawerFindingId = null;
 }
 
 async function acquireFindingLock(findingId) {
+    if (isViewerRole()) return;
     try {
         const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/lock`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ actor: getActorName() })
         });
+        if (currentDrawerFindingId !== findingId) return;
         const banner = document.getElementById("fd-lock-banner");
         if (res.status === 409) {
             const data = await res.json();
+            if (currentDrawerFindingId !== findingId) return;
             banner.style.display = "block";
             banner.textContent = `${data.locked_by} is also viewing this finding right now.`;
         } else {
@@ -2627,12 +2940,13 @@ async function ensureMitreLookup() {
     }
 }
 
-async function loadPivotLinks(value) {
+async function loadPivotLinks(value, findingId) {
     const container = document.getElementById("fd-pivot-links");
     container.innerHTML = "Loading...";
     try {
         const res = await fetch(`/api/findings/pivot?value=${encodeURIComponent(value)}`);
         const data = await res.json();
+        if (findingId && currentDrawerFindingId !== findingId) return;
         container.innerHTML = "";
         (data.links || []).forEach(link => {
             let safeUrl = null;
@@ -2654,20 +2968,31 @@ async function loadPivotLinks(value) {
             container.appendChild(a);
         });
     } catch (e) {
+        if (findingId && currentDrawerFindingId !== findingId) return;
         container.textContent = "Could not load pivot links.";
     }
 }
 
 async function onConfidenceSlide(value) {
     document.getElementById("fd-confidence-value").textContent = value;
-    if (!currentDrawerFindingId) return;
+    if (isViewerRole() || !currentDrawerFindingId) return;
+    const findingId = currentDrawerFindingId;
     clearTimeout(window._confidenceDebounce);
     window._confidenceDebounce = setTimeout(async () => {
-        await fetch("/api/findings/confidence", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ finding_id: currentDrawerFindingId, confidence: parseFloat(value) })
-        });
-        fetchFindings();
+        try {
+            const res = await fetch("/api/findings/confidence", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ finding_id: findingId, confidence: parseFloat(value) })
+            });
+            const data = await readJsonSafe(res);
+            if (!responseSucceeded(res, data)) {
+                showToast(data.error || "Could not update confidence.", "error");
+                return;
+            }
+            fetchFindings();
+        } catch (e) {
+            showToast("Could not reach the server to update confidence.", "error");
+        }
     }, 400);
 }
 
@@ -2734,6 +3059,27 @@ async function applyAssignmentFromDrawer() {
     }
 }
 
+async function restoreFromDrawer() {
+    if (isViewerRole() || !currentDrawerFindingId) return;
+    try {
+        const res = await fetch("/api/findings/restore", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ finding_id: currentDrawerFindingId, actor: getActorName() })
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast("Could not restore finding: " + (data.error || "unknown error"), "error");
+            return;
+        }
+        showToast("Finding restored to New.", "success");
+        closeFindingDrawer();
+        fetchFindings();
+    } catch (e) {
+        console.error("Restore finding error:", e);
+        showToast("Could not reach the server to restore the finding.", "error");
+    }
+}
+
 async function dismissFromDrawer(status) {
     if (!currentDrawerFindingId) return;
     const reason = window.prompt(`Reason for marking this finding as "${status}":`, "");
@@ -2787,11 +3133,13 @@ async function deletePermanentlyFromDrawer() {
 
 async function loadTimelineContext() {
     if (!currentDrawerFindingId) return;
+    const findingId = currentDrawerFindingId;
     const container = document.getElementById("fd-timeline-context");
     container.textContent = "Loading...";
     try {
-        const res = await fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/timeline-context`);
+        const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/timeline-context`);
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         if (!data.available) {
             container.textContent = data.note || "No timeline context available for this finding.";
             return;
@@ -2799,6 +3147,7 @@ async function loadTimelineContext() {
         container.textContent = `Created: ${data.created_utc} · Modified: ${data.modified_utc} · Accessed: ${data.accessed_utc}`;
         container.title = data.note || "";
     } catch (e) {
+        if (currentDrawerFindingId !== findingId) return;
         container.textContent = "Could not load timeline context.";
     }
 }
@@ -2809,6 +3158,7 @@ async function loadFindingComments(findingId) {
     try {
         const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/comments`);
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         container.innerHTML = "";
         if (!data.comments || data.comments.length === 0) {
             container.textContent = "No comments yet.";
@@ -2827,6 +3177,7 @@ async function loadFindingComments(findingId) {
             container.appendChild(row);
         });
     } catch (e) {
+        if (currentDrawerFindingId !== findingId) return;
         container.textContent = "Could not load comments.";
     }
 }
@@ -2861,6 +3212,7 @@ async function loadFindingAuditLog(findingId) {
     try {
         const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/audit-log`);
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         container.innerHTML = "";
         if (!data.entries || data.entries.length === 0) {
             container.textContent = "No audit history yet.";
@@ -2873,56 +3225,67 @@ async function loadFindingAuditLog(findingId) {
             container.appendChild(row);
         });
     } catch (e) {
+        if (currentDrawerFindingId !== findingId) return;
         container.textContent = "Could not load audit log.";
     }
 }
 
 async function enrichFinding(action) {
     if (!currentDrawerFindingId) return;
+    const findingId = currentDrawerFindingId;
     const statusEl = document.getElementById("fd-enrich-status");
     try {
-        const res = await fetch(`/api/findings/${encodeURIComponent(currentDrawerFindingId)}/enrich`, {
+        const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/enrich`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action })
         });
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         if (!data.success) {
-            statusEl.textContent = "Could not start enrichment: " + (data.error || "unknown error");
+            if (statusEl) statusEl.textContent = "Could not start enrichment: " + (data.error || "unknown error");
             return;
         }
-        statusEl.textContent = "Deep analysis running...";
+        if (statusEl) statusEl.textContent = "Deep analysis running...";
         showToast("Agent enrichment started.", "info");
         if (enrichPollInterval) clearInterval(enrichPollInterval);
-        enrichPollInterval = setInterval(() => pollEnrichmentJob(data.job_id), 2000);
+        enrichPollInterval = setInterval(() => pollEnrichmentJob(data.job_id, findingId), 2000);
     } catch (e) {
-        statusEl.textContent = "Enrichment request failed.";
+        if (currentDrawerFindingId !== findingId) return;
+        if (statusEl) statusEl.textContent = "Enrichment request failed.";
     }
 }
 
-async function pollEnrichmentJob(jobId) {
+async function pollEnrichmentJob(jobId, findingId) {
+    if (currentDrawerFindingId !== findingId) {
+        clearInterval(enrichPollInterval);
+        enrichPollInterval = null;
+        return;
+    }
     const statusEl = document.getElementById("fd-enrich-status");
     try {
-        const res = await fetch(`/api/enrichment-jobs/${jobId}`);
+        const res = await fetch(`/api/enrichment-jobs/${encodeURIComponent(jobId)}`);
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         if (data.status === "queued" || data.status === "running") {
-            statusEl.textContent = `Deep analysis ${data.status}...`;
+            if (statusEl) statusEl.textContent = `Deep analysis ${data.status}...`;
             return;
         }
         clearInterval(enrichPollInterval);
         enrichPollInterval = null;
         if (data.status === "succeeded") {
-            statusEl.textContent = `Completed: ${data.result_summary || "no summary"}`;
+            if (statusEl) statusEl.textContent = `Completed: ${data.result_summary || "no summary"}`;
             showToast("Deep analysis completed.", "success");
             fetchFindings();
-            if (currentDrawerFindingId) loadEnrichmentHistory(currentDrawerFindingId);
+            loadEnrichmentHistory(findingId);
         } else {
-            statusEl.textContent = `Failed: ${data.error || "unknown error"}`;
+            if (statusEl) statusEl.textContent = `Failed: ${data.error || "unknown error"}`;
             showToast("Deep analysis failed.", "error");
         }
     } catch (e) {
         clearInterval(enrichPollInterval);
         enrichPollInterval = null;
-        statusEl.textContent = "Lost track of enrichment job status.";
+        if (currentDrawerFindingId !== findingId) return;
+        if (statusEl) statusEl.textContent = "Lost track of enrichment job status.";
     }
 }
 
@@ -2931,6 +3294,7 @@ async function loadEnrichmentHistory(findingId) {
     try {
         const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/enrichment-jobs`);
         const data = await res.json();
+        if (currentDrawerFindingId !== findingId) return;
         container.innerHTML = "";
         (data.jobs || []).forEach(j => {
             const row = document.createElement("div");
@@ -2969,17 +3333,54 @@ function renderIocs(iocs) {
             tr.appendChild(td);
         });
         const actionsTd = document.createElement("td");
-        const delBtn = document.createElement("button");
-        delBtn.className = "btn btn-ghost btn-sm";
-        delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", async () => {
-            await fetch(`/api/iocs/${ioc.ioc_id}`, { method: "DELETE" });
-            fetchIocs();
-        });
-        actionsTd.appendChild(delBtn);
+        if (!isViewerRole()) {
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn btn-ghost btn-sm";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", async () => {
+                try {
+                    const res = await fetch(`/api/iocs/${encodeURIComponent(ioc.ioc_id)}`, { method: "DELETE" });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) {
+                        showToast(data.error || "Could not delete IOC.", "error");
+                        return;
+                    }
+                    fetchIocs();
+                } catch (e) {
+                    showToast("Could not delete IOC.", "error");
+                }
+            });
+            actionsTd.appendChild(delBtn);
+        }
         tr.appendChild(actionsTd);
         body.appendChild(tr);
     });
+}
+
+async function exportIocs(format) {
+    try {
+        const res = await fetch(`/api/iocs/export?format=${encodeURIComponent(format)}`);
+        if (!res.ok) {
+            const data = await readJsonSafe(res);
+            showToast(data.error || "No IOCs to export", "error");
+            return;
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get("Content-Disposition") || "";
+        const match = disp.match(/filename="?([^";]+)"?/i);
+        const fallbackExt = format === "csv" ? "csv" : "json";
+        const filename = match ? match[1] : `iai_iocs_${format}.${fallbackExt}`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    } catch (e) {
+        showToast("IOC export request failed.", "error");
+    }
 }
 
 // ==========================================
@@ -3207,7 +3608,7 @@ async function loadMgmtLogs() {
         viewer.innerHTML = "";
         if (!data.logs || data.logs.length === 0) {
             const empty = document.createElement("div");
-            empty.className = "form-hint";
+            empty.className = "terminal-empty";
             empty.textContent = "No matching log entries.";
             viewer.appendChild(empty);
             return;
@@ -3215,7 +3616,22 @@ async function loadMgmtLogs() {
         data.logs.forEach(entry => {
             const row = document.createElement("div");
             row.className = `log-line ${entry.level || ""}`;
-            row.textContent = `[${entry.timestamp || ""}] [${entry.level || "INFO"}] [${entry.source || "SYSTEM"}] ${entry.message || ""}`;
+
+            const time = document.createElement("span");
+            time.className = "log-time";
+            time.textContent = entry.timestamp || "";
+
+            const source = document.createElement("span");
+            source.className = "log-source";
+            source.textContent = `[${entry.level || "INFO"}] [${entry.source || "SYSTEM"}]`;
+
+            const msg = document.createElement("span");
+            msg.className = "log-msg";
+            msg.textContent = entry.message || "";
+
+            row.appendChild(time);
+            row.appendChild(source);
+            row.appendChild(msg);
             viewer.appendChild(row);
         });
         if (wasBottom) viewer.scrollTop = viewer.scrollHeight;
@@ -3231,14 +3647,18 @@ async function clearMgmtLogs() {
         tone: "danger",
     });
     if (!ok) return;
-    const res = await fetch("/api/management/logs/clear", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-        showToast(data.error || "Could not clear logs.", "error");
-        return;
+    try {
+        const res = await fetch("/api/management/logs/clear", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(data.error || "Could not clear logs.", "error");
+            return;
+        }
+        showToast("Log buffer cleared.", "success");
+        loadMgmtLogs();
+    } catch (e) {
+        showToast("Could not reach the server to clear logs.", "error");
     }
-    showToast("Log buffer cleared.", "success");
-    loadMgmtLogs();
 }
 
 function humanBytes(bytes) {
@@ -3289,11 +3709,20 @@ function renderExclusionsTable(rules, impact) {
         activeCb.type = "checkbox";
         activeCb.checked = r.is_active;
         activeCb.addEventListener("change", async () => {
-            await fetch(`/api/management/exclusions/${r.rule_id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ is_active: activeCb.checked }),
-            });
-            fetchExclusions();
+            try {
+                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ is_active: activeCb.checked }),
+                });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not update exclusion rule.", "error");
+                }
+                fetchExclusions();
+            } catch (e) {
+                showToast("Could not update exclusion rule.", "error");
+                fetchExclusions();
+            }
         });
         activeTd.appendChild(activeCb);
         tr.appendChild(activeTd);
@@ -3306,8 +3735,17 @@ function renderExclusionsTable(rules, impact) {
             const ok = await showConfirm("Delete this exclusion rule? Matching findings will reappear.",
                 { title: "Delete rule", confirmLabel: "Delete", tone: "danger" });
             if (!ok) return;
-            await fetch(`/api/management/exclusions/${r.rule_id}`, { method: "DELETE" });
-            fetchExclusions();
+            try {
+                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not delete exclusion rule.", "error");
+                    return;
+                }
+                fetchExclusions();
+            } catch (e) {
+                showToast("Could not delete exclusion rule.", "error");
+            }
         });
         actionsTd.appendChild(delBtn);
         tr.appendChild(actionsTd);
@@ -3341,6 +3779,8 @@ function onExclusionRuleTypeChange() {
     document.getElementById("ex-mode-group").style.display = isCategory ? "none" : "block";
     document.getElementById("ex-agent-filter-group").style.display = isCategory ? "block" : "none";
     document.getElementById("ex-severity-filter-group").style.display = isCategory ? "block" : "none";
+    const testGroup = document.getElementById("ex-test-group");
+    if (testGroup) testGroup.style.display = isCategory ? "none" : "block";
 }
 
 async function testExclusionRule() {
@@ -3428,11 +3868,20 @@ function renderYaraTable(rules) {
         cb.type = "checkbox";
         cb.checked = r.is_active;
         cb.addEventListener("change", async () => {
-            await fetch(`/api/management/yara-rules/${r.rule_id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ is_active: cb.checked }),
-            });
-            fetchYaraRules();
+            try {
+                const res = await fetch(`/api/management/yara-rules/${encodeURIComponent(r.rule_id)}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ is_active: cb.checked }),
+                });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not update YARA rule.", "error");
+                }
+                fetchYaraRules();
+            } catch (e) {
+                showToast("Could not update YARA rule.", "error");
+                fetchYaraRules();
+            }
         });
         activeTd.appendChild(cb);
         tr.appendChild(activeTd);
@@ -3444,8 +3893,17 @@ function renderYaraTable(rules) {
         delBtn.addEventListener("click", async () => {
             const ok = await showConfirm("Delete this YARA rule?", { title: "Delete rule", confirmLabel: "Delete", tone: "danger" });
             if (!ok) return;
-            await fetch(`/api/management/yara-rules/${r.rule_id}`, { method: "DELETE" });
-            fetchYaraRules();
+            try {
+                const res = await fetch(`/api/management/yara-rules/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not delete YARA rule.", "error");
+                    return;
+                }
+                fetchYaraRules();
+            } catch (e) {
+                showToast("Could not delete YARA rule.", "error");
+            }
         });
         actionsTd.appendChild(delBtn);
         tr.appendChild(actionsTd);
@@ -3518,11 +3976,20 @@ function renderSigmaTable(rules) {
         cb.type = "checkbox";
         cb.checked = r.is_active;
         cb.addEventListener("change", async () => {
-            await fetch(`/api/management/sigma-rules/${r.rule_id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ is_active: cb.checked }),
-            });
-            fetchSigmaRules();
+            try {
+                const res = await fetch(`/api/management/sigma-rules/${encodeURIComponent(r.rule_id)}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ is_active: cb.checked }),
+                });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not update Sigma rule.", "error");
+                }
+                fetchSigmaRules();
+            } catch (e) {
+                showToast("Could not update Sigma rule.", "error");
+                fetchSigmaRules();
+            }
         });
         activeTd.appendChild(cb);
         tr.appendChild(activeTd);
@@ -3534,8 +4001,17 @@ function renderSigmaTable(rules) {
         delBtn.addEventListener("click", async () => {
             const ok = await showConfirm("Delete this Sigma rule?", { title: "Delete rule", confirmLabel: "Delete", tone: "danger" });
             if (!ok) return;
-            await fetch(`/api/management/sigma-rules/${r.rule_id}`, { method: "DELETE" });
-            fetchSigmaRules();
+            try {
+                const res = await fetch(`/api/management/sigma-rules/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not delete Sigma rule.", "error");
+                    return;
+                }
+                fetchSigmaRules();
+            } catch (e) {
+                showToast("Could not delete Sigma rule.", "error");
+            }
         });
         actionsTd.appendChild(delBtn);
         tr.appendChild(actionsTd);
@@ -3635,11 +4111,20 @@ function renderBaselinesTable(rules) {
         cb.type = "checkbox";
         cb.checked = r.is_active;
         cb.addEventListener("change", async () => {
-            await fetch(`/api/management/exclusions/${r.rule_id}`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ is_active: cb.checked }),
-            });
-            fetchBaselineHashes();
+            try {
+                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, {
+                    method: "PATCH", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ is_active: cb.checked }),
+                });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not update baseline hash.", "error");
+                }
+                fetchBaselineHashes();
+            } catch (e) {
+                showToast("Could not update baseline hash.", "error");
+                fetchBaselineHashes();
+            }
         });
         activeTd.appendChild(cb);
         tr.appendChild(activeTd);
@@ -3649,8 +4134,17 @@ function renderBaselinesTable(rules) {
         delBtn.className = "btn btn-ghost btn-sm";
         delBtn.textContent = "Delete";
         delBtn.addEventListener("click", async () => {
-            await fetch(`/api/management/exclusions/${r.rule_id}`, { method: "DELETE" });
-            fetchBaselineHashes();
+            try {
+                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast(data.error || "Could not delete baseline hash.", "error");
+                    return;
+                }
+                fetchBaselineHashes();
+            } catch (e) {
+                showToast("Could not delete baseline hash.", "error");
+            }
         });
         actionsTd.appendChild(delBtn);
         tr.appendChild(actionsTd);
@@ -3749,13 +4243,13 @@ async function saveLlmConfig() {
         const res = await fetch("/api/management/llm-config", {
             method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
-        const data = await res.json();
-        if (data.success) {
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
             showToast("LLM configuration saved.", "success");
             document.getElementById("llm-api-key").value = "";
             fetchLlmConfig();
         } else {
-            showToast("Save failed.", "error");
+            showToast(data.error || "Save failed.", "error");
         }
     } catch (e) {
         showToast("Request failed.", "error");
@@ -3878,16 +4372,25 @@ function renderRetentionPolicyForms(policies) {
         saveBtn.className = "btn btn-outline btn-sm";
         saveBtn.textContent = "Save policy";
         saveBtn.addEventListener("click", async () => {
-            await fetch("/api/management/retention/policies", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    category: p.category,
-                    max_age_days: ageInput.value ? parseInt(ageInput.value, 10) : null,
-                    max_total_gb: gbInput.value ? parseFloat(gbInput.value) : null,
-                    auto_archive_enabled: autoCb.checked,
-                }),
-            });
-            showToast("Policy saved.", "success");
+            try {
+                const res = await fetch("/api/management/retention/policies", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        category: p.category,
+                        max_age_days: ageInput.value ? parseInt(ageInput.value, 10) : null,
+                        max_total_gb: gbInput.value ? parseFloat(gbInput.value) : null,
+                        auto_archive_enabled: autoCb.checked,
+                    }),
+                });
+                const data = await readJsonSafe(res);
+                if (!responseSucceeded(res, data)) {
+                    showToast("Could not save policy: " + (data.error || "unknown error"), "error");
+                    return;
+                }
+                showToast("Policy saved.", "success");
+            } catch (e) {
+                showToast("Could not reach the server to save policy.", "error");
+            }
         });
         row.appendChild(saveBtn);
 
@@ -3951,9 +4454,15 @@ async function executeSweepSelected() {
         const res = await fetch("/api/management/retention/sweep-execute", {
             method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }),
         });
-        const data = await res.json();
-        showToast(`${data.deleted.length} file(s) deleted${data.errors.length ? ", " + data.errors.length + " error(s)" : ""}.`,
-            data.errors.length ? "warning" : "success");
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(data.error || "Sweep execution failed.", "error");
+            return;
+        }
+        const deleted = Array.isArray(data.deleted) ? data.deleted : [];
+        const errors = Array.isArray(data.errors) ? data.errors : [];
+        showToast(`${deleted.length} file(s) deleted${errors.length ? ", " + errors.length + " error(s)" : ""}.`,
+            errors.length ? "warning" : "success");
         closeSweepPreviewModal();
         fetchRetentionSummary();
     } catch (e) {
@@ -4016,15 +4525,19 @@ function renderUsersTable(users) {
             approveBtn.className = "btn btn-primary btn-sm";
             approveBtn.textContent = "Approve";
             approveBtn.addEventListener("click", async () => {
-                const res = await fetch(`/api/management/users/${u.id}/approve`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ role: roleSel.value }),
-                });
-                const data = await res.json();
-                if (!res.ok || !data.success) { showToast(data.error || "Failed to approve.", "error"); return; }
-                showToast(`Approved ${u.username} as ${roleSel.value}.`, "success");
-                fetchUsers();
+                try {
+                    const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}/approve`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ role: roleSel.value }),
+                    });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) { showToast(data.error || "Failed to approve.", "error"); return; }
+                    showToast(`Approved ${u.username} as ${roleSel.value}.`, "success");
+                    fetchUsers();
+                } catch (e) {
+                    showToast("Approve request failed.", "error");
+                }
             });
             actTd.appendChild(approveBtn);
 
@@ -4033,11 +4546,15 @@ function renderUsersTable(users) {
             rejectBtn.style.marginLeft = "0.4rem";
             rejectBtn.textContent = "Reject";
             rejectBtn.addEventListener("click", async () => {
-                const res = await fetch(`/api/management/users/${u.id}/reject`, { method: "POST" });
-                const data = await res.json();
-                if (!res.ok || !data.success) { showToast(data.error || "Failed to reject.", "error"); return; }
-                showToast(`Rejected ${u.username}.`, "warning");
-                fetchUsers();
+                try {
+                    const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}/reject`, { method: "POST" });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) { showToast(data.error || "Failed to reject.", "error"); return; }
+                    showToast(`Rejected ${u.username}.`, "warning");
+                    fetchUsers();
+                } catch (e) {
+                    showToast("Reject request failed.", "error");
+                }
             });
             actTd.appendChild(rejectBtn);
             tr.appendChild(actTd);
@@ -4067,17 +4584,22 @@ function renderUsersTable(users) {
                 roleSelect.appendChild(opt);
             });
             roleSelect.addEventListener("change", async () => {
-                const res = await fetch(`/api/management/users/${u.id}`, {
-                    method: "PATCH", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ role: roleSelect.value }),
-                });
-                const data = await res.json();
-                if (!res.ok || !data.success) {
-                    showToast(data.error || "Failed to update role.", "error");
+                try {
+                    const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}`, {
+                        method: "PATCH", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ role: roleSelect.value }),
+                    });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) {
+                        showToast(data.error || "Failed to update role.", "error");
+                        fetchUsers();
+                        return;
+                    }
+                    showToast("Role updated.", "success");
+                } catch (e) {
+                    showToast("Role update request failed.", "error");
                     fetchUsers();
-                    return;
                 }
-                showToast("Role updated.", "success");
             });
             roleTd.appendChild(roleSelect);
         }
@@ -4115,11 +4637,15 @@ function renderUsersTable(users) {
                         title: "Revoke User Access", confirmLabel: "Revoke", tone: "danger"
                     });
                     if (!ok) return;
-                    const res = await fetch(`/api/management/users/${u.id}/disable`, { method: "POST" });
-                    const data = await res.json();
-                    if (!res.ok || !data.success) showToast(data.error || "Failed.", "error");
-                    else showToast(`Revoked access for ${u.username}.`, "warning");
-                    fetchUsers();
+                    try {
+                        const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}/disable`, { method: "POST" });
+                        const data = await readJsonSafe(res);
+                        if (!responseSucceeded(res, data)) showToast(data.error || "Failed to revoke access.", "error");
+                        else showToast(`Revoked access for ${u.username}.`, "warning");
+                        fetchUsers();
+                    } catch (e) {
+                        showToast("Revoke request failed.", "error");
+                    }
                 });
                 actionsTd.appendChild(disableBtn);
             } else {
@@ -4128,11 +4654,15 @@ function renderUsersTable(users) {
                 enableBtn.style.marginLeft = "0.35rem";
                 enableBtn.textContent = "Enable";
                 enableBtn.addEventListener("click", async () => {
-                    const res = await fetch(`/api/management/users/${u.id}/enable`, { method: "POST" });
-                    const data = await res.json();
-                    if (!res.ok || !data.success) showToast(data.error || "Failed.", "error");
-                    else showToast(`Enabled ${u.username}.`, "success");
-                    fetchUsers();
+                    try {
+                        const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}/enable`, { method: "POST" });
+                        const data = await readJsonSafe(res);
+                        if (!responseSucceeded(res, data)) showToast(data.error || "Failed to enable user.", "error");
+                        else showToast(`Enabled ${u.username}.`, "success");
+                        fetchUsers();
+                    } catch (e) {
+                        showToast("Enable request failed.", "error");
+                    }
                 });
                 actionsTd.appendChild(enableBtn);
             }
@@ -4144,11 +4674,15 @@ function renderUsersTable(users) {
             delBtn.addEventListener("click", async () => {
                 const ok = await showConfirm(`Delete user ${u.username}?`, { title: "Delete user", confirmLabel: "Delete", tone: "danger" });
                 if (!ok) return;
-                const res = await fetch(`/api/management/users/${u.id}`, { method: "DELETE" });
-                const data = await res.json();
-                if (!res.ok || !data.success) showToast(data.error || "Delete failed.", "error");
-                else showToast(`Deleted ${u.username}.`, "success");
-                fetchUsers();
+                try {
+                    const res = await fetch(`/api/management/users/${encodeURIComponent(u.id)}`, { method: "DELETE" });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) showToast(data.error || "Delete failed.", "error");
+                    else showToast(`Deleted ${u.username}.`, "success");
+                    fetchUsers();
+                } catch (e) {
+                    showToast("Delete request failed.", "error");
+                }
             });
             actionsTd.appendChild(delBtn);
         }
@@ -4335,6 +4869,7 @@ async function onHelpSearchInput(query) {
             const a = document.createElement("a");
             a.className = "help-search-result";
             a.href = `/help/${entry.slug}#${entry.anchor}`;
+            a.addEventListener("click", () => resultsEl.classList.remove("open"));
 
             const moduleDiv = document.createElement("div");
             moduleDiv.className = "help-search-result-module";
@@ -4404,7 +4939,6 @@ function initHelpScrollSpy() {
 async function loadCollectorDownloadInfo() {
     const hint = document.getElementById("collector-meta-hint");
     const topBtn = document.getElementById("btn-download-collector-top");
-    const cardBtn = document.getElementById("btn-download-collector-card");
     try {
         const res = await fetch("/api/collector/info");
         if (!res.ok) return;
@@ -4419,7 +4953,12 @@ async function loadCollectorDownloadInfo() {
                 hint.style.display = "block";
                 hint.textContent = "Collector .exe not built yet -- run python build_collector_exe.py on the build machine.";
             }
-            [topBtn, cardBtn].forEach(b => { if (b) b.classList.add("disabled"); });
+            if (topBtn) {
+                topBtn.classList.add("disabled");
+                topBtn.setAttribute("aria-disabled", "true");
+                topBtn.setAttribute("tabindex", "-1");
+                topBtn.removeAttribute("href");
+            }
         }
     } catch (e) {
         console.error("Load collector info error:", e);
@@ -4471,7 +5010,7 @@ async function uploadHostInvestigationZip() {
         if (statusEl) statusEl.textContent = msg;
         showToast(msg, "success");
         fileInput.value = "";
-        if (typeof loadExistingInvestigations === "function") loadExistingInvestigations(true);
+        if (typeof loadExistingInvestigations === "function") loadExistingInvestigations(false);
         fetchStatus();
     } catch (e) {
         console.error("Host ZIP upload error:", e);
@@ -4510,11 +5049,15 @@ async function fetchYaraPacks() {
             delBtn.addEventListener("click", async () => {
                 const ok = await showConfirm(`Delete YARA pack ${p.filename}?`, { title: "Delete YARA Pack", confirmLabel: "Delete", tone: "danger" });
                 if (!ok) return;
-                const r = await fetch(`/api/management/yara-packs/${encodeURIComponent(p.filename)}`, { method: "DELETE" });
-                const d = await r.json();
-                if (!r.ok || !d.success) showToast(d.error || "Delete failed.", "error");
-                else showToast(`Deleted ${p.filename}.`, "success");
-                fetchYaraPacks();
+                try {
+                    const r = await fetch(`/api/management/yara-packs/${encodeURIComponent(p.filename)}`, { method: "DELETE" });
+                    const d = await readJsonSafe(r);
+                    if (!responseSucceeded(r, d)) showToast(d.error || "Delete failed.", "error");
+                    else showToast(`Deleted ${p.filename}.`, "success");
+                    fetchYaraPacks();
+                } catch (e) {
+                    showToast("Delete request failed.", "error");
+                }
             });
             tdAct.appendChild(delBtn);
             tr.appendChild(tdAct);
@@ -4679,8 +5222,17 @@ function renderMgmtIocsTable() {
         delBtn.className = "btn btn-ghost btn-sm";
         delBtn.textContent = "Delete";
         delBtn.addEventListener("click", async () => {
-            const r = await fetch(`/api/iocs/${encodeURIComponent(ioc.ioc_id)}`, { method: "DELETE" });
-            if (r.ok) fetchMgmtIocs();
+            try {
+                const r = await fetch(`/api/iocs/${encodeURIComponent(ioc.ioc_id)}`, { method: "DELETE" });
+                const d = await readJsonSafe(r);
+                if (!responseSucceeded(r, d)) {
+                    showToast(d.error || "Could not delete IOC.", "error");
+                    return;
+                }
+                fetchMgmtIocs();
+            } catch (e) {
+                showToast("Could not delete IOC.", "error");
+            }
         });
         tdAct.appendChild(delBtn);
         tr.appendChild(tdAct);
@@ -4756,9 +5308,13 @@ async function clearAllMgmtIocs() {
         title: "Clear IOC Library", confirmLabel: "Clear All", tone: "danger"
     });
     if (!ok) return;
-    const res = await fetch("/api/management/iocs/clear", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok || !data.success) { showToast(data.error || "Failed to clear IOCs.", "error"); return; }
-    showToast(`Cleared ${data.deleted} IOC(s).`, "warning");
-    fetchMgmtIocs();
+    try {
+        const res = await fetch("/api/management/iocs/clear", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) { showToast(data.error || "Failed to clear IOCs.", "error"); return; }
+        showToast(`Cleared ${data.deleted} IOC(s).`, "warning");
+        fetchMgmtIocs();
+    } catch (e) {
+        showToast("Clear IOCs request failed.", "error");
+    }
 }

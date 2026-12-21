@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ import subprocess
 import zipfile
 from datetime import datetime, timezone
 from flask import render_template, jsonify, request, send_from_directory, send_file, Response
+from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 from bridge.hitl_bridge import bridge
 from core import finding_utils
@@ -39,10 +41,68 @@ _DRIVE_LETTER_RE = re.compile(r"[A-Za-z]:")
 _STAGING_DIR_RE = re.compile(r"^investigation_staging_[A-Za-z0-9_.-]+$")
 _VALID_SCOPES = {"ALL", "MEMORY", "WINDOWS", "FILE"}
 _VALID_DISMISS_STATUSES = {"dismissed", "false_positive", "acknowledged", "escalated"}
+MAX_EXTRACT_FILES = 10_000
+
+# Shared pipeline lifecycle state (also used by management force-reset).
+_pipeline_launch_lock = threading.Lock()
+_upload_gates = {}  # staging_dir -> threading.Event
+_pipeline_run_gen = 0
+_active_collector_proc = None
+
+
+def _json_dict() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _str_strip(val, default: str = "") -> str:
+    return val.strip() if isinstance(val, str) else default
+
+
+def _validate_str_list(val, field_name: str):
+    if not isinstance(val, list):
+        return None, f"{field_name} must be a list of non-empty strings"
+    cleaned = []
+    for item in val:
+        if not isinstance(item, str) or not item.strip():
+            return None, f"Every item in {field_name} must be a non-empty string"
+        cleaned.append(item.strip())
+    return list(dict.fromkeys(cleaned)), None
 
 
 def _is_unc_path(path: str) -> bool:
-    return bool(path) and (path.startswith("\\\\") or path.startswith("//"))
+    if not path or not isinstance(path, str):
+        return False
+    norm = path.replace("/", "\\")
+    if norm.startswith("\\\\"):
+        return True
+    try:
+        return os.path.splitdrive(os.path.abspath(path))[0].startswith("\\\\")
+    except Exception:
+        return False
+
+
+def cancel_active_pipeline():
+    """Cancel any active investigation/collector and invalidate older worker threads."""
+    global _pipeline_run_gen, _active_collector_proc
+    with _pipeline_launch_lock:
+        _pipeline_run_gen += 1
+        if hasattr(bridge, "cancel_event"):
+            bridge.cancel_event.set()
+        if hasattr(bridge, "cancel_pending_waits"):
+            bridge.cancel_pending_waits()
+        for ev in list(_upload_gates.values()):
+            ev.set()
+        _upload_gates.clear()
+        proc = _active_collector_proc
+        _active_collector_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        bridge.pipeline_status = "IDLE"
+        bridge.active_investigation_id = None
 
 
 def register_routes(app):
@@ -50,13 +110,8 @@ def register_routes(app):
     UPLOAD_FOLDER = os.path.join(PROJECT_ROOT, "uploads")
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-    upload_gates = {}  # staging_dir -> threading.Event, see /api/investigation/start
     UPLOAD_GATE_TIMEOUT_SECONDS = 900
-    # Serialises the "is a pipeline already running?" check with flipping
-    # bridge.pipeline_status to busy, so two near-simultaneous launch
-    # requests can't both pass the guard before either thread starts.
-    pipeline_launch_lock = threading.Lock()
-    BUSY_PIPELINE_STATUSES = ("RUNNING", "COLLECTING")
+    BUSY_PIPELINE_STATUSES = ("RUNNING", "COLLECTING", "PAUSED")
 
     def _actor() -> str:
         user = current_user()
@@ -110,7 +165,12 @@ def register_routes(app):
         extracted = []
         total_written = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for info in zf.infolist():
+            infos = zf.infolist()
+            if len(infos) > MAX_EXTRACT_FILES:
+                raise ValueError(
+                    f"ZIP archive contains {len(infos):,} entries, exceeding the maximum allowed {MAX_EXTRACT_FILES:,} files."
+                )
+            for info in infos:
                 if info.is_dir():
                     continue
                 # Reject symlink entries in ZIP archives.
@@ -170,10 +230,18 @@ def register_routes(app):
 
     @app.route("/api/status", methods=["GET"])
     def get_status():
+        with bridge._lock:
+            execution_mode = bridge.execution_mode
+            pipeline_status = bridge.pipeline_status
+            active_investigation_id = bridge.active_investigation_id
+            pending_count = len(bridge.pending_approvals)
+            nodes_values = list(bridge.nodes.values())
+            is_paused = bridge.is_paused
+
         has_master_report = False
         collection_progress = None
-        if bridge.active_investigation_id:
-            staging_path = resolve_staging_dir(bridge.active_investigation_id)
+        if active_investigation_id:
+            staging_path = resolve_staging_dir(active_investigation_id)
             if staging_path:
                 has_master_report = os.path.isfile(os.path.join(staging_path, MASTER_REPORT_FILENAME))
                 progress_path = os.path.join(staging_path, "collection_progress.json")
@@ -190,22 +258,23 @@ def register_routes(app):
                         pass
 
         return jsonify({
-            "execution_mode": bridge.execution_mode,
-            "pipeline_status": bridge.pipeline_status,
-            "active_investigation_id": bridge.active_investigation_id,
-            "pending_count": len(bridge.pending_approvals),
-            "total_nodes": len(bridge.nodes),
-            "approved_count": sum(1 for n in bridge.nodes.values() if n["state"] == "BLUE"),
-            "active_count": sum(1 for n in bridge.nodes.values() if n["state"] in ["GREEN", "YELLOW"]),
-            "is_paused": bridge.is_paused,
+            "execution_mode": execution_mode,
+            "pipeline_status": pipeline_status,
+            "active_investigation_id": active_investigation_id,
+            "pending_count": pending_count,
+            "total_nodes": len(nodes_values),
+            "approved_count": sum(1 for n in nodes_values if n["state"] == "BLUE"),
+            "active_count": sum(1 for n in nodes_values if n["state"] in ["GREEN", "YELLOW"]),
+            "is_paused": is_paused,
             "has_master_report": has_master_report,
             "collection_progress": collection_progress,
         })
 
     @app.route("/api/mode", methods=["POST"])
     def set_mode():
-        data = request.json or {}
-        new_mode = data.get("mode", "SUPERVISED").upper()
+        data = _json_dict()
+        raw_mode = data.get("mode", "SUPERVISED")
+        new_mode = raw_mode.strip().upper() if isinstance(raw_mode, str) else ""
         if new_mode in ["SUPERVISED", "AUTOMATIC"]:
             bridge.execution_mode = new_mode
             bridge.log_event("SYSTEM", f"Global execution mode switched to: {new_mode}", level="WARN")
@@ -266,19 +335,22 @@ def register_routes(app):
 
     @app.route("/api/investigations/delete", methods=["POST"])
     def delete_investigation():
-        data = request.get_json(silent=True) or {}
-        folder_name = (data.get("folder_name") or "").strip()
+        data = _json_dict()
+        folder_name = _str_strip(data.get("folder_name"))
         target = resolve_staging_dir(folder_name)
         if not target:
             return jsonify({"success": False, "error": "Investigation not found"}), 404
-        if bridge.pipeline_status in BUSY_PIPELINE_STATUSES and bridge.active_investigation_id == folder_name:
-            return jsonify({"success": False, "error": "Cannot delete an active running investigation. Stop it first."}), 409
-        try:
-            shutil.rmtree(target)
-            bridge.log_event("SYSTEM", f"Deleted investigation session: {folder_name} by {_actor()}", level="WARN")
-            return jsonify({"success": True})
-        except Exception:
-            return jsonify({"success": False, "error": "Failed to delete investigation directory."}), 500
+        with _pipeline_launch_lock:
+            if bridge.pipeline_status in BUSY_PIPELINE_STATUSES and bridge.active_investigation_id == folder_name:
+                return jsonify({"success": False, "error": "Cannot delete an active running investigation. Stop it first."}), 409
+            try:
+                shutil.rmtree(target)
+                if bridge.active_investigation_id == folder_name:
+                    bridge.active_investigation_id = None
+            except Exception:
+                return jsonify({"success": False, "error": "Failed to delete investigation directory."}), 500
+        bridge.log_event("SYSTEM", f"Deleted investigation session: {folder_name} by {_actor()}", level="WARN")
+        return jsonify({"success": True})
 
     def _audit(finding_id, action, actor, reason=None, details=None):
         with get_session() as session:
@@ -312,12 +384,12 @@ def register_routes(app):
 
     @app.route("/api/findings/dismiss", methods=["POST"])
     def dismiss_finding():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
         status = data.get("status", "dismissed")
-        reason = (data.get("reason") or "").strip()
+        reason = _str_strip(data.get("reason"))
         actor = _actor()
-        if not finding_id or status not in _VALID_DISMISS_STATUSES:
+        if not finding_id or not isinstance(finding_id, str) or not isinstance(status, str) or status not in _VALID_DISMISS_STATUSES:
             return jsonify({"success": False, "error": "Missing finding_id or invalid status"}), 400
 
         with get_session() as session:
@@ -334,13 +406,13 @@ def register_routes(app):
 
     @app.route("/api/findings/bulk-dismiss", methods=["POST"])
     def bulk_dismiss_findings():
-        data = request.get_json(silent=True) or {}
-        finding_ids = data.get("finding_ids") or []
+        data = _json_dict()
+        finding_ids, err = _validate_str_list(data.get("finding_ids"), "finding_ids")
         status = data.get("status", "dismissed")
-        reason = (data.get("reason") or "").strip()
+        reason = _str_strip(data.get("reason"))
         actor = _actor()
-        if not finding_ids or status not in _VALID_DISMISS_STATUSES:
-            return jsonify({"success": False, "error": "No findings selected or invalid status"}), 400
+        if err or not finding_ids or not isinstance(status, str) or status not in _VALID_DISMISS_STATUSES:
+            return jsonify({"success": False, "error": err or "No findings selected or invalid status"}), 400
 
         now = datetime.now(timezone.utc).isoformat()
         with get_session() as session:
@@ -358,10 +430,10 @@ def register_routes(app):
 
     @app.route("/api/findings/restore", methods=["POST"])
     def restore_finding():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
         actor = _actor()
-        if not finding_id:
+        if not finding_id or not isinstance(finding_id, str):
             return jsonify({"success": False, "error": "Missing finding_id"}), 400
         with get_session() as session:
             overlay = session.get(FindingOverlay, finding_id) or FindingOverlay(finding_id=finding_id)
@@ -376,11 +448,11 @@ def register_routes(app):
 
     @app.route("/api/findings/delete", methods=["POST"])
     def delete_finding_permanently():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
-        reason = (data.get("reason") or "").strip()
+        reason = _str_strip(data.get("reason"))
         actor = _actor()
-        if not finding_id:
+        if not finding_id or not isinstance(finding_id, str):
             return jsonify({"success": False, "error": "Missing finding_id"}), 400
 
         finding = bridge.get_finding_by_id(finding_id)
@@ -406,12 +478,12 @@ def register_routes(app):
 
     @app.route("/api/findings/bulk-delete", methods=["POST"])
     def bulk_delete_findings_permanently():
-        data = request.get_json(silent=True) or {}
-        finding_ids = data.get("finding_ids") or []
-        reason = (data.get("reason") or "").strip()
+        data = _json_dict()
+        finding_ids, err = _validate_str_list(data.get("finding_ids"), "finding_ids")
+        reason = _str_strip(data.get("reason"))
         actor = _actor()
-        if not finding_ids:
-            return jsonify({"success": False, "error": "No findings selected"}), 400
+        if err or not finding_ids:
+            return jsonify({"success": False, "error": err or "No findings selected"}), 400
 
         now = datetime.now(timezone.utc).isoformat()
         deleted_ids = []
@@ -438,11 +510,11 @@ def register_routes(app):
 
     @app.route("/api/findings/assign", methods=["POST"])
     def assign_finding():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
-        assigned_to = (data.get("assigned_to") or "").strip() or None
+        assigned_to = _str_strip(data.get("assigned_to")) or None
         actor = _actor()
-        if not finding_id:
+        if not finding_id or not isinstance(finding_id, str):
             return jsonify({"success": False, "error": "Missing finding_id"}), 400
         with get_session() as session:
             overlay = session.get(FindingOverlay, finding_id) or FindingOverlay(finding_id=finding_id)
@@ -454,11 +526,11 @@ def register_routes(app):
 
     @app.route("/api/findings/tag", methods=["POST"])
     def tag_finding():
-        data = request.json or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
         tags = data.get("tags")
-        if not finding_id or tags is None:
-            return jsonify({"success": False, "error": "Missing finding_id or tags"}), 400
+        if not finding_id or not isinstance(finding_id, str) or not isinstance(tags, list):
+            return jsonify({"success": False, "error": "Missing finding_id or tags (must be a list)"}), 400
         with get_session() as session:
             overlay = session.get(FindingOverlay, finding_id) or FindingOverlay(finding_id=finding_id)
             overlay.tags = list(dict.fromkeys([str(t).strip() for t in tags if str(t).strip()]))
@@ -468,11 +540,13 @@ def register_routes(app):
 
     @app.route("/api/findings/bulk-tag", methods=["POST"])
     def bulk_tag_findings():
-        data = request.json or {}
-        finding_ids = data.get("finding_ids") or []
-        add_tags = [str(t).strip() for t in (data.get("add_tags") or []) if str(t).strip()]
-        if not finding_ids or not add_tags:
-            return jsonify({"success": False, "error": "Missing finding_ids or add_tags"}), 400
+        data = _json_dict()
+        finding_ids, err = _validate_str_list(data.get("finding_ids"), "finding_ids")
+        if err or not finding_ids:
+            return jsonify({"success": False, "error": err or "Missing finding_ids"}), 400
+        add_tags, tag_err = _validate_str_list(data.get("add_tags"), "add_tags")
+        if tag_err or not add_tags:
+            return jsonify({"success": False, "error": tag_err or "Missing add_tags"}), 400
         now = datetime.now(timezone.utc).isoformat()
         with get_session() as session:
             for finding_id in finding_ids:
@@ -484,11 +558,11 @@ def register_routes(app):
 
     @app.route("/api/findings/mitre", methods=["POST"])
     def set_finding_mitre():
-        data = request.json or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
         techniques = data.get("mitre_techniques")
-        if not finding_id or techniques is None:
-            return jsonify({"success": False, "error": "Missing finding_id or mitre_techniques"}), 400
+        if not finding_id or not isinstance(finding_id, str) or not isinstance(techniques, list):
+            return jsonify({"success": False, "error": "Missing finding_id or mitre_techniques (must be a list)"}), 400
         with get_session() as session:
             overlay = session.get(FindingOverlay, finding_id) or FindingOverlay(finding_id=finding_id)
             overlay.mitre_techniques = list(dict.fromkeys([str(t).strip() for t in techniques if str(t).strip()]))
@@ -502,13 +576,16 @@ def register_routes(app):
 
     @app.route("/api/findings/confidence", methods=["POST"])
     def set_finding_confidence():
-        data = request.json or {}
+        data = _json_dict()
         finding_id = data.get("finding_id")
         confidence = data.get("confidence")
-        if not finding_id or confidence is None:
+        if not finding_id or not isinstance(finding_id, str) or confidence is None:
             return jsonify({"success": False, "error": "Missing finding_id or confidence"}), 400
         try:
-            confidence = max(0, min(100, float(confidence)))
+            confidence = float(confidence)
+            if not math.isfinite(confidence):
+                return jsonify({"success": False, "error": "confidence must be a finite number 0-100"}), 400
+            confidence = max(0, min(100, confidence))
         except (TypeError, ValueError):
             return jsonify({"success": False, "error": "confidence must be a number 0-100"}), 400
         with get_session() as session:
@@ -520,10 +597,10 @@ def register_routes(app):
 
     @app.route("/api/findings/cluster", methods=["POST"])
     def cluster_findings():
-        data = request.json or {}
-        finding_ids = data.get("finding_ids") or []
-        if len(finding_ids) < 2:
-            return jsonify({"success": False, "error": "Select at least 2 findings to merge"}), 400
+        data = _json_dict()
+        finding_ids, err = _validate_str_list(data.get("finding_ids"), "finding_ids")
+        if err or len(finding_ids) < 2:
+            return jsonify({"success": False, "error": err or "Select at least 2 findings to merge"}), 400
         cluster_id = "manual-" + uuid.uuid4().hex[:12]
         now = datetime.now(timezone.utc).isoformat()
         with get_session() as session:
@@ -540,10 +617,10 @@ def register_routes(app):
 
     @app.route("/api/findings/manual", methods=["POST"])
     def add_manual_finding():
-        data = request.json or {}
-        anomaly_type = (data.get("anomaly_type") or "").strip()
-        severity = (data.get("severity") or "Medium").strip()
-        justification = (data.get("justification") or "").strip()
+        data = _json_dict()
+        anomaly_type = _str_strip(data.get("anomaly_type"))
+        severity = _str_strip(data.get("severity"), "Medium") or "Medium"
+        justification = _str_strip(data.get("justification"))
         if not anomaly_type or not justification:
             return jsonify({"success": False, "error": "anomaly_type and justification are required"}), 400
 
@@ -553,13 +630,13 @@ def register_routes(app):
             session.add(ManualFinding(
                 finding_id=finding_id,
                 case_staging_dir=bridge.active_investigation_id,
-                agent_label=(data.get("agent_label") or "Manual Entry").strip(),
-                filepath=(data.get("filepath") or "").strip() or None,
+                agent_label=_str_strip(data.get("agent_label"), "Manual Entry") or "Manual Entry",
+                filepath=_str_strip(data.get("filepath")) or None,
                 anomaly_type=anomaly_type,
                 severity=severity,
                 justification=justification,
-                recommended_action=(data.get("recommended_action") or "").strip(),
-                artifact_note=(data.get("artifact_note") or "").strip() or None,
+                recommended_action=_str_strip(data.get("recommended_action")),
+                artifact_note=_str_strip(data.get("artifact_note")) or None,
                 created_by=_actor(),
                 created_at=now,
             ))
@@ -582,8 +659,8 @@ def register_routes(app):
 
     @app.route("/api/findings/<finding_id>/comments", methods=["POST"])
     def add_finding_comment(finding_id):
-        data = request.get_json(silent=True) or {}
-        body = (data.get("body") or "").strip()
+        data = _json_dict()
+        body = _str_strip(data.get("body"))
         author = _actor()
         if not body:
             return jsonify({"success": False, "error": "Comment body is required"}), 400
@@ -609,14 +686,22 @@ def register_routes(app):
     def heartbeat_finding_lock(finding_id):
         actor = _actor()
         now = time.time()
-        with get_session() as session:
-            lock = session.get(FindingLock, finding_id)
-            if lock and not lock.is_stale() and lock.locked_by != actor:
-                return jsonify({"success": False, "locked_by": lock.locked_by}), 409
-            lock = lock or FindingLock(finding_id=finding_id, locked_by=actor, locked_at=now)
-            lock.locked_by = actor
-            lock.locked_at = now
-            session.merge(lock)
+        try:
+            with get_session() as session:
+                lock = session.get(FindingLock, finding_id)
+                if lock and not lock.is_stale() and lock.locked_by != actor:
+                    return jsonify({"success": False, "locked_by": lock.locked_by}), 409
+                if lock is None:
+                    lock = FindingLock(finding_id=finding_id, locked_by=actor, locked_at=now)
+                    session.add(lock)
+                else:
+                    lock.locked_by = actor
+                    lock.locked_at = now
+        except IntegrityError:
+            with get_session() as session:
+                existing = session.get(FindingLock, finding_id)
+                locked_by = existing.locked_by if existing else "another analyst"
+            return jsonify({"success": False, "locked_by": locked_by}), 409
         return jsonify({"success": True})
 
     @app.route("/api/findings/<finding_id>/lock", methods=["DELETE"])
@@ -642,24 +727,44 @@ def register_routes(app):
             return jsonify({"success": False, "error": "Missing value"}), 400
         return jsonify({"value": value, "links": finding_utils.build_pivot_links(value)})
 
+    def _resolve_staging_artifact_file(filepath) -> str:
+        """Return the real path iff `filepath` resolves inside one of PROJECT_ROOT's
+        investigation_staging_* directories and is an existing regular file."""
+        if not filepath or not isinstance(filepath, str) or _is_unc_path(filepath):
+            return ""
+        try:
+            real_root = os.path.realpath(PROJECT_ROOT)
+            real_path = os.path.realpath(filepath)
+            norm_root = os.path.normcase(real_root)
+            norm_path = os.path.normcase(real_path)
+            if os.path.commonpath([norm_root, norm_path]) != norm_root or norm_path == norm_root:
+                return ""
+            rel = os.path.relpath(real_path, real_root)
+            top_dir = rel.split(os.sep)[0]
+            if not _STAGING_DIR_RE.fullmatch(top_dir):
+                return ""
+            if not os.path.isfile(real_path):
+                return ""
+            return real_path
+        except (ValueError, OSError):
+            return ""
+
     @app.route("/api/findings/<finding_id>/timeline-context", methods=["GET"])
     def get_finding_timeline_context(finding_id):
         """Best-effort temporal context for a finding: if its artifact path
-        still exists on disk, surrounding-time context is its own filesystem
-        timestamps -- this codebase has no persisted, queryable super-timeline
-        store to correlate against, so this is intentionally best-effort
-        rather than a full timeline join."""
+        resolves inside an investigation_staging_* directory under PROJECT_ROOT,
+        derive filesystem timestamps from it."""
         finding = bridge.get_finding_by_id(finding_id)
         if not finding:
             return jsonify({"success": False, "error": "Finding not found"}), 404
-        filepath = finding.get("filepath")
-        if not filepath or _is_unc_path(str(filepath)) or not os.path.isfile(filepath):
+        resolved_path = _resolve_staging_artifact_file(finding.get("filepath"))
+        if not resolved_path:
             return jsonify({
                 "success": True, "available": False,
-                "note": "No on-disk artifact path available for this finding to derive timestamps from.",
+                "note": "No on-disk artifact path available inside investigation staging for this finding to derive timestamps from.",
             })
         try:
-            stats = os.stat(filepath)
+            stats = os.stat(resolved_path)
             return jsonify({
                 "success": True, "available": True,
                 "created_utc": datetime.fromtimestamp(stats.st_ctime, tz=timezone.utc).isoformat(),
@@ -676,14 +781,15 @@ def register_routes(app):
 
     @app.route("/api/findings/save-as-ioc", methods=["POST"])
     def save_findings_as_ioc():
-        data = request.get_json(silent=True) or {}
-        finding_ids = data.get("finding_ids") or []
-        tlp = data.get("tlp", "amber")
+        data = _json_dict()
+        finding_ids, err = _validate_str_list(data.get("finding_ids"), "finding_ids")
+        tlp = _str_strip(data.get("tlp"), "amber") or "amber"
         actor = _actor()
-        if not finding_ids:
-            return jsonify({"success": False, "error": "No findings selected"}), 400
+        if err or not finding_ids:
+            return jsonify({"success": False, "error": err or "No findings selected"}), 400
 
         created = []
+        audit_pairs = []
         now = datetime.now(timezone.utc).isoformat()
         with get_session() as session:
             for finding_id in finding_ids:
@@ -701,7 +807,9 @@ def register_routes(app):
                     added_at=now, notes=finding.get("justification"),
                 ))
                 created.append(ioc_id)
-                _audit(finding_id, "saved_as_ioc", actor, details={"ioc_id": ioc_id})
+                audit_pairs.append((finding_id, ioc_id))
+        for finding_id, ioc_id in audit_pairs:
+            _audit(finding_id, "saved_as_ioc", actor, details={"ioc_id": ioc_id})
         return jsonify({"success": True, "created_ioc_ids": created})
 
     @app.route("/api/iocs", methods=["GET"])
@@ -763,10 +871,19 @@ def register_routes(app):
 
     @app.route("/api/findings/export", methods=["POST"])
     def export_findings_report():
-        data = request.json or {}
-        finding_ids = data.get("finding_ids") or []
-        fmt = data.get("format", "markdown").lower()
+        data = _json_dict()
+        raw_ids = data.get("finding_ids")
+        if raw_ids is not None:
+            finding_ids, err = _validate_str_list(raw_ids, "finding_ids")
+            if err:
+                return jsonify({"success": False, "error": err}), 400
+        else:
+            finding_ids = []
+        raw_fmt = data.get("format", "markdown")
+        fmt = raw_fmt.strip().lower() if isinstance(raw_fmt, str) else "markdown"
         template = data.get("template", "technical_forensic")
+        if not isinstance(template, str):
+            template = "technical_forensic"
         redact_pii = bool(data.get("redact_pii", False))
         include_chain_of_custody = bool(data.get("include_chain_of_custody", True))
 
@@ -798,8 +915,9 @@ def register_routes(app):
 
     @app.route("/api/findings/<finding_id>/enrich", methods=["POST"])
     def enrich_finding(finding_id):
-        data = request.json or {}
-        action = data.get("action", "deep_analyze")
+        data = _json_dict()
+        raw_action = data.get("action", "deep_analyze")
+        action = raw_action.strip() if isinstance(raw_action, str) and raw_action.strip() else "deep_analyze"
         finding = bridge.get_finding_by_id(finding_id)
         if not finding:
             return jsonify({"success": False, "error": "Finding not found"}), 404
@@ -807,6 +925,7 @@ def register_routes(app):
             return jsonify({"success": False, "error": "Only agent-derived findings can be re-analyzed"}), 400
 
         agent_id = finding["agent_id"]
+        origin_inv_id = bridge.active_investigation_id
         job_id = "job-" + uuid.uuid4().hex[:16]
         now = datetime.now(timezone.utc).isoformat()
         with get_session() as session:
@@ -821,9 +940,10 @@ def register_routes(app):
                 job.status = "running"
                 session.merge(job)
             try:
-                state = bridge.agent_states.get(agent_id, {})
+                with bridge._lock:
+                    state = dict(bridge.agent_states.get(agent_id, {}))
                 raw_data_parsed = state.get("raw_data_parsed")
-                prior_ai_analysis = state.get("ai_analysis") or {}
+                prior_ai_analysis = dict(state.get("ai_analysis") or {})
                 result = asyncio.run(finding_utils.run_deep_analysis(
                     finding.get("agent_label", agent_id), raw_data_parsed, prior_ai_analysis, action
                 ))
@@ -832,11 +952,18 @@ def register_routes(app):
 
                 new_anomalies = result.get("anomalies_found") or []
                 if isinstance(new_anomalies, list) and new_anomalies:
-                    merged = list(prior_ai_analysis.get("anomalies_found") or []) + new_anomalies
-                    state["ai_analysis"] = {**prior_ai_analysis, "anomalies_found": merged,
-                                             "summary": result.get("summary", prior_ai_analysis.get("summary", ""))}
-                    bridge.agent_states[agent_id] = state
-                    bridge.save_snapshot(force=True)
+                    with bridge._lock:
+                        if origin_inv_id and bridge.active_investigation_id == origin_inv_id:
+                            cur_state = dict(bridge.agent_states.get(agent_id, {}))
+                            cur_ai = cur_state.get("ai_analysis") or prior_ai_analysis
+                            merged = list(cur_ai.get("anomalies_found") or []) + new_anomalies
+                            cur_state["ai_analysis"] = {
+                                **cur_ai,
+                                "anomalies_found": merged,
+                                "summary": result.get("summary", cur_ai.get("summary", "")),
+                            }
+                            bridge.agent_states[agent_id] = cur_state
+                            bridge.save_snapshot(force=True)
 
                 summary = result.get("summary") or "Deep analysis completed with no summary returned."
                 with get_session() as session:
@@ -897,12 +1024,15 @@ def register_routes(app):
 
     @app.route("/api/saved-views", methods=["POST"])
     def create_saved_view():
-        data = request.json or {}
-        name = (data.get("name") or "").strip()
+        data = _json_dict()
+        name = _str_strip(data.get("name"))
         if not name:
             return jsonify({"success": False, "error": "Name is required"}), 400
+        filters = data.get("filters")
+        if not isinstance(filters, dict):
+            filters = {}
         with get_session() as session:
-            view = SavedView(name=name, filters=data.get("filters") or {},
+            view = SavedView(name=name, filters=filters,
                               created_by=_actor(),
                               created_at=datetime.now(timezone.utc).isoformat())
             session.add(view)
@@ -939,12 +1069,16 @@ def register_routes(app):
 
     @app.route("/api/logs", methods=["GET"])
     def get_logs():
-        return jsonify({"logs": bridge.logs})
+        with bridge._lock:
+            logs_copy = list(bridge.logs)
+        return jsonify({"logs": logs_copy})
 
     @app.route("/api/hitl/pending", methods=["GET"])
     def get_pending_hitl():
+        with bridge._lock:
+            pending_items = list(bridge.pending_approvals.items())
         pending_list = []
-        for agent_name, record in bridge.pending_approvals.items():
+        for agent_name, record in pending_items:
             pending_list.append({
                 "agent_name": agent_name,
                 "timestamp": record["timestamp"],
@@ -955,37 +1089,39 @@ def register_routes(app):
 
     @app.route("/api/hitl/approve", methods=["POST"])
     def approve_hitl():
-        data = request.json or {}
+        data = _json_dict()
         agent_name = data.get("agent_name")
-        if not agent_name:
+        if not agent_name or not isinstance(agent_name, str):
             return jsonify({"success": False, "error": "Missing agent_name"}), 400
         success = bridge.submit_hitl_decision(agent_name=agent_name, action="APPROVE")
         return jsonify({"success": success})
 
     @app.route("/api/hitl/revise", methods=["POST"])
     def revise_hitl():
-        data = request.json or {}
+        data = _json_dict()
         agent_name = data.get("agent_name")
-        feedback = data.get("feedback", "").strip()
-        if not agent_name or not feedback:
+        feedback = _str_strip(data.get("feedback"))
+        if not agent_name or not isinstance(agent_name, str) or not feedback:
             return jsonify({"success": False, "error": "Missing agent_name or feedback"}), 400
         success = bridge.submit_hitl_decision(agent_name=agent_name, action="REVISE", feedback=feedback)
         return jsonify({"success": success})
 
     @app.route("/api/investigation/pause", methods=["POST"])
     def pause_investigation():
+        if bridge.pipeline_status != "RUNNING":
+            return jsonify({"success": False, "error": "Can only pause a running investigation."}), 400
         bridge.set_pause_state(True)
         return jsonify({"success": True, "status": "PAUSED"})
 
     @app.route("/api/investigation/resume", methods=["POST"])
     def resume_investigation():
+        if bridge.pipeline_status != "PAUSED":
+            return jsonify({"success": False, "error": "Can only resume a paused investigation."}), 400
         bridge.set_pause_state(False)
         return jsonify({"success": True, "status": "RUNNING"})
 
     @app.route("/api/investigation/stop", methods=["POST"])
     def stop_investigation_endpoint():
-        if hasattr(bridge, "cancel_event"):
-            bridge.cancel_event.set()
         if bridge.pipeline_status == "COLLECTING" and bridge.active_investigation_id:
             active_path = resolve_staging_dir(bridge.active_investigation_id)
             if active_path:
@@ -996,17 +1132,18 @@ def register_routes(app):
                     pass
 
         bridge.save_snapshot(force=True)
-        bridge.pipeline_status = "IDLE"
-        bridge.active_investigation_id = None
+        cancel_active_pipeline()
         bridge.set_pause_state(False, announce=False)
         bridge.reset_state()
+        if hasattr(bridge, "cancel_event"):
+            bridge.cancel_event.set()
         bridge.log_event("SYSTEM", f"Pipeline reset back to IDLE setup state by {_actor()}.", level="WARN")
         return jsonify({"success": True})
 
     @app.route("/api/investigation/context", methods=["POST"])
     def save_case_context():
-        data = request.get_json(silent=True) or {}
-        context_text = (data.get("context_text") or "").strip()
+        data = _json_dict()
+        context_text = _str_strip(data.get("context_text"))
         staging_dir = data.get("staging_dir")
         staging_path = None
         if staging_dir:
@@ -1140,11 +1277,16 @@ def register_routes(app):
 
     @app.route("/api/agents", methods=["GET"])
     def list_agents():
+        with bridge._lock:
+            nodes_snapshot = list(bridge.nodes.items())
+            states_snapshot = dict(bridge.agent_states)
+            pending_snapshot = dict(bridge.pending_approvals)
+            prompts_snapshot = dict(bridge.prompt_overrides)
         agents_data = []
-        for agent_id, node in bridge.nodes.items():
-            state_record = bridge.agent_states.get(agent_id, {})
-            hitl_record = bridge.pending_approvals.get(agent_id, {})
-            prompt = bridge.prompt_overrides.get(agent_id, f"Baseline System Prompt for {node['label']}")
+        for agent_id, node in nodes_snapshot:
+            state_record = states_snapshot.get(agent_id, {})
+            hitl_record = pending_snapshot.get(agent_id, {})
+            prompt = prompts_snapshot.get(agent_id, f"Baseline System Prompt for {node['label']}")
             agents_data.append({
                 "id": agent_id,
                 "label": node["label"],
@@ -1160,11 +1302,12 @@ def register_routes(app):
 
     @app.route("/api/agents/<agent_name>/prompt", methods=["POST"])
     def update_agent_prompt(agent_name):
-        data = request.json or {}
-        new_prompt = data.get("system_prompt", "").strip()
+        data = _json_dict()
+        new_prompt = _str_strip(data.get("system_prompt"))
         if not new_prompt:
             return jsonify({"success": False, "error": "Prompt cannot be empty"}), 400
-        bridge.prompt_overrides[agent_name] = new_prompt
+        with bridge._lock:
+            bridge.prompt_overrides[agent_name] = new_prompt
         bridge.log_event(agent_name, "System prompt overridden by analyst.", level="INFO")
         return jsonify({"success": True, "agent_name": agent_name, "system_prompt": new_prompt})
 
@@ -1181,17 +1324,27 @@ def register_routes(app):
         (which may be nested arbitrarily deep on any drive) instead of
         sweeping a whole drive letter."""
         staging_abs = safe_staging_path(staging_dir) or os.path.abspath(staging_dir)
-        collector_cmd = [
-            sys.executable, "-m", "collectors.collector",
-            "--staging", staging_abs,
-            "--scope", scope,
-        ]
+        if getattr(sys, "frozen", False):
+            collector_cmd = [
+                sys.executable, "--run-collector",
+                "--staging", staging_abs,
+                "--scope", scope,
+            ]
+            collector_cwd = os.path.dirname(os.path.abspath(sys.executable))
+        else:
+            collector_cmd = [
+                sys.executable, "-m", "collectors.collector",
+                "--staging", staging_abs,
+                "--scope", scope,
+            ]
+            collector_cwd = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
         if folder_path:
             collector_cmd += ["--folder", folder_path]
         else:
             collector_cmd += ["--drive", drive_letter]
         # Merge stderr into stdout to avoid classic Windows 4KB pipe buffer
         # deadlocks, and enforce a real wall-clock 30-minute timeout.
+        global _active_collector_proc
         proc = subprocess.Popen(
             collector_cmd,
             stdout=subprocess.PIPE,
@@ -1199,9 +1352,11 @@ def register_routes(app):
             text=True,
             bufsize=1,
             errors='replace',
-            cwd=PROJECT_ROOT,
+            cwd=collector_cwd,
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
+        with _pipeline_launch_lock:
+            _active_collector_proc = proc
         deadline = time.time() + 1800
         tail_lines = []
         timed_out = False
@@ -1209,6 +1364,12 @@ def register_routes(app):
         def _watchdog():
             nonlocal timed_out
             while proc.poll() is None:
+                if hasattr(bridge, "cancel_event") and bridge.cancel_event.is_set():
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    return
                 if time.time() > deadline:
                     timed_out = True
                     try:
@@ -1220,15 +1381,20 @@ def register_routes(app):
 
         wd = threading.Thread(target=_watchdog, daemon=True)
         wd.start()
-        for line in iter(proc.stdout.readline, ''):
-            clean = line.strip()
-            if clean:
-                bridge.log_event("COLLECTOR", clean, level="INFO")
-                tail_lines.append(clean)
-                if len(tail_lines) > 20:
-                    tail_lines.pop(0)
-        proc.stdout.close()
-        proc.wait(timeout=30)
+        try:
+            for line in iter(proc.stdout.readline, ''):
+                clean = line.strip()
+                if clean:
+                    bridge.log_event("COLLECTOR", clean, level="INFO")
+                    tail_lines.append(clean)
+                    if len(tail_lines) > 20:
+                        tail_lines.pop(0)
+            proc.stdout.close()
+            proc.wait(timeout=30)
+        finally:
+            with _pipeline_launch_lock:
+                if _active_collector_proc is proc:
+                    _active_collector_proc = None
         if timed_out:
             raise subprocess.TimeoutExpired(collector_cmd, 1800)
         if proc.returncode != 0:
@@ -1247,10 +1413,16 @@ def register_routes(app):
                 pass
         return "completed"
 
-    def _run_agent_swarm(staging_dir, scope):
+    def _run_agent_swarm(staging_dir, scope, run_gen=None):
         from agents.orchestrators.master_analyst import MasterAnalystAgent
+        staging_abs = safe_staging_path(staging_dir) or staging_dir
         master = MasterAnalystAgent()
-        final_report = asyncio.run(master.execute_full_investigation(staging_dir=staging_dir, scope=scope))
+        final_report = asyncio.run(master.execute_full_investigation(staging_dir=staging_abs, scope=scope))
+
+        if (hasattr(bridge, "cancel_event") and bridge.cancel_event.is_set()) or (
+            run_gen is not None and run_gen != _pipeline_run_gen
+        ):
+            return
 
         father_errors = final_report.get("father_agent_errors", {})
         father_reports = final_report.get("father_agent_reports", {})
@@ -1274,12 +1446,14 @@ def register_routes(app):
 
     @app.route("/api/investigation/start", methods=["POST"])
     def start_investigation():
-        data = request.get_json(silent=True) or {}
+        global _pipeline_run_gen
+        data = _json_dict()
         staging_dir = data.get("staging_dir")
-        scope = (data.get("scope") or "ALL").upper()
-        drive_letter = str(data.get("drive_letter", "SKIP")).strip()
-        target_folder = (data.get("target_folder") or "").strip()
-        context_text = (data.get("context_text") or "").strip()
+        scope = _str_strip(data.get("scope"), "ALL").upper() or "ALL"
+        raw_drive = data.get("drive_letter", "SKIP")
+        drive_letter = raw_drive.strip() if isinstance(raw_drive, str) else str(raw_drive).strip()
+        target_folder = _str_strip(data.get("target_folder"))
+        context_text = _str_strip(data.get("context_text"))
 
         if scope not in _VALID_SCOPES:
             return jsonify({"success": False, "error": f"Invalid scope: {scope!r}"}), 400
@@ -1303,11 +1477,13 @@ def register_routes(app):
             return jsonify({"success": False, "error": "Invalid staging directory"}), 400
 
         initial_status = "COLLECTING" if (drive_letter != "SKIP" or target_folder) else "RUNNING"
-        with pipeline_launch_lock:
+        with _pipeline_launch_lock:
             if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
                 return jsonify({"success": False, "error": "Investigation is already running"}), 400
             previous_status = bridge.pipeline_status
             bridge.pipeline_status = initial_status
+            _pipeline_run_gen += 1
+            run_gen = _pipeline_run_gen
 
         try:
             os.makedirs(staging_abs, exist_ok=True)
@@ -1318,35 +1494,50 @@ def register_routes(app):
                 with open(os.path.join(staging_abs, "event_context.txt"), "w", encoding="utf-8") as f:
                     f.write(context_text)
         except Exception:
-            bridge.pipeline_status = previous_status
+            with _pipeline_launch_lock:
+                if run_gen == _pipeline_run_gen:
+                    bridge.pipeline_status = previous_status
             return jsonify({"success": False, "error": "Could not prepare staging directory."}), 500
-
-        if hasattr(bridge, "cancel_event"):
-            bridge.cancel_event.clear()
 
         # A brand new investigation starts from a clean slate; resuming an
         # existing one restores whatever topology/findings/log state it was
         # last left with instead of wiping it.
-        if is_new_investigation:
-            bridge.reset_state()
-        else:
-            bridge.load_snapshot(staging_dir)
-        bridge.set_pause_state(False, announce=False)
-        bridge.active_investigation_id = staging_dir
+        # Perform all bridge state transitions under _pipeline_launch_lock after
+        # verifying run_gen so an interleaved /api/investigation/stop cannot be
+        # clobbered by a stale launch.
+        upload_gate = None
+        with _pipeline_launch_lock:
+            if run_gen != _pipeline_run_gen:
+                return jsonify({"success": False, "error": "Investigation was cancelled before starting."}), 409
+            if is_new_investigation:
+                bridge.reset_state()
+            else:
+                bridge.load_snapshot(staging_dir)
+            # Clear cancel_event AFTER reset_state()/load_snapshot(), because
+            # reset_state() invokes cancel_pending_waits() which sets cancel_event.
+            if hasattr(bridge, "cancel_event"):
+                bridge.cancel_event.clear()
+            bridge.set_pause_state(False, announce=False)
+            bridge.active_investigation_id = staging_dir
+
+            # The dashboard creates the investigation FIRST and uploads attached
+            # files/dumps AFTERWARDS (it needs the staging_dir this call returns).
+            # Without a gate, a SKIP-drive run would start File/Memory analysis
+            # before the uploads land and analyse an empty folder. The client sets
+            # wait_for_uploads and calls /api/investigation/uploads-complete when
+            # it is done; the timeout guarantees a crashed browser can't wedge it.
+            if data.get("wait_for_uploads"):
+                upload_gate = threading.Event()
+                _upload_gates[staging_dir] = upload_gate
+
         bridge.log_event("MASTER", f"Starting investigation scope {scope} on staging: {staging_dir}", level="INFO")
 
-        # The dashboard creates the investigation FIRST and uploads attached
-        # files/dumps AFTERWARDS (it needs the staging_dir this call returns).
-        # Without a gate, a SKIP-drive run would start File/Memory analysis
-        # before the uploads land and analyse an empty folder. The client sets
-        # wait_for_uploads and calls /api/investigation/uploads-complete when
-        # it is done; the timeout guarantees a crashed browser can't wedge it.
-        upload_gate = None
-        if data.get("wait_for_uploads"):
-            upload_gate = threading.Event()
-            upload_gates[staging_dir] = upload_gate
+        def _is_cancelled() -> bool:
+            return (hasattr(bridge, "cancel_event") and bridge.cancel_event.is_set()) or run_gen != _pipeline_run_gen
 
         def run_wrapper():
+            if _is_cancelled():
+                return
             try:
                 # Phase 1: Run collector if a drive or a custom folder was specified
                 if drive_letter != "SKIP" or target_folder:
@@ -1355,6 +1546,8 @@ def register_routes(app):
                     bridge.update_node_state("Master_Analyst_Agent", "GREEN")
                     bridge.pipeline_status = "COLLECTING"
                     outcome = _run_collector_subprocess(staging_dir, drive_letter, scope, folder_path=target_folder or None)
+                    if _is_cancelled():
+                        return
                     if outcome == "failed":
                         bridge.pipeline_status = "ERROR"
                         return
@@ -1369,18 +1562,28 @@ def register_routes(app):
                     bridge.log_event("COLLECTOR", "Evidence collection completed successfully", level="INFO")
 
                 # Phase 2: AI Agent Swarm Analysis
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "RUNNING"
                 if upload_gate is not None:
                     bridge.log_event("MASTER", "Waiting for attached file uploads to finish before analysis...", level="INFO")
                     if not upload_gate.wait(timeout=UPLOAD_GATE_TIMEOUT_SECONDS):
-                        bridge.log_event("MASTER", "Upload confirmation not received in time -- starting analysis with whatever was uploaded.", level="WARN")
-                    upload_gates.pop(staging_dir, None)
+                        if not _is_cancelled():
+                            bridge.log_event("MASTER", "Upload confirmation not received in time -- starting analysis with whatever was uploaded.", level="WARN")
+                    with _pipeline_launch_lock:
+                        _upload_gates.pop(staging_dir, None)
+                    if _is_cancelled():
+                        return
                 bridge.pipeline_status = "RUNNING"
-                _run_agent_swarm(staging_dir, scope)
+                _run_agent_swarm(staging_dir, scope, run_gen=run_gen)
             except subprocess.TimeoutExpired:
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "ERROR"
                 bridge.log_event("COLLECTOR", "Collection timed out after 30 minutes", level="ERROR")
             except Exception as e:
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "ERROR"
                 bridge.log_event("MASTER", f"Investigation encountered error: {e}", level="ERROR")
 
@@ -1388,8 +1591,10 @@ def register_routes(app):
         try:
             thread.start()
         except Exception as e:
-            bridge.pipeline_status = "ERROR"
-            upload_gates.pop(staging_dir, None)
+            with _pipeline_launch_lock:
+                if run_gen == _pipeline_run_gen:
+                    bridge.pipeline_status = "ERROR"
+                _upload_gates.pop(staging_dir, None)
             return jsonify({"success": False, "error": f"Could not start investigation thread: {e}"}), 500
 
         return jsonify({
@@ -1403,8 +1608,9 @@ def register_routes(app):
     def uploads_complete():
         """Releases the upload gate created by /api/investigation/start
         (wait_for_uploads=true) so Phase 2 analysis can begin."""
-        data = request.json or {}
-        gate = upload_gates.get((data.get("staging_dir") or "").strip())
+        data = _json_dict()
+        with _pipeline_launch_lock:
+            gate = _upload_gates.get(_str_strip(data.get("staging_dir")))
         if gate is None:
             return jsonify({"success": False, "error": "No investigation is waiting for uploads"}), 404
         gate.set()
@@ -1440,7 +1646,8 @@ def register_routes(app):
 
     @app.route("/api/investigation/continue-collecting", methods=["POST"])
     def continue_collecting():
-        data = request.get_json(silent=True) or {}
+        global _pipeline_run_gen
+        data = _json_dict()
         staging_dir = data.get("staging_dir") or bridge.active_investigation_id
         staging_abs = resolve_staging_dir(staging_dir) if staging_dir else None
         if not staging_abs:
@@ -1458,6 +1665,8 @@ def register_routes(app):
             return jsonify({"success": False, "error": "Could not read collection progress."}), 500
 
         drive_letter = progress.get("drive_letter")
+        if drive_letter is not None:
+            drive_letter = str(drive_letter).strip().rstrip("\\/")
         folder_path = progress.get("folder_path")
         scope = str(progress.get("scope", "ALL")).upper()
         if scope not in _VALID_SCOPES:
@@ -1465,27 +1674,30 @@ def register_routes(app):
         if folder_path:
             if _is_unc_path(str(folder_path)) or not os.path.isdir(folder_path):
                 return jsonify({"success": False, "error": "Recorded target folder is invalid or inaccessible."}), 400
-        elif not drive_letter or not _DRIVE_LETTER_RE.fullmatch(str(drive_letter)):
+        elif not drive_letter or not _DRIVE_LETTER_RE.fullmatch(drive_letter):
             return jsonify({"success": False, "error": "No valid drive letter or folder recorded for this collection."}), 400
 
-        with pipeline_launch_lock:
+        with _pipeline_launch_lock:
             if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
                 return jsonify({"success": False, "error": "An investigation is already active."}), 400
             bridge.pipeline_status = "COLLECTING"
+            _pipeline_run_gen += 1
+            run_gen = _pipeline_run_gen
 
-        stop_flag = os.path.join(staging_abs, "STOP_REQUESTED.flag")
-        if os.path.isfile(stop_flag):
-            try:
-                os.remove(stop_flag)
-            except Exception:
-                pass
+            stop_flag = os.path.join(staging_abs, "STOP_REQUESTED.flag")
+            if os.path.isfile(stop_flag):
+                try:
+                    os.remove(stop_flag)
+                except Exception:
+                    pass
 
-        if hasattr(bridge, "cancel_event"):
-            bridge.cancel_event.clear()
-        bridge.load_snapshot(staging_dir)
-        bridge.set_pause_state(False, announce=False)
-        bridge.active_investigation_id = staging_dir
-        bridge.update_node_state("Master_Analyst_Agent", "GREEN")
+            bridge.load_snapshot(staging_dir)
+            if hasattr(bridge, "cancel_event"):
+                bridge.cancel_event.clear()
+            bridge.set_pause_state(False, announce=False)
+            bridge.active_investigation_id = staging_dir
+            bridge.update_node_state("Master_Analyst_Agent", "GREEN")
+
         done = len(progress.get("completed_categories", []))
         bridge.log_event(
             "COLLECTOR",
@@ -1494,9 +1706,16 @@ def register_routes(app):
             level="INFO",
         )
 
+        def _is_cancelled() -> bool:
+            return (hasattr(bridge, "cancel_event") and bridge.cancel_event.is_set()) or run_gen != _pipeline_run_gen
+
         def continue_wrapper():
+            if _is_cancelled():
+                return
             try:
                 outcome = _run_collector_subprocess(staging_dir, drive_letter or "SKIP", scope, folder_path=folder_path)
+                if _is_cancelled():
+                    return
                 if outcome == "failed":
                     bridge.pipeline_status = "ERROR"
                     return
@@ -1505,12 +1724,18 @@ def register_routes(app):
                     bridge.log_event("COLLECTOR", "Evidence collection stopped again -- click Continue Collecting to resume.", level="WARN")
                     return
                 bridge.log_event("COLLECTOR", "Evidence collection completed successfully", level="INFO")
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "RUNNING"
-                _run_agent_swarm(staging_dir, scope)
+                _run_agent_swarm(staging_dir, scope, run_gen=run_gen)
             except subprocess.TimeoutExpired:
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "ERROR"
                 bridge.log_event("COLLECTOR", "Collection timed out after 30 minutes", level="ERROR")
             except Exception as e:
+                if _is_cancelled():
+                    return
                 bridge.pipeline_status = "ERROR"
                 bridge.log_event("MASTER", f"Investigation encountered error: {e}", level="ERROR")
 
@@ -1518,7 +1743,9 @@ def register_routes(app):
         try:
             thread.start()
         except Exception as e:
-            bridge.pipeline_status = "ERROR"
+            with _pipeline_launch_lock:
+                if run_gen == _pipeline_run_gen:
+                    bridge.pipeline_status = "ERROR"
             return jsonify({"success": False, "error": f"Could not start collection thread: {e}"}), 500
         return jsonify({"success": True, "status": "COLLECTING", "staging_dir": staging_dir})
 
@@ -1532,10 +1759,14 @@ def register_routes(app):
         bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
         candidates = [
             os.path.join(PROJECT_ROOT, "downloads", "IAI_Collector.exe"),
+        ]
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "downloads", "IAI_Collector.exe"))
+        candidates.extend([
             os.path.join(bundle_root, "downloads", "IAI_Collector.exe"),
             os.path.join(PROJECT_ROOT, "dist", "IAI_Collector.exe"),
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloads", "IAI_Collector.exe"),
-        ]
+        ])
         for path in candidates:
             if os.path.isfile(path):
                 return path
@@ -1681,6 +1912,7 @@ def register_routes(app):
         validates the uploaded .zip, creates a brand-new investigation staging
         directory, safely extracts the archive server-side, registers the case,
         and optionally auto-starts the AI Swarm analysis."""
+        global _pipeline_run_gen
         if "file" not in request.files:
             return jsonify({"success": False, "error": "No .zip file provided."}), 400
         up_file = request.files["file"]
@@ -1752,24 +1984,33 @@ def register_routes(app):
             )
 
             started = False
+            run_gen = None
             if auto_start:
-                with pipeline_launch_lock:
+                with _pipeline_launch_lock:
                     if bridge.pipeline_status not in BUSY_PIPELINE_STATUSES:
                         bridge.pipeline_status = "RUNNING"
+                        _pipeline_run_gen += 1
+                        run_gen = _pipeline_run_gen
+                        bridge.reset_state()
+                        if hasattr(bridge, "cancel_event"):
+                            bridge.cancel_event.clear()
+                        bridge.set_pause_state(False, announce=False)
+                        bridge.active_investigation_id = staging_dir
+                        bridge.save_snapshot(force=True)
                         started = True
 
             if started:
-                if hasattr(bridge, "cancel_event"):
-                    bridge.cancel_event.clear()
-                bridge.reset_state()
-                bridge.set_pause_state(False, announce=False)
-                bridge.active_investigation_id = staging_dir
-                bridge.save_snapshot(force=True)
+                def _is_cancelled() -> bool:
+                    return (hasattr(bridge, "cancel_event") and bridge.cancel_event.is_set()) or run_gen != _pipeline_run_gen
 
                 def _run_uploaded_host():
+                    if _is_cancelled():
+                        return
                     try:
-                        _run_agent_swarm(staging_dir, scope)
+                        _run_agent_swarm(staging_dir, scope, run_gen=run_gen)
                     except Exception as ex:
+                        if _is_cancelled():
+                            return
                         bridge.pipeline_status = "ERROR"
                         bridge.log_event("MASTER", f"Host ZIP investigation encountered error: {ex}", level="ERROR")
 

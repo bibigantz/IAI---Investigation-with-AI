@@ -40,13 +40,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.base_agent import BaseHITLAgent
 from core.models import FileIntakeRecord, MitreMapping, StaticAnalysisReport
-from core.utils import locate_staging_directory
+from core.utils import get_tools_dir, locate_staging_directory
 from . import file_common as fc
 from . import mcp_client
 
 AGENT_NAME = "CAPA_Capability_Mapper"
 MAX_CAPA_BINARIES = 15
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Namespaces whose capabilities are strong malicious signals on their own.
 _HIGH_NAMESPACES = (
@@ -83,7 +82,8 @@ def find_capa_cli() -> Optional[str]:
     found = shutil.which("capa")
     if found:
         return found
-    for candidate in (_PROJECT_ROOT / "tools" / "capa.exe", _PROJECT_ROOT / "tools" / "capa"):
+    tools_dir = get_tools_dir()
+    for candidate in (tools_dir / "capa.exe", tools_dir / "capa"):
         if candidate.is_file():
             return str(candidate)
     return None

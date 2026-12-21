@@ -262,15 +262,9 @@ class MalfindCorrelatorAgent(BaseHITLAgent):
         output_dir = staging_root / AGENT_NAME / "raw"
 
         if image_path is None:
-            deterministic_analysis = {
-                "agent_name": self.agent_name,
-                "status": "Clean",
-                "anomalies_found": [],
-                "summary": "No memory image found under MemoryDumps/raw/ -- correlation skipped.",
-            }
-            return await self.run_automated_with_hitl(
+            return await self.submit_skipped(
+                "No memory image found under MemoryDumps/raw/ -- correlation skipped.",
                 parsed_tool_data={"error": "no memory image staged"},
-                deterministic_analysis=deterministic_analysis,
             )
 
         # --dump is what makes Malfind write pid.<pid>.vad.<start>-<end>.dmp

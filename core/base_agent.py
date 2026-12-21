@@ -8,7 +8,7 @@ import subprocess
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
@@ -69,12 +69,24 @@ class BaseHITLAgent:
 
         from .llm_config import get_active_llm_config
         llm_config = get_active_llm_config()
-        self.llm_client = AsyncOpenAI(
-            api_key=llm_config["api_key"],
-            base_url=llm_config["base_url"],
-        )
+        self._llm_api_key = llm_config["api_key"]
+        self._llm_base_url = llm_config["base_url"]
+        self._llm_client: Optional[AsyncOpenAI] = None
         self.model_name = llm_config["model_name"]
         self.MAX_PAYLOAD_CHARS = llm_config["context_limit"]
+
+    @property
+    def llm_client(self) -> AsyncOpenAI:
+        if self._llm_client is None:
+            self._llm_client = AsyncOpenAI(
+                api_key=self._llm_api_key,
+                base_url=self._llm_base_url,
+            )
+        return self._llm_client
+
+    @llm_client.setter
+    def llm_client(self, value: Optional[AsyncOpenAI]) -> None:
+        self._llm_client = value
 
     @staticmethod
     def _validate_path_segments(base_path: Path, parts: List[str]) -> Path:
@@ -278,6 +290,16 @@ class BaseHITLAgent:
         except Exception:
             return {"signature_status": "CheckFailed", "signature_subject": None}
 
+    @staticmethod
+    def _is_safe_staged_file(fpath: Path, root_resolved: Path) -> bool:
+        """Skip symlinks and ensure the resolved file stays inside root_resolved."""
+        try:
+            if fpath.is_symlink():
+                return False
+            return fpath.resolve().is_relative_to(root_resolved)
+        except OSError:
+            return False
+
     def build_file_metadata_records(
         self,
         raw_dir: Path,
@@ -288,13 +310,17 @@ class BaseHITLAgent:
         status. Reuses _inventory_raw_file()'s executable/binary safe-read gate.
         """
         records: List[FileMetadataRecord] = []
-        if not raw_dir.exists():
+        if not raw_dir.exists() or raw_dir.is_symlink():
             return records
 
+        raw_resolved = raw_dir.resolve()
         signature_checks_used = 0
-        for root, _, files in os.walk(raw_dir):
+        for root, dirs, files in os.walk(raw_dir):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
             for fname in files:
                 fpath = Path(root) / fname
+                if not self._is_safe_staged_file(fpath, raw_resolved):
+                    continue
                 base = self._inventory_raw_file(fpath)
                 timestamps = self._get_file_timestamps(fpath)
 
@@ -366,7 +392,10 @@ class BaseHITLAgent:
         records = self.build_file_metadata_records(raw_dir, max_signature_checks=max_signature_checks)
         # Preserve any pre-existing metadata/ content (e.g. a directory manifest
         # written by the collector) before we add our own inventory CSV to it.
-        existing_metadata = self._read_metadata_dir(meta_dir)
+        existing_metadata = self._read_metadata_dir(
+            meta_dir,
+            exclude_filenames={f"{category}_file_inventory.csv"},
+        )
 
         if records:
             meta_dir.mkdir(parents=True, exist_ok=True)
@@ -421,17 +450,25 @@ class BaseHITLAgent:
         self,
         meta_dir: Path,
         metadata_row_filter: Optional[Dict[str, List[str]]] = None,
+        exclude_filenames: Optional[Set[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Read every file under a category's metadata/ folder: CSV files become
         row lists (optionally keyword-filtered), everything else (tool logs,
         JSON manifests, etc.) is read as truncated text."""
         entries: List[Dict[str, Any]] = []
-        if not meta_dir.exists():
+        if not meta_dir.exists() or meta_dir.is_symlink():
             return entries
 
-        for root, _, files in os.walk(meta_dir):
+        excluded = {name.lower() for name in exclude_filenames} if exclude_filenames else set()
+        meta_resolved = meta_dir.resolve()
+        for root, dirs, files in os.walk(meta_dir):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
             for fname in files:
+                if excluded and fname.lower() in excluded:
+                    continue
                 fpath = Path(root) / fname
+                if not self._is_safe_staged_file(fpath, meta_resolved):
+                    continue
                 ext = fpath.suffix.lower()
                 meta_entry: Dict[str, Any] = {"filename": fname}
 
@@ -476,10 +513,14 @@ class BaseHITLAgent:
             result["error"] = f"Category folder not found: {category_path}"
             return self._truncate_payload(json.dumps(result))
 
-        if raw_dir.exists():
-            for root, _, files in os.walk(raw_dir):
+        if raw_dir.exists() and not raw_dir.is_symlink():
+            raw_resolved = raw_dir.resolve()
+            for root, dirs, files in os.walk(raw_dir):
+                dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
                 for fname in files:
                     fpath = Path(root) / fname
+                    if not self._is_safe_staged_file(fpath, raw_resolved):
+                        continue
                     result["raw_inventory"].append(self._inventory_raw_file(fpath))
         else:
             result["raw_inventory_note"] = f"No raw/ folder present under {category_path}"
@@ -492,13 +533,17 @@ class BaseHITLAgent:
         return self._truncate_payload(json.dumps(result))
 
     def parse_directory_to_json(self, target_path: Path, include_hashes: bool = False) -> str:
-        if not target_path.exists() or not target_path.is_dir():
+        if not target_path.exists() or not target_path.is_dir() or target_path.is_symlink():
             return json.dumps({"error": f"Directory not found or is not a folder: {target_path}"})
 
+        target_resolved = target_path.resolve()
         extracted_files = []
-        for root, _, files in os.walk(target_path):
+        for root, dirs, files in os.walk(target_path):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
             for file in files:
                 filepath = Path(root) / file
+                if not self._is_safe_staged_file(filepath, target_resolved):
+                    continue
                 try:
                     stats = filepath.stat()
                     file_data = {
@@ -517,8 +562,10 @@ class BaseHITLAgent:
         return self._truncate_payload(payload)
 
     def parse_csv_to_json(self, csv_path: Path) -> str:
-        if not csv_path.exists():
+        if not csv_path.exists() or csv_path.is_symlink() or not csv_path.is_file():
             return json.dumps({"error": f"CSV file not found: {csv_path}"})
+        if not self._is_safe_staged_file(csv_path, csv_path.parent.resolve()):
+            return json.dumps({"error": f"CSV file rejected (unsafe path): {csv_path}"})
 
         data = []
         try:
@@ -533,44 +580,52 @@ class BaseHITLAgent:
         return self._truncate_payload(payload)
 
     def parse_xml_tasks_to_json(self, tasks_dir: Path) -> str:
-        if not tasks_dir.exists() or not tasks_dir.is_dir():
+        if not tasks_dir.exists() or not tasks_dir.is_dir() or tasks_dir.is_symlink():
             return json.dumps({"error": f"Tasks directory not found: {tasks_dir}"})
 
+        tasks_resolved = tasks_dir.resolve()
         tasks_data = []
-        for xml_file in tasks_dir.glob("**/*.xml"):
-            try:
-                tree = safe_xml_parse(xml_file)
-                root = tree.getroot()
+        for root_dir, dirs, files in os.walk(tasks_dir):
+            dirs[:] = [d for d in dirs if not (Path(root_dir) / d).is_symlink()]
+            for fname in files:
+                if not fname.lower().endswith(".xml"):
+                    continue
+                xml_file = Path(root_dir) / fname
+                if not self._is_safe_staged_file(xml_file, tasks_resolved):
+                    continue
+                try:
+                    tree = safe_xml_parse(xml_file)
+                    root = tree.getroot()
 
-                for elem in root.iter():
-                    if '}' in elem.tag:
-                        elem.tag = elem.tag.split('}', 1)[1]
+                    for elem in root.iter():
+                        if '}' in elem.tag:
+                            elem.tag = elem.tag.split('}', 1)[1]
 
-                author = root.findtext(".//Author", default="Unknown")
+                    author = root.findtext(".//Author", default="Unknown")
 
-                for exec_action in root.findall(".//Exec"):
-                    command = exec_action.findtext("Command", default="")
-                    args = exec_action.findtext("Arguments", default="")
-                    tasks_data.append({
-                        "task_name": xml_file.name,
-                        "action_type": "Exec",
-                        "command": command,
-                        "arguments": args,
-                        "author": author,
-                    })
+                    for exec_action in root.findall(".//Exec"):
+                        command = exec_action.findtext("Command", default="")
+                        args = exec_action.findtext("Arguments", default="")
+                        tasks_data.append({
+                            "task_name": xml_file.name,
+                            "action_type": "Exec",
+                            "command": command,
+                            "arguments": args,
+                            "author": author,
+                        })
 
-                for com_action in root.findall(".//ComHandler"):
-                    class_id = com_action.findtext("ClassId", default="")
-                    data = com_action.findtext("Data", default="")
-                    tasks_data.append({
-                        "task_name": xml_file.name,
-                        "action_type": "ComHandler",
-                        "class_id": class_id,
-                        "data": data,
-                        "author": author,
-                    })
-            except Exception as e:
-                tasks_data.append({"task_name": xml_file.name, "error": str(e)})
+                    for com_action in root.findall(".//ComHandler"):
+                        class_id = com_action.findtext("ClassId", default="")
+                        data = com_action.findtext("Data", default="")
+                        tasks_data.append({
+                            "task_name": xml_file.name,
+                            "action_type": "ComHandler",
+                            "class_id": class_id,
+                            "data": data,
+                            "author": author,
+                        })
+                except Exception as e:
+                    tasks_data.append({"task_name": xml_file.name, "error": str(e)})
 
         payload = json.dumps({"scheduled_tasks": tasks_data})
         return self._truncate_payload(payload)
@@ -608,12 +663,24 @@ class BaseHITLAgent:
 
     async def execute_llm_analysis(self, data_context: str) -> Dict:
         try:
-            response = await self.llm_client.chat.completions.create(
-                model=self.model_name,
-                messages=self.conversation_history,
-                response_format={"type": "json_object"},
-                temperature=0.1
-            )
+            if self._llm_client is not None:
+                response = await self._llm_client.chat.completions.create(
+                    model=self.model_name,
+                    messages=self.conversation_history,
+                    response_format={"type": "json_object"},
+                    temperature=0.1,
+                )
+            else:
+                async with AsyncOpenAI(
+                    api_key=self._llm_api_key,
+                    base_url=self._llm_base_url,
+                ) as client:
+                    response = await client.chat.completions.create(
+                        model=self.model_name,
+                        messages=self.conversation_history,
+                        response_format={"type": "json_object"},
+                        temperature=0.1,
+                    )
             parsed = json.loads(response.choices[0].message.content)
             return self._validate_llm_output(parsed, self.agent_name)
         except Exception as e:
@@ -637,7 +704,9 @@ class BaseHITLAgent:
     async def send_to_dashboard_and_wait(self, response_payload: AgentResponse) -> HumanFeedback:
         try:
             from bridge.hitl_bridge import bridge
-            bridge.agent_states[self.agent_name] = response_payload.dict()
+            if bridge.cancel_event.is_set():
+                raise asyncio.CancelledError("Investigation cancelled")
+            bridge.set_agent_state(self.agent_name, response_payload.dict())
 
             if bridge.execution_mode == "AUTOMATIC":
                 if response_payload.status == "ERROR":
@@ -663,8 +732,10 @@ class BaseHITLAgent:
 
             await event.wait()
 
-            record = bridge.pending_approvals.pop(self.agent_name, {})
-            decision = record.get("decision", {"action": "APPROVE"})
+            record = bridge.pop_pending_approval(self.agent_name)
+            decision = record.get("decision") or {"action": "APPROVE"}
+            if bridge.cancel_event.is_set() or decision.get("action") == "CANCEL":
+                raise asyncio.CancelledError("Investigation cancelled")
             return HumanFeedback(action=decision.get("action", "APPROVE"), feedback=decision.get("feedback"))
         except Exception as e:
             print(
@@ -678,6 +749,8 @@ class BaseHITLAgent:
     async def run_with_hitl(self, parsed_tool_data: Any) -> AgentResponse:
         try:
             from bridge.hitl_bridge import bridge
+            if bridge.cancel_event.is_set():
+                raise asyncio.CancelledError("Investigation cancelled")
             await bridge.wait_if_paused()
         except Exception:
             pass
@@ -738,15 +811,20 @@ class BaseHITLAgent:
         """
         try:
             from bridge.hitl_bridge import bridge
+            if bridge.cancel_event.is_set():
+                raise asyncio.CancelledError("Investigation cancelled")
             await bridge.wait_if_paused()
         except Exception:
             pass
+
+        is_error = isinstance(deterministic_analysis, dict) and deterministic_analysis.get("status") == "ERROR"
 
         while True:
             current_state = AgentResponse(
                 agent_name=self.agent_name,
                 raw_data_parsed=parsed_tool_data,
-                ai_analysis=deterministic_analysis
+                ai_analysis=deterministic_analysis,
+                status="ERROR" if is_error else "PENDING_APPROVAL",
             )
 
             human_decision = await self.send_to_dashboard_and_wait(current_state)
@@ -756,7 +834,8 @@ class BaseHITLAgent:
                 return current_state
 
             if human_decision.action == "APPROVE":
-                current_state.status = "APPROVED"
+                if not is_error:
+                    current_state.status = "APPROVED"
                 return current_state
 
             elif human_decision.action == "REVISE":
@@ -827,6 +906,8 @@ class BaseHITLAgent:
         deterministic half is re-merged unchanged every round."""
         try:
             from bridge.hitl_bridge import bridge
+            if bridge.cancel_event.is_set():
+                raise asyncio.CancelledError("Investigation cancelled")
             await bridge.wait_if_paused()
         except Exception:
             pass
@@ -884,7 +965,7 @@ class BaseHITLAgent:
         )
         try:
             from bridge.hitl_bridge import bridge
-            bridge.agent_states[self.agent_name] = response.dict()
+            bridge.set_agent_state(self.agent_name, response.dict())
             bridge.update_node_state(self.agent_name, "BLUE")
             bridge.log_event(self.agent_name, f"Skipped: {reason}", level="INFO")
         except Exception:

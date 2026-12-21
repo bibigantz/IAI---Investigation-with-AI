@@ -317,7 +317,11 @@ class RegistryMinerAgent(BaseHITLAgent):
         entries, issues = self._mine_registry_category(staging_root)
 
         meta_dir = staging_root / "Registry" / "metadata"
-        existing_metadata = self._read_metadata_dir(meta_dir) if meta_dir.exists() else []
+        existing_metadata = (
+            self._read_metadata_dir(meta_dir, exclude_filenames={"registry_persistence_entries.csv"})
+            if meta_dir.exists()
+            else []
+        )
         if entries:
             meta_dir.mkdir(parents=True, exist_ok=True)
             self.write_records_csv(entries, meta_dir / "registry_persistence_entries.csv")

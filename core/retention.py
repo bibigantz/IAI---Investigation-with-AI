@@ -112,7 +112,7 @@ def preview_sweep(project_root: str, category: str, max_age_days: int = None, ma
 
 
 def _is_safe_evidence_path(path: str, project_root: str) -> bool:
-    if not path or os.path.islink(path):
+    if not isinstance(path, str) or not path or os.path.islink(path):
         return False
     try:
         real_root = os.path.normcase(os.path.realpath(project_root))

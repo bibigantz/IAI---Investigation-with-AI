@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote
 from flask import session, redirect, request, jsonify, render_template, g
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from db.database import get_session
@@ -29,20 +30,49 @@ _RATE_LOCK = threading.Lock()
 _AUTH_ATTEMPTS = defaultdict(list)
 _RATE_WINDOW_SECONDS = 300
 _MAX_AUTH_ATTEMPTS = 15
+_MAX_IP_AUTH_ATTEMPTS = 40
+
+_LOGIN_INFO_MESSAGES = {
+    "logged_out": "You have been signed out.",
+    "password_changed": "Password updated. Please sign in again.",
+    "registered": "Registration submitted! An administrator must approve your account before you can sign in.",
+    "session_expired": "Your session expired. Please sign in again.",
+}
 
 
-def _is_rate_limited(bucket_key: str) -> bool:
+def _prune_auth_attempts_locked(cutoff: float) -> None:
+    """Remove expired timestamps and delete empty buckets to prevent unbounded growth."""
+    stale_keys = []
+    for k, timestamps in _AUTH_ATTEMPTS.items():
+        kept = [t for t in timestamps if t >= cutoff]
+        if kept:
+            _AUTH_ATTEMPTS[k] = kept
+        else:
+            stale_keys.append(k)
+    for k in stale_keys:
+        _AUTH_ATTEMPTS.pop(k, None)
+
+
+def _is_rate_limited(bucket_key: str, max_attempts: int = _MAX_AUTH_ATTEMPTS) -> bool:
     now = time.time()
     cutoff = now - _RATE_WINDOW_SECONDS
     with _RATE_LOCK:
-        attempts = [t for t in _AUTH_ATTEMPTS[bucket_key] if t >= cutoff]
-        _AUTH_ATTEMPTS[bucket_key] = attempts
-        return len(attempts) >= _MAX_AUTH_ATTEMPTS
+        if len(_AUTH_ATTEMPTS) > 500:
+            _prune_auth_attempts_locked(cutoff)
+        attempts = [t for t in _AUTH_ATTEMPTS.get(bucket_key, ()) if t >= cutoff]
+        if attempts:
+            _AUTH_ATTEMPTS[bucket_key] = attempts
+        else:
+            _AUTH_ATTEMPTS.pop(bucket_key, None)
+        return len(attempts) >= max_attempts
 
 
 def _record_auth_attempt(bucket_key: str) -> None:
     now = time.time()
+    cutoff = now - _RATE_WINDOW_SECONDS
     with _RATE_LOCK:
+        if len(_AUTH_ATTEMPTS) > 500:
+            _prune_auth_attempts_locked(cutoff)
         _AUTH_ATTEMPTS[bucket_key].append(now)
 
 
@@ -72,7 +102,11 @@ def _validate_csrf() -> bool:
 def _admin_needs_initial_password_change() -> bool:
     with get_session() as db_session:
         admin = db_session.query(User).filter(User.role == "admin").first()
-        return bool(admin and admin.must_change_password)
+        return bool(
+            admin
+            and admin.must_change_password
+            and check_password_hash(admin.password_hash, "changeme")
+        )
 
 
 def current_user():
@@ -200,10 +234,11 @@ def register_auth(app):
     def login_page():
         show_default_hint = _admin_needs_initial_password_change()
         if request.method == "GET":
+            info_key = (request.args.get("info") or "").strip()
             return render_template(
                 "login.html",
                 error=None,
-                info=request.args.get("info"),
+                info=_LOGIN_INFO_MESSAGES.get(info_key),
                 show_default_hint=show_default_hint,
             )
 
@@ -211,8 +246,9 @@ def register_auth(app):
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
         rate_key = f"login:{client_ip}:{username.lower()}"
+        ip_rate_key = f"login_ip:{client_ip}"
 
-        if _is_rate_limited(rate_key):
+        if _is_rate_limited(rate_key) or _is_rate_limited(ip_rate_key, _MAX_IP_AUTH_ATTEMPTS):
             return render_template(
                 "login.html",
                 error="Too many failed sign-in attempts. Please wait a few minutes and try again.",
@@ -225,6 +261,7 @@ def register_auth(app):
             pw_ok = check_password_hash(user.password_hash, password) if user else check_password_hash(_DUMMY_PW_HASH, password)
             if not user or not pw_ok:
                 _record_auth_attempt(rate_key)
+                _record_auth_attempt(ip_rate_key)
                 return render_template(
                     "login.html",
                     error="Invalid username or password.",
@@ -302,23 +339,31 @@ def register_auth(app):
                 success=None,
             ), 400
 
-        with get_session() as db_session:
-            if db_session.query(User).filter(User.username == username).first():
-                _record_auth_attempt(rate_key)
-                return render_template(
-                    "register.html",
-                    error="That username is already taken.",
-                    success=None,
-                ), 400
-            db_session.add(User(
-                username=username,
-                password_hash=generate_password_hash(password),
-                role="analyst",
-                approval_status="pending",
-                session_version=1,
-                created_at=datetime.now(timezone.utc).isoformat(),
-                must_change_password=False,
-            ))
+        try:
+            with get_session() as db_session:
+                if db_session.query(User).filter(User.username == username).first():
+                    _record_auth_attempt(rate_key)
+                    return render_template(
+                        "register.html",
+                        error="That username is already taken.",
+                        success=None,
+                    ), 400
+                db_session.add(User(
+                    username=username,
+                    password_hash=generate_password_hash(password),
+                    role="analyst",
+                    approval_status="pending",
+                    session_version=1,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    must_change_password=False,
+                ))
+        except IntegrityError:
+            _record_auth_attempt(rate_key)
+            return render_template(
+                "register.html",
+                error="That username is already taken.",
+                success=None,
+            ), 400
 
         _record_auth_attempt(rate_key)
         from bridge.hitl_bridge import bridge
@@ -353,6 +398,9 @@ def register_auth(app):
 
         with get_session() as db_session:
             db_user = db_session.get(User, user["id"])
+            if db_user is None:
+                session.clear()
+                return redirect("/login")
             if not db_user.must_change_password:
                 if not current_password or not check_password_hash(db_user.password_hash, current_password):
                     return render_template("change_password.html", error="Current password is incorrect."), 400

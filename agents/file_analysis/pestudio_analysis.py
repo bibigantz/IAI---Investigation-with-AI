@@ -42,7 +42,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.base_agent import BaseHITLAgent
 from core.models import FileHashSet, FileIntakeRecord, StaticAnalysisReport
 from core.utils import locate_staging_directory
-from agents.windows_forensics.execution_artifacts_common import KNOWN_SYSTEM_BINARIES
+from agents.windows_forensics.execution_artifacts_common import KNOWN_SYSTEM_BINARIES, detect_path_masquerade
 from . import file_common as fc
 
 AGENT_NAME = "PeStudio_Static_Triage_Analyzer"
@@ -965,10 +965,9 @@ def _extended_pe_indicators(fpath: Path, data: bytes, pe: Dict, import_analysis:
             add("system_binary_name_mismatch", "High", f"Named '{record.filename}' (a Windows system binary) but VERSIONINFO says '{orig}' (T1036.005).")
         else:
             add("original_filename_mismatch", "Low", f"VERSIONINFO OriginalFilename '{orig}' differs from on-disk name '{record.filename}'.")
-    if disk_name in KNOWN_SYSTEM_BINARIES and record.original_path:
-        lowered = record.original_path.lower()
-        if not any(d in lowered for d in KNOWN_SYSTEM_BINARIES[disk_name]):
-            add("system_binary_wrong_location", "High", f"'{record.filename}' is a Windows system binary name found outside its expected directory ({record.original_path}).")
+    masquerade_msg = detect_path_masquerade(record.filename, record.original_path)
+    if masquerade_msg:
+        add("system_binary_wrong_location", "High", masquerade_msg)
 
     # Mitigations / format notes
     if not is_dotnet and not is_driver:

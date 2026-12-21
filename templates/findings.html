@@ -18,11 +18,12 @@
         <div class="page-sub">Every anomaly flagged across the swarm, aggregated in one triage list, most severe first.</div>
     </div>
     <div class="findings-head-actions">
-        <input type="text" id="analyst-name-input" class="form-input" style="width:160px; max-width: 100%;" placeholder="Your name" oninput="setAnalystName(this.value)">
+        <input type="text" id="analyst-name-input" class="form-input" style="width:160px; max-width: 100%;" value="{{ current_user.username if current_user else 'Analyst' }}" readonly title="Authenticated user (server-enforced on audit trail)">
         <button class="btn btn-outline" title="Keyboard triage mode: j/k move, x select, a acknowledge, d dismiss" onclick="toggleKeyboardMode()" id="btn-keyboard-mode">
             Keyboard mode: <strong id="keyboard-mode-state">Off</strong>
         </button>
-        {% if current_user.role != 'viewer' %}
+        <button class="btn btn-outline" onclick="openExportModal()">Export to Report</button>
+        {% if not current_user or current_user.role != 'viewer' %}
         <button class="btn btn-primary" onclick="openManualFindingModal()">+ Add Manual Finding</button>
         {% endif %}
     </div>
@@ -62,7 +63,9 @@
 <div class="saved-views-bar" id="saved-views-bar">
     <span class="saved-views-label">Saved views:</span>
     <div id="saved-views-list" class="saved-views-list"></div>
+    {% if not current_user or current_user.role != 'viewer' %}
     <button class="btn btn-ghost btn-sm" onclick="saveCurrentView()">+ Save current filters</button>
+    {% endif %}
 </div>
 
 {% if current_user.role != 'viewer' %}
@@ -86,7 +89,7 @@
 
 <!-- ===================== FINDING DETAIL DRAWER ===================== -->
 <div class="drawer-overlay" id="finding-drawer-overlay" onclick="closeFindingDrawer()"></div>
-<div class="drawer" id="finding-drawer">
+<div class="drawer" id="finding-drawer" role="dialog" aria-modal="true" aria-labelledby="fd-title" data-user-role="{{ current_user.role if current_user else '' }}">
     <div class="drawer-head">
         <div>
             <h2 id="fd-title">Finding</h2>
@@ -114,39 +117,45 @@
     </div>
 
     <div class="form-group">
-        <label class="form-label">Confidence</label>
+        <label class="form-label" for="fd-confidence-slider">Confidence</label>
         <div class="fd-confidence-row">
-            <input type="range" min="0" max="100" id="fd-confidence-slider" oninput="onConfidenceSlide(this.value)">
+            <input type="range" min="0" max="100" id="fd-confidence-slider" oninput="onConfidenceSlide(this.value)" {% if current_user and current_user.role == 'viewer' %}disabled{% endif %}>
             <span id="fd-confidence-value">--</span>%
         </div>
     </div>
 
     <div class="form-group">
-        <label class="form-label">Tags</label>
-        <input type="text" id="fd-tags-input" class="form-input" placeholder="Comma-separated tags, Enter to apply" onkeydown="if(event.key==='Enter') applyTagsFromDrawer()">
+        <label class="form-label" for="fd-tags-input">Tags</label>
+        <input type="text" id="fd-tags-input" class="form-input" placeholder="Comma-separated tags, Enter to apply" onkeydown="if(event.key==='Enter') applyTagsFromDrawer()" {% if current_user and current_user.role == 'viewer' %}disabled{% endif %}>
     </div>
 
     <div class="form-group">
-        <label class="form-label">MITRE ATT&amp;CK techniques</label>
-        <select id="fd-mitre-select" class="form-select" multiple size="4"></select>
+        <label class="form-label" for="fd-mitre-select">MITRE ATT&amp;CK techniques</label>
+        <select id="fd-mitre-select" class="form-select" multiple size="4" {% if current_user and current_user.role == 'viewer' %}disabled{% endif %}></select>
+        {% if not current_user or current_user.role != 'viewer' %}
         <button class="btn btn-outline btn-sm" style="margin-top:0.4rem;" onclick="applyMitreFromDrawer()">Apply techniques</button>
+        {% endif %}
     </div>
 
     <div class="form-group">
-        <label class="form-label">Assign to</label>
+        <label class="form-label" for="fd-assignee-input">Assign to</label>
         <div class="flex gap-2">
-            <input type="text" id="fd-assignee-input" class="form-input" placeholder="Analyst name">
+            <input type="text" id="fd-assignee-input" class="form-input" placeholder="Analyst name" {% if current_user and current_user.role == 'viewer' %}disabled{% endif %}>
+            {% if not current_user or current_user.role != 'viewer' %}
             <button class="btn btn-outline btn-sm" onclick="applyAssignmentFromDrawer()">Assign</button>
+            {% endif %}
         </div>
     </div>
 
     <div class="form-group" id="fd-enrich-group">
         <label class="form-label">Agent enrichment</label>
+        {% if not current_user or current_user.role != 'viewer' %}
         <div class="flex gap-2">
             <button class="btn btn-primary btn-sm" onclick="enrichFinding('deep_analyze')">Deep Analyze</button>
             <button class="btn btn-outline btn-sm" onclick="enrichFinding('rescan')">Rescan</button>
             <button class="btn btn-outline btn-sm" onclick="enrichFinding('reputation_lookup')">Reputation lookup</button>
         </div>
+        {% endif %}
         <div id="fd-enrich-status" class="fd-enrich-status"></div>
         <div id="fd-enrich-history" class="fd-enrich-history"></div>
     </div>
@@ -158,12 +167,14 @@
     </div>
 
     <div class="form-group">
-        <label class="form-label">Comments</label>
+        <label class="form-label"{% if not current_user or current_user.role != 'viewer' %} for="fd-comment-input"{% endif %}>Comments</label>
         <div id="fd-comments-list" class="fd-comments-list"></div>
+        {% if not current_user or current_user.role != 'viewer' %}
         <div class="flex gap-2" style="margin-top:0.4rem;">
             <input type="text" id="fd-comment-input" class="form-input" placeholder="Add a note..." onkeydown="if(event.key==='Enter') submitFindingComment()">
             <button class="btn btn-outline btn-sm" onclick="submitFindingComment()">Post</button>
         </div>
+        {% endif %}
     </div>
 
     <div class="form-group">
@@ -171,24 +182,27 @@
         <div id="fd-audit-log" class="fd-audit-log"></div>
     </div>
 
+    {% if not current_user or current_user.role != 'viewer' %}
     <div class="drawer-footer-actions">
+        <button class="btn btn-success" id="btn-fd-restore" style="display:none;" onclick="restoreFromDrawer()">Restore to New</button>
         <button class="btn btn-warning" onclick="dismissFromDrawer('acknowledged')">Acknowledge</button>
         <button class="btn btn-outline" onclick="dismissFromDrawer('false_positive')">Mark false positive</button>
         <button class="btn btn-danger" onclick="dismissFromDrawer('dismissed')">Dismiss</button>
         <button class="btn btn-danger" onclick="deletePermanentlyFromDrawer()" title="Permanently delete -- cannot be undone">Delete Permanently</button>
     </div>
+    {% endif %}
 </div>
 
 <!-- ===================== ADD MANUAL FINDING MODAL ===================== -->
 <div class="modal-overlay" id="manual-finding-modal-overlay" onclick="if(event.target===this) closeManualFindingModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Add Manual Finding">
         <div class="modal-title">Add Manual Finding</div>
         <div class="form-group">
-            <label class="form-label">Anomaly type *</label>
+            <label class="form-label" for="mf-anomaly-type">Anomaly type *</label>
             <input type="text" id="mf-anomaly-type" class="form-input" placeholder="e.g. Suspicious Registry Persistence">
         </div>
         <div class="form-group">
-            <label class="form-label">Severity</label>
+            <label class="form-label" for="mf-severity">Severity</label>
             <select id="mf-severity" class="form-select">
                 <option value="Critical">Critical</option>
                 <option value="High" selected>High</option>
@@ -197,19 +211,19 @@
             </select>
         </div>
         <div class="form-group">
-            <label class="form-label">Artifact path (optional)</label>
+            <label class="form-label" for="mf-filepath">Artifact path (optional)</label>
             <input type="text" id="mf-filepath" class="form-input" placeholder="C:\Users\...\suspicious.dll">
         </div>
         <div class="form-group">
-            <label class="form-label">Justification *</label>
+            <label class="form-label" for="mf-justification">Justification *</label>
             <textarea id="mf-justification" class="form-textarea" rows="3" placeholder="What did you observe, and why is it suspicious?"></textarea>
         </div>
         <div class="form-group">
-            <label class="form-label">Recommended action</label>
+            <label class="form-label" for="mf-recommended">Recommended action</label>
             <textarea id="mf-recommended" class="form-textarea" rows="2"></textarea>
         </div>
         <div class="form-group">
-            <label class="form-label">Source / tool (chain of custody note)</label>
+            <label class="form-label" for="mf-artifact-note">Source / tool (chain of custody note)</label>
             <input type="text" id="mf-artifact-note" class="form-input" placeholder="e.g. Manual review of NTUSER.DAT with Registry Explorer">
         </div>
         <div class="confirm-actions">
@@ -221,11 +235,11 @@
 
 <!-- ===================== SAVE AS IOC MODAL ===================== -->
 <div class="modal-overlay" id="ioc-modal-overlay" onclick="if(event.target===this) closeSaveAsIocModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Save Selected Findings as IOCs">
         <div class="modal-title">Save Selected Findings as IOCs</div>
         <p class="modal-copy" id="ioc-modal-count"></p>
         <div class="form-group">
-            <label class="form-label">TLP marking</label>
+            <label class="form-label" for="ioc-tlp">TLP marking</label>
             <select id="ioc-tlp" class="form-select">
                 <option value="white">TLP:WHITE</option>
                 <option value="green">TLP:GREEN</option>
@@ -243,11 +257,11 @@
 
 <!-- ===================== EXPORT TO REPORT MODAL ===================== -->
 <div class="modal-overlay" id="export-modal-overlay" onclick="if(event.target===this) closeExportModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Export to Report">
         <div class="modal-title">Export to Report</div>
         <p class="modal-copy" id="export-modal-count"></p>
         <div class="form-group">
-            <label class="form-label">Template</label>
+            <label class="form-label" for="export-template">Template</label>
             <select id="export-template" class="form-select">
                 <option value="executive_summary">Executive Summary</option>
                 <option value="technical_forensic" selected>Technical Forensic Report</option>
@@ -256,7 +270,7 @@
             </select>
         </div>
         <div class="form-group">
-            <label class="form-label">Format</label>
+            <label class="form-label" for="export-format">Format</label>
             <select id="export-format" class="form-select">
                 <option value="markdown" selected>Markdown</option>
                 <option value="json">JSON</option>
@@ -278,10 +292,10 @@
 
 <!-- ===================== BULK TAG MODAL ===================== -->
 <div class="modal-overlay" id="bulk-tag-modal-overlay" onclick="if(event.target===this) closeBulkTagModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Tag Selected Findings">
         <div class="modal-title">Tag Selected Findings</div>
         <div class="form-group">
-            <label class="form-label">Tags to add (comma-separated)</label>
+            <label class="form-label" for="bulk-tag-input">Tags to add (comma-separated)</label>
             <input type="text" id="bulk-tag-input" class="form-input" placeholder="e.g. c2, needs-review">
         </div>
         <div class="confirm-actions">

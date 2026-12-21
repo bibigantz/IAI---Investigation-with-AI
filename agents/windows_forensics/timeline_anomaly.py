@@ -333,7 +333,7 @@ def parse_plaso_sqlite(path: Path, max_events: int = 500) -> Tuple[List[Timeline
 
     conn = None
     try:
-        conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")

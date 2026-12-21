@@ -29,12 +29,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.utils import compile_untrusted_regex
+
 _NUMERIC_TYPES = {"pid", "ppid", "port"}
 _TEXT_SEARCH_TYPES = {"file_hash", "ip", "domain", "port", "process_name", "pid", "ppid"}
 _MAX_REGEX_LENGTH = 500
 
 _lock = threading.Lock()
 _cache: Optional["ExclusionMatcher"] = None
+_generation = 0
 
 
 def new_rule_id() -> str:
@@ -81,12 +84,14 @@ class CompiledRule:
             return lambda _: False
         if row.rule_type == "file_path":
             return self._build_text_matcher(row.pattern_value, row.pattern_mode)
-        if row.rule_type == "ip" and row.pattern_mode == "cidr":
+        if row.rule_type == "ip_cidr" or (row.rule_type == "ip" and row.pattern_mode == "cidr"):
             try:
                 network = ipaddress.ip_network(row.pattern_value, strict=False)
             except ValueError:
                 return lambda _: False
-            ip_token_re = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-fA-F:]{3,}\b")
+            ip_token_re = re.compile(
+                r"\b(?:\d{1,3}\.){3}\d{1,3}\b|(?<![0-9a-fA-F:])[0-9a-fA-F:]{2,}(?![0-9a-fA-F:])"
+            )
 
             def matcher(text: str) -> bool:
                 for token in ip_token_re.findall(text):
@@ -108,11 +113,8 @@ class CompiledRule:
         if not pattern_value or not str(pattern_value).strip():
             return lambda _: False
         if pattern_mode == "regex":
-            if len(pattern_value) > _MAX_REGEX_LENGTH:
-                return lambda _: False
-            try:
-                compiled = re.compile(pattern_value, re.IGNORECASE)
-            except re.error:
+            compiled = compile_untrusted_regex(pattern_value, flags=re.IGNORECASE, max_len=_MAX_REGEX_LENGTH)
+            if compiled is None:
                 return lambda _: False
             return lambda text: bool(compiled.search(text))
         if pattern_mode == "glob":
@@ -137,14 +139,14 @@ class CompiledRule:
                 return False
             if self.min_severity_filter:
                 rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
-                f_rank = rank.get((finding.get("severity") or "").upper(), 99)
+                f_rank = rank.get(str(finding.get("severity") or "").upper(), 99)
                 min_rank = rank.get(self.min_severity_filter.upper(), 99)
                 if f_rank == 99 or min_rank == 99 or f_rank < min_rank:
                     return False
             return bool(self.source_agent_filter or self.min_severity_filter)
 
         if self.rule_type == "file_path":
-            return bool(finding.get("filepath")) and self._matcher(finding["filepath"])
+            return bool(finding.get("filepath")) and self._matcher(str(finding["filepath"]))
 
         haystack = " ".join(str(finding.get(f) or "") for f in ("filepath", "anomaly_type", "justification"))
         return self._matcher(haystack)
@@ -176,16 +178,25 @@ def _load_matcher() -> ExclusionMatcher:
 def get_matcher() -> ExclusionMatcher:
     global _cache
     with _lock:
-        if _cache is None:
-            _cache = _load_matcher()
-        return _cache
+        if _cache is not None:
+            return _cache
+        gen = _generation
+    loaded = _load_matcher()
+    with _lock:
+        if _cache is None and _generation == gen:
+            _cache = loaded
+            return _cache
+        if _cache is not None:
+            return _cache
+    return loaded
 
 
 def invalidate():
     """Call after any ExclusionRule create/update/delete/toggle."""
-    global _cache
+    global _cache, _generation
     with _lock:
         _cache = None
+        _generation += 1
 
 
 def test_rule(rule_type: str, pattern_value: str, pattern_mode: str, sample_value: str) -> bool:

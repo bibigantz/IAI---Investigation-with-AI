@@ -22,17 +22,21 @@ import re
 import threading
 from typing import Any, Dict, List, Optional
 
+from core.utils import compile_untrusted_regex
+
 _lock = threading.Lock()
 _cache: Optional[List["CompiledSigmaRule"]] = None
+_generation = 0
 
 _SUPPORTED_MATCH_MODIFIERS = {"contains", "startswith", "endswith", "re"}
 _MAX_SIGMA_REGEX_LEN = 500
 
 
 def invalidate():
-    global _cache
+    global _cache, _generation
     with _lock:
         _cache = None
+        _generation += 1
 
 
 def _compile_field_spec(field: str, rule_value: Any):
@@ -52,13 +56,7 @@ def _compile_field_spec(field: str, rule_value: Any):
         compiled_values = []
         for v in raw_values:
             s = str(v)
-            if len(s) > _MAX_SIGMA_REGEX_LEN:
-                compiled_values.append(None)
-                continue
-            try:
-                compiled_values.append(re.compile(s))
-            except re.error:
-                compiled_values.append(None)
+            compiled_values.append(compile_untrusted_regex(s, max_len=_MAX_SIGMA_REGEX_LEN))
     else:
         compiled_values = [str(v).lower() for v in raw_values]
 
@@ -148,8 +146,8 @@ class CompiledSigmaRule:
         self.condition = str(detection.get("condition") or "").strip()
         self.block_names = [k for k in detection.keys() if k != "condition"]
         # Map arbitrary block names (including hyphenated ones like
-        # `selection-1`) to guaranteed-valid Python identifiers `b0`, `b1`, ...
-        self._name_to_id = {bname: f"b{idx}" for idx, bname in enumerate(self.block_names)}
+        # `selection-1`) to guaranteed-valid, non-colliding Python identifiers.
+        self._name_to_id = {bname: f"__sigma_blk_{idx}__" for idx, bname in enumerate(self.block_names)}
         self._compiled_blocks = {
             self._name_to_id[bname]: _compile_block(detection[bname])
             for bname in self.block_names
@@ -183,13 +181,11 @@ class CompiledSigmaRule:
         if not self.block_names or not self.condition:
             return None
         expr = self._resolve_quantifiers(self.condition)
-        for bname in sorted(self.block_names, key=len, reverse=True):
-            safe_id = self._name_to_id[bname]
-            expr = re.sub(
-                rf"(?<![A-Za-z0-9_-]){re.escape(bname)}(?![A-Za-z0-9_-])",
-                safe_id,
-                expr,
-            )
+        sorted_names = sorted(self.block_names, key=len, reverse=True)
+        block_re = re.compile(
+            r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(b) for b in sorted_names) + r")(?![A-Za-z0-9_-])"
+        )
+        expr = block_re.sub(lambda m: self._name_to_id[m.group(0)], expr)
         try:
             tree = ast.parse(expr, mode="eval")
         except SyntaxError:
@@ -243,9 +239,17 @@ def _load_active_rules() -> List[CompiledSigmaRule]:
 def get_compiled_rules() -> List[CompiledSigmaRule]:
     global _cache
     with _lock:
-        if _cache is None:
-            _cache = _load_active_rules()
-        return _cache
+        if _cache is not None:
+            return _cache
+        gen = _generation
+    loaded = _load_active_rules()
+    with _lock:
+        if _cache is None and _generation == gen:
+            _cache = loaded
+            return _cache
+        if _cache is not None:
+            return _cache
+    return loaded
 
 
 def evaluate_event(event_fields: Dict[str, Any]) -> List[Dict[str, str]]:

@@ -2,6 +2,7 @@ import os
 import sys
 from contextlib import contextmanager
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 
 
@@ -21,7 +22,7 @@ PROJECT_ROOT = get_project_root()
 DB_PATH = os.path.join(PROJECT_ROOT, "iai.db")
 
 engine = create_engine(
-    f"sqlite:///{DB_PATH}",
+    URL.create("sqlite", database=DB_PATH),
     connect_args={"check_same_thread": False},
 )
 

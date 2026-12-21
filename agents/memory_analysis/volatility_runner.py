@@ -175,22 +175,16 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         """Locate the bundled offline Volatility3 ISF symbol directory
         (tools/volatility_symbols/ containing windows.zip, linux.zip, mac.zip)."""
         import os
-        candidates = []
+        from core.utils import get_tools_dir
+
         env_dir = os.environ.get("VOLATILITY_SYMBOLS_DIR")
         if env_dir:
-            candidates.append(Path(env_dir))
-        try:
-            from db.database import get_project_root
-            candidates.append(Path(get_project_root()) / "tools" / "volatility_symbols")
-        except Exception:
-            pass
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            candidates.append(Path(meipass) / "tools" / "volatility_symbols")
-        candidates.append(Path(__file__).resolve().parents[2] / "tools" / "volatility_symbols")
-        for c in candidates:
-            if c.is_dir():
-                return str(c.resolve())
+            env_path = Path(env_dir)
+            if env_path.is_dir():
+                return str(env_path.resolve())
+        sym_dir = get_tools_dir("volatility_symbols")
+        if sym_dir.is_dir():
+            return str(sym_dir.resolve())
         return None
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
@@ -198,7 +192,10 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         if not isinstance(plugin, str) or not _PLUGIN_NAME_RE.match(plugin):
             raise VolatilityError(f"Invalid Volatility3 plugin name: {plugin!r}")
         if self.vol_binary == "__module__":
-            cmd = [sys.executable, "-c", "from volatility3.cli import main; main()"]
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--run-vol3"]
+            else:
+                cmd = [sys.executable, "-c", "from volatility3.cli import main; main()"]
         else:
             cmd = [self.vol_binary]
         # --offline: Volatility3 otherwise tries to fetch missing ISF symbol
@@ -255,6 +252,17 @@ class SubprocessVolatilityBackend(VolatilityBackend):
                     proc.wait()
                 finally:
                     timer.cancel()
+                    if proc.stdout is not None:
+                        try:
+                            proc.stdout.close()
+                        except Exception:
+                            pass
+                    if proc.poll() is None:
+                        try:
+                            proc.kill()
+                            proc.wait()
+                        except Exception:
+                            pass
 
                 if timed_out:
                     raise VolatilityError(f"{plugin} timed out after {timeout}s")

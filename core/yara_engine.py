@@ -14,12 +14,14 @@ import yara
 
 _lock = threading.Lock()
 _cache = None  # (yara.Rules, {namespace: rule_id}) or None
+_generation = 0
 
 
 def invalidate():
-    global _cache
+    global _cache, _generation
     with _lock:
         _cache = None
+        _generation += 1
 
 
 def _compile_active_rules():
@@ -144,12 +146,17 @@ def get_compiled_rules():
     with _lock:
         if _cache is not None:
             return _cache
-    # Perform DB reads and YARA compilation outside _lock, then swap atomically.
+        gen = _generation
+    # Perform DB reads and YARA compilation outside _lock, then swap atomically
+    # only if invalidate() did not advance _generation in the meantime.
     compiled = _compile_active_rules()
     with _lock:
-        if _cache is None:
+        if _cache is None and _generation == gen:
             _cache = compiled
-        return _cache
+            return _cache
+        if _cache is not None:
+            return _cache
+    return compiled
 
 
 def validate_rule_text(rule_text: str) -> Optional[str]:

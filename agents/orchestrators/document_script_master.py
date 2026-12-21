@@ -49,10 +49,13 @@ class DocumentScriptSubMaster:
             self.lnk_container.process_task(staging_root, targets=lnk_t, manifest=manifest),
             return_exceptions=True,
         )
+        for outcome in outcomes:
+            if isinstance(outcome, asyncio.CancelledError):
+                raise outcome
         results: Dict[str, Any] = {}
         errors: Dict[str, str] = {}
         for agent, outcome in zip(self.sub_agents, outcomes):
-            if isinstance(outcome, Exception):
+            if isinstance(outcome, BaseException):
                 errors[agent.agent_name] = str(outcome)
             else:
                 results[agent.agent_name] = outcome

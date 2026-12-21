@@ -92,7 +92,10 @@ def build():
     # agents on the analyst workstation, never by the collector -- keep them out of the kit.
     kit_tools_dir = os.path.join(KIT_DIR, "tools")
     shutil.copytree(os.path.join(PROJECT_ROOT, "tools"), kit_tools_dir,
-                    ignore=shutil.ignore_patterns("capa.exe", "floss.exe", "yara_rules", "README.md"))
+                    ignore=shutil.ignore_patterns(
+                        "capa.exe", "floss.exe", "yara_rules", "volatility_symbols",
+                        "sigma_rules", "ioc_feeds", "README.md",
+                    ))
     _write_tools_manifest(kit_tools_dir)
 
     # 3. Artifact path config.

@@ -11,9 +11,9 @@
         <div class="page-sub">Indicators saved off findings across all investigations. Export as STIX 2.1, a MISP-shaped event, CSV, or JSON.</div>
     </div>
     <div class="findings-head-actions">
-        <a class="btn btn-outline" href="/api/iocs/export?format=stix">Export STIX 2.1</a>
-        <a class="btn btn-outline" href="/api/iocs/export?format=misp">Export MISP JSON</a>
-        <a class="btn btn-outline" href="/api/iocs/export?format=csv">Export CSV</a>
+        <button type="button" class="btn btn-outline" onclick="exportIocs('stix')">Export STIX 2.1</button>
+        <button type="button" class="btn btn-outline" onclick="exportIocs('misp')">Export MISP JSON</button>
+        <button type="button" class="btn btn-outline" onclick="exportIocs('csv')">Export CSV</button>
     </div>
 </div>
 

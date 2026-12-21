@@ -8,13 +8,17 @@ _SLUGS = [f[:-3] for f in help_content.ARTICLE_FILES]  # strip ".md"
 def register_help_routes(app):
     @app.route("/help")
     def help_default():
+        if not _SLUGS:
+            return "Help documentation is currently unavailable.", 404
         return redirect(f"/help/{_SLUGS[0]}")
 
     @app.route("/help/<slug>")
     def help_article(slug):
-        if slug not in _SLUGS:
+        if _SLUGS and slug not in _SLUGS:
             slug = _SLUGS[0]
         articles = help_content.get_articles()
+        if not articles:
+            return "Help documentation is currently unavailable.", 404
         active = next((a for a in articles if a["source_file"] == f"{slug}.md"), articles[0])
         active_headings = [h for h in help_content.get_toc() if h["source_file"] == f"{slug}.md" and h["level"] in (2, 3)]
 

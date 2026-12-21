@@ -43,13 +43,12 @@ from core.models import (
     DecodedStringArtifact, DecompiledFunctionFinding, FileIntakeRecord, MitreMapping,
     ReverseEngineeringModel, StaticAnalysisReport,
 )
-from core.utils import locate_staging_directory
+from core.utils import get_tools_dir, locate_staging_directory
 from . import file_common as fc
 from . import mcp_client
 
 AGENT_NAME = "Ghidra_Reverse_Engineering_Agent"
 MAX_RE_BINARIES = 5
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _ENTROPY_THRESHOLD = 2.5
 _REPETITION_THRESHOLD = 0.6
@@ -290,7 +289,8 @@ def find_floss_cli() -> Optional[str]:
     found = shutil.which("floss")
     if found:
         return found
-    for candidate in (_PROJECT_ROOT / "tools" / "floss.exe", _PROJECT_ROOT / "tools" / "floss"):
+    tools_dir = get_tools_dir()
+    for candidate in (tools_dir / "floss.exe", tools_dir / "floss"):
         if candidate.is_file():
             return str(candidate)
     return None
@@ -478,7 +478,7 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
                 continue
             file_key_map[key] = indexed["relative_path"]
             func = indexed["function"]
-            justification = anomaly.get("justification", "")
+            justification = str(anomaly.get("justification") or "")
             crypto_match = re.search(r"\b(AES(?:-\d{3})?(?:-[A-Z]{3})?|RC4|ChaCha20|Salsa20|DES|3DES|Blowfish|RSA|Custom XOR|XOR)\b", justification, re.IGNORECASE)
             rename_match = re.search(r"[Ss]uggested rename:\s*([A-Za-z0-9_]+)", justification)
             finding = DecompiledFunctionFinding(
@@ -505,7 +505,7 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
             sevs = [a.get("severity") for a in file_anoms]
             model.status = "Critical" if "Critical" in sevs else ("Suspicious" if any(s in ("High", "Medium") for s in sevs) else "Clean")
             intent = next((a for a in file_anoms if "assessed intent" in str(a.get("anomaly_type", "")).lower()), None)
-            model.summary = intent.get("justification", "") if intent else ""
+            model.summary = str(intent.get("justification") or "") if intent else ""
 
         response.ai_analysis["_function_findings"] = [f.dict() for f in findings]
         response.ai_analysis["_re_models"] = [m.dict() for m in models.values()]

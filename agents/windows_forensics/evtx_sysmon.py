@@ -10,7 +10,7 @@ from Evtx.Evtx import Evtx
 
 from core.base_agent import BaseHITLAgent
 from core.models import CorrelatedSecurityEvent
-from core.utils import locate_staging_directory
+from core.utils import locate_staging_directory, safe_xml_fromstring
 from core import sigma_engine
 
 # The aggressive pre-filter: Event IDs are NOT globally unique -- e.g. EventID
@@ -61,14 +61,7 @@ def parse_evtx_file(
             for record in log.records():
                 try:
                     xml_str = record.xml()
-                    if (
-                        len(xml_str.encode("utf-8", errors="ignore")) > _MAX_EVTX_RECORD_XML_BYTES
-                        or "<!doctype" in xml_str.lower()
-                        or "<!entity" in xml_str.lower()
-                    ):
-                        skipped_record_count += 1
-                        continue
-                    root = ET.fromstring(xml_str)
+                    root = safe_xml_fromstring(xml_str, max_bytes=_MAX_EVTX_RECORD_XML_BYTES)
                 except Exception:
                     skipped_record_count += 1
                     continue
@@ -269,7 +262,11 @@ class EvtxSysmonAgent(BaseHITLAgent):
         meta_dir = staging_root / "Logs" / "metadata"
         # Fold in whatever EvtxECmd CSV metadata the collector already produced
         # BEFORE writing our own correlated_events.csv so we never self-ingest.
-        existing_metadata = self._read_metadata_dir(meta_dir) if meta_dir.exists() else []
+        existing_metadata = (
+            self._read_metadata_dir(meta_dir, exclude_filenames={"correlated_events.csv"})
+            if meta_dir.exists()
+            else []
+        )
         if events:
             meta_dir.mkdir(parents=True, exist_ok=True)
             self.write_records_csv(events, meta_dir / "correlated_events.csv")

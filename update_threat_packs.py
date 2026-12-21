@@ -54,11 +54,21 @@ def update_yara_forge():
         yar_bytes = zf.read(yar_member)
 
     out_path = YARA_DIR / "yara-forge-core.yar"
-    out_path.write_bytes(yar_bytes)
-    # Verify compilation with includes=False (same security setting as core/yara_engine.py).
-    compiled = yara.compile(filepath=str(out_path), includes=False)
+    tmp_path = YARA_DIR / "yara-forge-core.yar.tmp"
+    try:
+        tmp_path.write_bytes(yar_bytes)
+        # Verify compilation with includes=False (same security setting as core/yara_engine.py).
+        compiled = yara.compile(filepath=str(tmp_path), includes=False)
+        del compiled
+        os.replace(tmp_path, out_path)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
     rule_count = len(re.findall(r"^\s*rule\s+[A-Za-z0-9_]+", yar_bytes.decode("utf-8", errors="ignore"), re.M))
-    del compiled
     print(f"    [+] Updated {out_path.name}: {len(yar_bytes)/(1024*1024):.2f} MB (~{rule_count} rules, compiled cleanly)")
 
 
@@ -201,6 +211,9 @@ def update_abusech_iocs():
                     break
         except Exception as e:
             print(f"    [!] DigitalSide {ftype} fetch warning: {e}")
+
+    if not iocs:
+        raise RuntimeError("No IOCs fetched from any threat-intel feed -- refusing to overwrite abusech_threat_intel.json")
 
     out_path = IOC_DIR / "abusech_threat_intel.json"
     payload = {

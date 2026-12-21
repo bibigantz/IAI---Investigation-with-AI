@@ -37,7 +37,7 @@
         <button class="btn btn-outline btn-icon" onclick="resetZoom()" title="Reset view">
             <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
         </button>
-        <button class="btn btn-outline btn-icon" id="btn-maximize" onclick="toggleMaximize()" title="Maximize / minimize">
+        <button class="btn btn-outline btn-icon" id="btn-maximize" onclick="toggleMaximize()" title="Maximize / minimize (Esc to exit)">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
     </div>
@@ -51,7 +51,7 @@
 
 <!-- HITL INSPECTION DRAWER -->
 <div class="drawer-overlay" id="node-modal-overlay" onclick="closeModal()"></div>
-<div class="drawer" id="node-modal">
+<div class="drawer" id="node-modal" role="dialog" aria-modal="true" aria-labelledby="modal-agent-name">
     <div class="drawer-head">
         <div>
             <h2 id="modal-agent-name">Agent node</h2>
@@ -81,6 +81,7 @@
     </div>
 
     <!-- HITL INTERACTION ELEMENTS -->
+    {% if not current_user or current_user.role != 'viewer' %}
     <div class="hitl-controls" id="modal-hitl-controls" style="display:none;">
         <button class="btn btn-success btn-block btn-lg" onclick="submitApproveFromModal()">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
@@ -99,6 +100,7 @@
             Revise with feedback
         </button>
     </div>
+    {% endif %}
 </div>
 </div>
 {% endblock %}

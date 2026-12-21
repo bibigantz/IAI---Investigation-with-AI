@@ -1,14 +1,130 @@
 import os
 import re
+import sys
 import glob
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Optional, Set, Union
+from typing import List, Optional, Set, Union
 
 try:
     import defusedxml.ElementTree as _DEFUSED_ET
 except ImportError:
     _DEFUSED_ET = None
+
+try:
+    import regex as _REGEX_MOD  # type: ignore
+except ImportError:
+    _REGEX_MOD = None
+
+
+_BRACE_QUANT_RE = re.compile(r"\{(\d+)(?:,(\d*))?\}")
+
+
+def _is_repeating_brace(pattern: str, idx: int) -> bool:
+    m = _BRACE_QUANT_RE.match(pattern, idx)
+    if not m:
+        return False
+    low = int(m.group(1))
+    high_str = m.group(2)
+    if high_str is None:
+        return low > 1
+    if high_str == "":
+        return True
+    return int(high_str) > 1
+
+
+def has_nested_quantifiers(pattern: str) -> bool:
+    """Static ReDoS guard: reject obvious nested quantifiers such as
+    (a+)+, (.*)*, ([^x]+)+, (\\w+)*, (a+){2,} and alternation inside
+    quantified groups such as (a|a)+ while ignoring escaped characters
+    and character classes."""
+    stack: List[bool] = []
+    in_char_class = False
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if in_char_class:
+            if ch == "]":
+                in_char_class = False
+            i += 1
+            continue
+        if ch == "[":
+            in_char_class = True
+            i += 1
+            continue
+        if ch == "(":
+            stack.append(False)
+            i += 1
+            continue
+        if ch == ")":
+            group_has_q = stack.pop() if stack else False
+            nxt = pattern[i + 1] if i + 1 < n else ""
+            outer_is_q = nxt in ("+", "*") or (nxt == "{" and _is_repeating_brace(pattern, i + 1))
+            if group_has_q and outer_is_q:
+                return True
+            if stack and (group_has_q or outer_is_q):
+                stack[-1] = True
+            i += 1
+            continue
+        if ch in ("+", "*", "|") or (ch == "{" and _is_repeating_brace(pattern, i)):
+            if stack:
+                stack[-1] = True
+        i += 1
+    return False
+
+
+class SafeRegex:
+    """Thin wrapper around a compiled regex that enforces a per-call timeout
+    when the optional `regex` package is installed."""
+
+    def __init__(self, compiled, use_timeout: bool = False, timeout: float = 0.1):
+        self._compiled = compiled
+        self._use_timeout = use_timeout
+        self._timeout = timeout
+
+    def search(self, text: str):
+        if self._use_timeout:
+            try:
+                return self._compiled.search(text, timeout=self._timeout)
+            except TimeoutError:
+                return None
+        return self._compiled.search(text)
+
+    def match(self, text: str):
+        if self._use_timeout:
+            try:
+                return self._compiled.match(text, timeout=self._timeout)
+            except TimeoutError:
+                return None
+        return self._compiled.match(text)
+
+
+def compile_untrusted_regex(
+    pattern: str,
+    flags: int = 0,
+    max_len: int = 500,
+    timeout: float = 0.1,
+) -> Optional[SafeRegex]:
+    """Validate and compile an untrusted user-supplied regex. Returns None if
+    the pattern exceeds max_len, contains nested quantifiers (ReDoS risk), or
+    fails to compile."""
+    if not isinstance(pattern, str) or len(pattern) > max_len or has_nested_quantifiers(pattern):
+        return None
+    if _REGEX_MOD is not None:
+        try:
+            compiled = _REGEX_MOD.compile(pattern, flags)
+            return SafeRegex(compiled, use_timeout=True, timeout=timeout)
+        except Exception:
+            return None
+    try:
+        compiled = re.compile(pattern, flags)
+        return SafeRegex(compiled, use_timeout=False, timeout=timeout)
+    except re.error:
+        return None
 
 
 DEFAULT_EVENT_CONTEXT_FILENAME = "event_context.txt"
@@ -22,8 +138,19 @@ _DISALLOWED_XML_RE = re.compile(rb"<!\s*(?:doctype|entity)\b", re.IGNORECASE)
 def _validate_xml_bytes(raw: bytes, max_bytes: int = _MAX_XML_BYTES) -> None:
     if len(raw) > max_bytes:
         raise ValueError(f"XML payload exceeds maximum allowed size ({max_bytes} bytes)")
-    if _DEFUSED_ET is None and _DISALLOWED_XML_RE.search(raw):
-        raise ValueError("XML contains disallowed DOCTYPE or ENTITY declaration")
+    if _DEFUSED_ET is None:
+        if _DISALLOWED_XML_RE.search(raw):
+            raise ValueError("XML contains disallowed DOCTYPE or ENTITY declaration")
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
+            if _DISALLOWED_XML_RE.search(raw.replace(b"\x00", b"")):
+                raise ValueError("XML contains disallowed DOCTYPE or ENTITY declaration")
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                try:
+                    decoded = raw.decode("utf-16", errors="ignore").encode("utf-8", errors="ignore")
+                    if _DISALLOWED_XML_RE.search(decoded):
+                        raise ValueError("XML contains disallowed DOCTYPE or ENTITY declaration")
+                except UnicodeError:
+                    pass
 
 
 def safe_xml_fromstring(data: Union[str, bytes], max_bytes: int = _MAX_XML_BYTES) -> ET.Element:
@@ -47,10 +174,36 @@ def safe_xml_parse(path: Union[str, Path], max_bytes: int = _MAX_XML_BYTES) -> E
     return ET.ElementTree(root)
 
 
+def _get_data_root() -> Path:
+    try:
+        from db.database import get_project_root
+        return Path(get_project_root())
+    except Exception:
+        return _SCRIPT_DIR
+
+
+def get_tools_dir(subdir: str = "") -> Path:
+    """Resolve the forensic tools/ directory (or a subdirectory inside it)
+    across custom IAI_DATA_DIR, frozen PyInstaller bundles, and dev checkouts."""
+    rel = Path("tools") / subdir if subdir else Path("tools")
+    data_root = _get_data_root()
+    candidates: List[Path] = [data_root / rel]
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / rel)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / rel)
+    candidates.append(_SCRIPT_DIR / rel)
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return data_root / rel
+
+
 def _resolve_within_script_dir(filename: str) -> Optional[Path]:
     if not filename:
         return None
-    base = _SCRIPT_DIR.resolve()
+    base = _get_data_root().resolve()
     try:
         candidate = (base / filename).resolve()
         candidate.relative_to(base)

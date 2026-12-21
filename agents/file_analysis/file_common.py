@@ -384,8 +384,10 @@ def sanitize_csv_cell(val: Any) -> Any:
     if not isinstance(val, str):
         return val
     cleaned = val.replace("\r", " ").replace("\n", " ")
-    if (val and val[0] in ("=", "+", "-", "@", "\t", "\r", "\n")) or (
-        cleaned and cleaned[0] in ("=", "+", "-", "@", "\t")
+    if (
+        (val and val[0] in ("=", "+", "-", "@", "\t", "\r", "\n"))
+        or (cleaned and cleaned[0] in ("=", "+", "-", "@", "\t"))
+        or cleaned.lstrip().startswith(("=", "+", "-", "@"))
     ):
         return "'" + cleaned
     return cleaned

@@ -49,11 +49,13 @@
                     Instruction Customization &mdash; System Prompt Override
                 </div>
                 <div class="form-group">
-                    <textarea id="agent-system-prompt" class="form-textarea" rows="4" placeholder="Customize or override the system prompt for this agent..."></textarea>
+                    <textarea id="agent-system-prompt" class="form-textarea" rows="4" placeholder="Customize or override the system prompt for this agent..." {% if current_user and current_user.role == 'viewer' %}readonly disabled{% endif %}></textarea>
                 </div>
+                {% if not current_user or current_user.role != 'viewer' %}
                 <div class="flex" style="justify-content: flex-end;">
                     <button class="btn btn-primary" onclick="savePromptOverride()">Save Override</button>
                 </div>
+                {% endif %}
             </div>
 
             <!-- DIRECT INTERCOM INTERFACE & HITL LOOP PANEL -->
@@ -81,6 +83,7 @@
                         <div class="hitl-banner-copy">Action required &mdash; this sub-agent is awaiting analyst steering approval.</div>
                     </div>
 
+                    {% if not current_user or current_user.role != 'viewer' %}
                     <div class="hitl-inline">
                         <button class="btn btn-success btn-lg" onclick="submitApproveFromPage()">
                             <svg class="icon" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
@@ -95,6 +98,9 @@
                             Revise
                         </button>
                     </div>
+                    {% else %}
+                    <div class="form-hint">Viewer accounts are read-only and cannot approve or revise HITL decisions.</div>
+                    {% endif %}
                 </div>
             </div>
         </div>

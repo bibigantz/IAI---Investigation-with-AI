@@ -117,6 +117,9 @@ class MemoryAnalysisMaster:
             self.network_correlator.process_task(staging_root),
             return_exceptions=True,
         )
+        for out in (injected_result, process_result, network_result):
+            if isinstance(out, asyncio.CancelledError):
+                raise out
 
         return self._compile_master_report(
             staging_root=staging_root,
@@ -153,7 +156,7 @@ class MemoryAnalysisMaster:
         # Collect Stage 2 (MalFind_Injected_Code_Analyzer) (pid, va) keys first so
         # Stage 1 (Malfind_Correlator) hits for the same region are not double-counted.
         stage2_malfind_keys = set()
-        if not isinstance(injected_result, Exception) and isinstance(injected_result.ai_analysis, dict):
+        if not isinstance(injected_result, BaseException) and isinstance(injected_result.ai_analysis, dict):
             s2_anoms = injected_result.ai_analysis.get("anomalies_found", [])
             if isinstance(s2_anoms, list):
                 for a in s2_anoms:
@@ -169,7 +172,7 @@ class MemoryAnalysisMaster:
             "Network_Socket_Correlator": network_result,
         }
         for agent_name, result in agent_results.items():
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 detailed_reports.append({"agent_name": agent_name, "status": "ERROR", "error": str(result)})
                 continue
             report_dict = result.dict()
@@ -216,7 +219,7 @@ class MemoryAnalysisMaster:
 
     @staticmethod
     def _build_process_tree_finding(process_result):
-        if isinstance(process_result, Exception):
+        if isinstance(process_result, BaseException):
             return None
         try:
             payload = json.loads(process_result.raw_data_parsed)
@@ -257,7 +260,7 @@ class MemoryAnalysisMaster:
 
     @staticmethod
     def _build_socket_correlation(network_result):
-        if isinstance(network_result, Exception):
+        if isinstance(network_result, BaseException):
             return None
         raw = network_result.raw_data_parsed
         if not isinstance(raw, dict) or "socket_correlation" not in raw:
@@ -266,7 +269,7 @@ class MemoryAnalysisMaster:
 
     @staticmethod
     def _extract_handoffs(injected_result) -> List[MalwareHandoffPayload]:
-        if isinstance(injected_result, Exception):
+        if isinstance(injected_result, BaseException):
             return []
         ai_analysis = injected_result.ai_analysis if isinstance(injected_result.ai_analysis, dict) else {}
         regions = ai_analysis.get("_injected_regions", [])
@@ -276,7 +279,7 @@ class MemoryAnalysisMaster:
 
     @staticmethod
     def _extract_injected_regions(injected_result):
-        if isinstance(injected_result, Exception):
+        if isinstance(injected_result, BaseException):
             return []
         ai_analysis = injected_result.ai_analysis if isinstance(injected_result.ai_analysis, dict) else {}
         regions = ai_analysis.get("_injected_regions", [])

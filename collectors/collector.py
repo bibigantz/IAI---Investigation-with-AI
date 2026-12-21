@@ -432,6 +432,9 @@ def copy_preserving_context(src, dest_dir, category="Unknown"):
     return result["verified"]
 
 def copy_matched_path(src, dest_dir, category="Unknown"):
+    if _is_reparse_or_symlink(src):
+        log_warning(f"[{category}] Skipping symlink or Windows reparse point: {src}")
+        return (0, 0)
     if os.path.isfile(src):
         ok = copy_preserving_context(src, dest_dir, category)
         return (1, 0) if ok else (0, 1)
@@ -441,7 +444,8 @@ def copy_matched_path(src, dest_dir, category="Unknown"):
         prefix = _username_prefix(src)
         base_name = prefix + os.path.basename(src.rstrip("\\/"))
         sub_dest_root = os.path.join(dest_dir, base_name)
-        for root, _, files in os.walk(src, onerror=_make_walk_onerror(category)):
+        for root, dirs, files in os.walk(src, onerror=_make_walk_onerror(category)):
+            dirs[:] = [d for d in dirs if not _is_reparse_or_symlink(os.path.join(root, d))]
             rel = os.path.relpath(root, src)
             target_root = sub_dest_root if rel == "." else os.path.join(sub_dest_root, rel)
             try:
@@ -839,9 +843,14 @@ def scan_for_alternate_data_streams(target_drive):
             out_f.write("--- ALTERNATE DATA STREAM SCAN REPORT ---\n\n")
             for path_pattern in target_dirs:
                 for directory in glob.glob(path_pattern):
-                    for root, _, files in os.walk(directory, onerror=walk_onerror):
+                    if _is_reparse_or_symlink(directory):
+                        continue
+                    for root, dirs, files in os.walk(directory, onerror=walk_onerror):
+                        dirs[:] = [d for d in dirs if not _is_reparse_or_symlink(os.path.join(root, d))]
                         for file in files:
                             full_path = os.path.join(root, file)
+                            if _is_reparse_or_symlink(full_path):
+                                continue
                             find_data = WIN32_FIND_STREAM_DATA()
                             handle = kernel32.FindFirstStreamW(full_path, 0, ctypes.byref(find_data), 0)
                             if handle and handle != INVALID_HANDLE_VALUE:
@@ -1032,6 +1041,18 @@ def print_execution_report():
     print("=" * 70)
     print(f"Report complete. Data staged at: {STAGING_ROOT}")
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _sanitize_csv_cell(value):
+    if isinstance(value, str) and (
+        value.startswith(_CSV_FORMULA_PREFIXES)
+        or value.lstrip().startswith(("=", "+", "-", "@"))
+    ):
+        return "'" + value
+    return value
+
+
 def save_hash_manifest():
     if not hash_manifest_entries:
         return
@@ -1043,7 +1064,8 @@ def save_hash_manifest():
         with open(manifest_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
-            writer.writerows(hash_manifest_entries)
+            for entry in hash_manifest_entries:
+                writer.writerow({k: _sanitize_csv_cell(v) for k, v in entry.items()})
         print(f"[+] Hash manifest ({len(hash_manifest_entries)} files) saved to: {manifest_path}")
     except Exception as e:
         print(f"[-] Failed to save hash manifest: {e}")
@@ -1273,7 +1295,8 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
     return dict(execution_report)
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    global STAGING_ROOT
     parser = argparse.ArgumentParser(description="IAI Forensic Collection Engine")
     parser.add_argument("--drive", help="Target drive letter (e.g. D:). Omit for interactive selection.")
     parser.add_argument("--folder", help="Ingest a single arbitrary folder (any depth, any drive) instead of a whole drive. Takes precedence over --drive.")
@@ -1281,7 +1304,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", help="Path to collector_paths.json config file.")
     parser.add_argument("--scope", choices=["ALL", "WINDOWS", "FILE", "MEMORY"], default="ALL",
                         help="Collection scope filter (default: ALL)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     print("=====================================================")
     print("      FORENSIC COLLECTION ENGINE v5.0                ")
@@ -1300,3 +1323,7 @@ if __name__ == "__main__":
             config_path=args.config,
             scope=args.scope,
         )
+
+
+if __name__ == "__main__":
+    main()

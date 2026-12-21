@@ -9,7 +9,7 @@
                 <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
                 Launch Hub
             </h1>
-            <div class="page-sub">Start a fresh acquisition run, upload a remote Host Investigation ZIP, or resume a staged investigation.</div>
+            <div class="page-sub">Upload a remote Host Investigation ZIP, start a local acquisition, or resume a staged session.</div>
         </div>
         <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
             {% if not current_user or current_user.role != 'viewer' %}
@@ -18,173 +18,191 @@
                 Download Collector (.exe)
             </a>
             {% endif %}
-            <a href="/sop" class="btn btn-outline">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                נוהל עבודה (SOP)
+            <a href="/api/sop/pdf" class="btn btn-ghost" title="Download Hebrew SOP &amp; User Guide PDF">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                PDF Guide
             </a>
         </div>
     </div>
 
-    <!-- HOST INVESTIGATION ("חקירת עמדה") ZIP UPLOAD PANEL -->
-    <div class="panel" id="host-investigation-zip-panel" style="margin-bottom: var(--sp-5); border-color: rgba(45,212,191,0.35);">
-        <div class="panel-header" style="margin-bottom: var(--sp-3);">
-            <div>
-                <div class="subsection-head accent-teal" style="margin-bottom: 0.2rem;">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                    Host Investigation (חקירת עמדה) &mdash; Remote Collector ZIP Upload
+    <div class="launch-hub-layout">
+        <!-- LEFT PRIMARY CARD: Start New Investigation -->
+        <div class="panel launch-primary-card">
+            <div class="launch-card-head">
+                <div class="subsection-head accent-teal" style="margin-bottom: 0;">
+                    <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
+                    Start New Investigation
                 </div>
-                <div class="form-hint">Run <code>IAI_Collector.exe</code> as Administrator on the remote host, copy the auto-generated <code>.zip</code> to your workstation, and upload it here. The server automatically creates a New Investigation and safely extracts the archive.</div>
+                <div class="launch-mode-tabs" role="tablist" aria-label="Investigation source mode">
+                    <button type="button" id="launch-tab-host-zip" class="launch-mode-tab active" role="tab" aria-selected="true" aria-controls="host-investigation-zip-panel" tabindex="0" data-launch-tab="host-zip" onclick="switchLaunchTab('host-zip')">
+                        Remote Host ZIP (חקירת עמדה)
+                    </button>
+                    <button type="button" id="launch-tab-local" class="launch-mode-tab" role="tab" aria-selected="false" aria-controls="local-investigation-panel" tabindex="-1" data-launch-tab="local" onclick="switchLaunchTab('local')">
+                        Local Drive, Folder &amp; Files
+                    </button>
+                </div>
             </div>
-            <div class="flex gap-2" style="align-items:center; flex-wrap:wrap;">
+
+            <!-- TAB 1: Remote Host ZIP (active by default) -->
+            <div id="host-investigation-zip-panel" class="launch-tab-panel" role="tabpanel" aria-labelledby="launch-tab-host-zip">
+                <div class="form-hint" style="margin-bottom: var(--sp-3);">Run <code>IAI_Collector.exe</code> as Administrator on the target host and upload the auto-generated <code>.zip</code> archive here.</div>
+                <div id="collector-meta-hint" class="form-hint mono" style="margin-bottom: var(--sp-3); display:none;"></div>
+
                 {% if not current_user or current_user.role != 'viewer' %}
-                <a href="/api/collector/download" class="btn btn-outline btn-sm" id="btn-download-collector-card">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                    Download IAI_Collector.exe
-                </a>
-                {% endif %}
-                <a href="/api/sop/pdf" class="btn btn-ghost btn-sm">הורד מדריך PDF</a>
-            </div>
-        </div>
+                <div class="launch-two-col">
+                    <div class="form-group">
+                        <label class="form-label" for="host-zip-uploader">Host collection archive (.zip)</label>
+                        <input type="file" id="host-zip-uploader" class="form-input" accept=".zip">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="host-zip-scope">Analysis scope</label>
+                        <select id="host-zip-scope" class="form-select">
+                            <option value="ALL">Full system analysis (ALL)</option>
+                            <option value="WINDOWS">Windows forensics only</option>
+                            <option value="FILE">File / malware analysis only</option>
+                            <option value="MEMORY">Memory analysis only</option>
+                        </select>
+                    </div>
+                </div>
 
-        <div id="collector-meta-hint" class="form-hint mono" style="margin-bottom: var(--sp-3); display:none;"></div>
+                <div class="form-group">
+                    <label class="form-label" for="host-zip-context">Incident context brief (optional)</label>
+                    <input type="text" id="host-zip-context" class="form-input" placeholder="Ticket #, suspected host, IOCs or keywords to prioritize...">
+                </div>
 
-        {% if not current_user or current_user.role != 'viewer' %}
-        <div style="display:grid; grid-template-columns: 2fr 1fr 1fr; gap: var(--sp-3); align-items: end;">
-            <div class="form-group" style="margin-bottom:0;">
-                <label class="form-label">Host collection archive (.zip)</label>
-                <input type="file" id="host-zip-uploader" class="form-input" accept=".zip">
-            </div>
-            <div class="form-group" style="margin-bottom:0;">
-                <label class="form-label">Analysis scope</label>
-                <select id="host-zip-scope" class="form-select">
-                    <option value="ALL">Full system analysis (ALL)</option>
-                    <option value="WINDOWS">Windows forensics only</option>
-                    <option value="FILE">File / malware analysis only</option>
-                    <option value="MEMORY">Memory analysis only</option>
-                </select>
-            </div>
-            <div class="form-group" style="margin-bottom:0;">
-                <button type="button" class="btn btn-primary btn-block" id="btn-upload-host-zip" onclick="uploadHostInvestigationZip()">
+                <div class="form-group">
+                    <label class="launch-checkbox-label">
+                        <input type="checkbox" id="host-zip-autostart" checked>
+                        Start AI Swarm analysis automatically after extraction
+                    </label>
+                </div>
+
+                <div id="host-zip-status" class="form-hint" style="margin-bottom: var(--sp-3);"></div>
+
+                <button type="button" class="btn btn-primary btn-block btn-lg" id="btn-upload-host-zip" onclick="uploadHostInvestigationZip()">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                     Upload ZIP &amp; Create Investigation
                 </button>
-            </div>
-        </div>
-        <div class="flex gap-3" style="margin-top: var(--sp-3); align-items: center; flex-wrap: wrap;">
-            <input type="text" id="host-zip-context" class="form-input" style="flex: 1; min-width: 260px;" placeholder="Optional incident context (ticket #, suspected host, IOCs to prioritize)...">
-            <label style="display:flex; align-items:center; gap:0.45rem; font-size:0.85rem; cursor:pointer;">
-                <input type="checkbox" id="host-zip-autostart" checked>
-                Start AI Swarm analysis automatically after extraction
-            </label>
-        </div>
-        <div id="host-zip-status" class="form-hint" style="margin-top: 0.5rem;"></div>
-        {% else %}
-        <div class="form-hint">Viewer accounts are read-only and cannot upload new host investigations.</div>
-        {% endif %}
-    </div>
-
-    <div class="two-col">
-        <!-- Option 1: Start New Investigation -->
-        <div class="panel">
-            <div class="subsection-head accent-teal">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
-                New Investigation
+                {% else %}
+                <div class="form-hint">Viewer accounts are read-only and cannot upload or start new investigations.</div>
+                {% endif %}
             </div>
 
-            <div class="form-group">
-                <label class="form-label">Connected target drive</label>
-                <select id="drive-selector" class="form-select"></select>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-                    ...or investigate a specific folder instead
-                </label>
-                <div class="flex gap-3">
-                    <input type="text" id="folder-path-input" class="form-input" style="flex: 1;" placeholder="No folder selected" readonly>
-                    <button type="button" class="btn btn-outline" onclick="openFolderBrowser()">Browse&hellip;</button>
+            <!-- TAB 2: Local Drive, Folder & Files -->
+            <div id="local-investigation-panel" class="launch-tab-panel" role="tabpanel" aria-labelledby="launch-tab-local" style="display: none;">
+                {% if not current_user or current_user.role != 'viewer' %}
+                <div class="launch-two-col">
+                    <div class="form-group">
+                        <label class="form-label" for="drive-selector">Connected target drive</label>
+                        <select id="drive-selector" class="form-select"></select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="folder-path-input">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                            ...or specific folder
+                        </label>
+                        <div class="flex gap-2">
+                            <input type="text" id="folder-path-input" class="form-input" style="flex: 1; min-width: 0;" placeholder="No folder selected" readonly>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="openFolderBrowser()">Browse&hellip;</button>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick="clearSelectedFolder()" title="Clear selected folder">Clear</button>
+                        </div>
+                    </div>
                 </div>
-                <div class="form-hint">Browse to any folder on this machine, no matter how deeply nested (a folder named "test" buried inside a drive works fine) -- its contents are ingested for File / Malware analysis without collecting the whole drive.</div>
-            </div>
 
-            <div class="form-group">
-                <label class="form-label">Investigation scope filter</label>
-                <select id="scope-selector" class="form-select" onchange="onScopeChange()">
-                    <option value="ALL">Full system analysis (all tiers)</option>
-                    <option value="WINDOWS">Windows forensics only</option>
-                    <option value="FILE">File / malware analysis only</option>
-                    <option value="MEMORY">Volatility memory analysis only</option>
-                </select>
-            </div>
+                <div class="form-group">
+                    <label class="form-label" for="scope-selector">Investigation scope filter</label>
+                    <select id="scope-selector" class="form-select" onchange="onScopeChange()">
+                        <option value="ALL">Full system analysis (all tiers)</option>
+                        <option value="WINDOWS">Windows forensics only</option>
+                        <option value="FILE">File / malware analysis only</option>
+                        <option value="MEMORY">Volatility memory analysis only</option>
+                    </select>
+                </div>
 
-            <!-- File/Malware Upload Area (visible for ALL and FILE scopes) -->
-            <div id="file-upload-area" class="form-group">
-                <label class="form-label">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-                    Attach file / malware targets
-                </label>
-                <input type="file" id="file-uploader" class="form-input" multiple accept=".exe,.dll,.sys,.zip,.rar,.7z">
-                <span class="file-hint" id="file-uploader-hint"></span>
-                <div class="form-hint warn">Password-protected ZIPs are auto-extracted using the common malware password "infected".</div>
-            </div>
+                <div class="form-group">
+                    <label class="form-label" for="setup-case-context">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
+                        Incident context brief
+                    </label>
+                    <textarea id="setup-case-context" class="form-textarea" rows="3" placeholder="What happened, systems involved, or keywords/IOCs to prioritize..."></textarea>
+                </div>
 
-            <!-- Memory Dump Upload Area (visible for ALL and MEMORY scopes) -->
-            <div id="memory-upload-area" class="form-group">
-                <label class="form-label">
-                    <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><line x1="12" y1="1" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="23"/><line x1="1" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="23" y2="12"/></svg>
-                    Attach memory dump targets
-                </label>
-                <input type="file" id="memory-uploader" class="form-input" multiple accept=".raw,.dmp,.vmem,.mem,.lime">
-                <span class="file-hint" id="memory-uploader-hint"></span>
-            </div>
+                <details class="launch-attachments">
+                    <summary>Attach Files, Memory Dumps &amp; Deep Extraction (optional)</summary>
+                    <div class="launch-attachments-body">
+                        <!-- File/Malware Upload Area (visible for ALL and FILE scopes) -->
+                        <div id="file-upload-area" class="form-group">
+                            <label class="form-label" for="file-uploader">
+                                <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                                Attach file / malware targets
+                            </label>
+                            <input type="file" id="file-uploader" class="form-input" multiple accept=".exe,.dll,.sys,.zip,.rar,.7z">
+                            <span class="file-hint" id="file-uploader-hint"></span>
+                            <div class="form-hint warn">Password-protected ZIPs are auto-extracted using the common malware password "infected".</div>
+                        </div>
 
-            <!-- Event Context Brief Area (visible for all scopes) -->
-            <div class="form-group">
-                <label class="form-label">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-                    Incident context brief
-                </label>
-                <textarea id="setup-case-context" class="form-textarea" rows="4" placeholder="What happened, systems involved, or keywords/IOCs to prioritize..."></textarea>
-            </div>
+                        <!-- Memory Dump Upload Area (visible for ALL and MEMORY scopes) -->
+                        <div id="memory-upload-area" class="form-group">
+                            <label class="form-label" for="memory-uploader">
+                                <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><line x1="12" y1="1" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="23"/><line x1="1" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="23" y2="12"/></svg>
+                                Attach memory dump targets
+                            </label>
+                            <input type="file" id="memory-uploader" class="form-input" multiple accept=".raw,.dmp,.vmem,.mem,.lime">
+                            <span class="file-hint" id="memory-uploader-hint"></span>
+                        </div>
 
-            <!-- Deep File Extractor Area (visible for ALL and FILE scopes) -->
-            <div id="extractor-upload-area" class="form-group callout callout-indigo">
-                <label class="form-label accent-indigo">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>
-                    Deep file extraction
-                </label>
-                <div class="form-hint">Suspect files are extracted into the investigation's staging folder and automatically queued for the File Analysis pipeline. Password-protected ZIPs are auto-extracted.</div>
-                <input type="file" id="extractor-uploader" class="form-input mt-4" multiple accept=".exe,.dll,.sys,.zip,.rar,.7z,.bin,.dat">
-                <span class="file-hint" id="extractor-uploader-hint"></span>
-            </div>
+                        <!-- Deep File Extractor Area (visible for ALL and FILE scopes) -->
+                        <div id="extractor-upload-area" class="form-group callout callout-indigo">
+                            <label class="form-label accent-indigo" for="extractor-uploader">
+                                <svg class="icon" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>
+                                Deep file extraction
+                            </label>
+                            <div class="form-hint">Suspect files are extracted into staging and queued for File Analysis. Password-protected ZIPs are auto-extracted.</div>
+                            <input type="file" id="extractor-uploader" class="form-input mt-4" multiple accept=".exe,.dll,.sys,.zip,.rar,.7z,.bin,.dat">
+                            <span class="file-hint" id="extractor-uploader-hint"></span>
+                        </div>
+                    </div>
+                </details>
 
-            <button class="btn btn-primary btn-block btn-lg mt-4" onclick="launchNewSwarm()">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
-                Launch AI Swarm Pipeline
-            </button>
+                <button type="button" class="btn btn-primary btn-block btn-lg mt-4" onclick="launchNewSwarm()">
+                    <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
+                    Launch AI Swarm Pipeline
+                </button>
+                {% else %}
+                <div class="form-hint">Viewer accounts are read-only and cannot start local acquisitions.</div>
+                {% endif %}
+            </div>
         </div>
 
-        <!-- Option 2: Choose Existing Investigation Staging Session -->
-        <div class="panel flex" style="flex-direction: column;">
-            <div class="subsection-head accent-teal" style="cursor: pointer;" title="Click to re-scan for investigation folders" onclick="loadExistingInvestigations(true)">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-                Existing Staging Sessions
+        <!-- RIGHT SIDEBAR CARD: Existing Staging Sessions -->
+        <div class="panel launch-sessions-card flex" style="flex-direction: column;">
+            <div class="flex-between" style="margin-bottom: var(--sp-3); gap: var(--sp-2);">
+                <div class="subsection-head accent-teal" style="margin-bottom: 0;">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                    Existing Staging Sessions
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" title="Re-scan for investigation folders" onclick="loadExistingInvestigations(true)">
+                    Refresh
+                </button>
             </div>
 
-            <div class="session-list" style="flex: 1; overflow-y: auto; max-height: 380px; margin-bottom: 1rem;" id="existing-sessions-list"></div>
+            <div class="session-list" style="flex: 1; overflow-y: auto; max-height: 360px; margin-bottom: var(--sp-4);" id="existing-sessions-list"></div>
 
+            {% if not current_user or current_user.role != 'viewer' %}
             <div class="form-group" style="margin-top: auto;">
-                <label class="form-label">
+                <label class="form-label" for="existing-case-context">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-                    Incident context brief for selected session
+                    Context brief for selected session
                 </label>
-                <textarea id="existing-case-context" class="form-textarea" rows="3" placeholder="Add or edit the case context for this session..."></textarea>
+                <textarea id="existing-case-context" class="form-textarea" rows="2" placeholder="Add or edit case context for this session..."></textarea>
             </div>
 
-            <button class="btn btn-outline btn-block btn-lg mt-4" onclick="resumeExistingStaging()">
+            <button type="button" class="btn btn-outline btn-block btn-lg mt-4" onclick="resumeExistingStaging()">
                 Resume Selected Session
             </button>
+            {% else %}
+            <div class="form-hint" style="margin-top: auto;">Read-only view: you can download completed reports from the list above.</div>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -222,6 +240,7 @@
 
     <!-- PIPELINE STEERING CONTROLS -->
     <div class="panel flex-between" style="flex-wrap: wrap; gap: var(--sp-4);">
+        {% if not current_user or current_user.role != 'viewer' %}
         <!-- Shown only while pipeline_status === COLLECTING -->
         <div class="btn-row" id="collecting-controls" style="display:none;">
             <button class="btn btn-danger" onclick="stopCollecting()">
@@ -281,6 +300,15 @@
                 Add File
             </button>
         </div>
+        {% else %}
+        <div class="btn-row" id="agent-phase-controls">
+            <span class="form-hint">Read-only mode (viewer) &mdash; pipeline steering controls are disabled.</span>
+            <button class="btn btn-outline" id="btn-download-report" style="display:none;" onclick="downloadActiveReport()">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                Download Report
+            </button>
+        </div>
+        {% endif %}
     </div>
 
     <div class="panel">

@@ -4,25 +4,31 @@ import ctypes
 import io
 import ipaddress
 import json
+import math
 import os
 import platform
 import re
 import shutil
+import socket
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
 import uuid
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from urllib.parse import urlparse
-from flask import render_template, jsonify, request, redirect, Response, send_file
+from flask import render_template, jsonify, request, redirect, Response, send_file, after_this_request
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
 from bridge.hitl_bridge import bridge
 from core import exclusion_engine, yara_engine, retention, sigma_engine, finding_utils
-from web.auth import current_user
+from web.auth import current_user, _USERNAME_RE
+from web.routes import cancel_active_pipeline, _validate_str_list
 from db.database import get_session, get_project_root, DB_PATH
 from db.models import (
     ExclusionRule, User, LlmProviderConfig, YaraRule, SigmaRule, RetentionPolicy,
@@ -42,20 +48,58 @@ MANAGEMENT_TABS = [
 ]
 
 
+_PLACEHOLDER_API_KEYS = {"", "replace-with-your-openwebui-api-key"}
+
+
+def _is_real_api_key(key) -> bool:
+    return isinstance(key, str) and key.strip() not in _PLACEHOLDER_API_KEYS
+
+
+def _json_dict() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _str_strip(val, default: str = "") -> str:
+    return val.strip() if isinstance(val, str) else default
+
+
+def _is_blocked_ip(ip_obj) -> bool:
+    return bool(ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified)
+
+
 def _validate_llm_url(url: str):
-    """Validate LLM base_url: require http/https and block cloud metadata
-    link-local addresses (169.254.0.0/16)."""
+    """Validate LLM base_url: require http/https and block link-local,
+    multicast, and unspecified addresses (including via hostname or obfuscated
+    IP resolution) while permitting localhost and private LAN for offline Open WebUI."""
     if not url or not isinstance(url, str):
         return "base_url is required."
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+        _ = parsed.port
+    except ValueError:
+        return "base_url must be a valid http:// or https:// URL."
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return "base_url must be a valid http:// or https:// URL."
     host = parsed.hostname.strip().lower()
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_multicast:
-            return "Link-local / metadata IP addresses are not permitted."
+        if _is_blocked_ip(ip):
+            return "Link-local, multicast, or unspecified IP addresses are not permitted."
+        return None
     except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for _family, _type, _proto, _canon, sockaddr in infos:
+            addr = sockaddr[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr.split("%")[0])
+                if _is_blocked_ip(resolved_ip):
+                    return "Hostname resolves to a link-local, multicast, or unspecified IP address."
+            except ValueError:
+                continue
+    except socket.gaierror:
         pass
     return None
 
@@ -156,11 +200,18 @@ def register_management_routes(app):
                 "provider_label": llm_row.provider_label if llm_row else "Unconfigured",
                 "base_url": llm_row.base_url if llm_row else "",
                 "model_name": llm_row.model_name if llm_row else "",
-                "api_key_set": bool(llm_row and llm_row.api_key and llm_row.api_key != "replace-with-your-openwebui-api-key"),
+                "api_key_set": _is_real_api_key(llm_row.api_key if llm_row else None),
             }
             active_jobs = session.query(EnrichmentJob).filter(
                 EnrichmentJob.status.in_(["queued", "running"])
             ).count()
+
+        with bridge._lock:
+            pipeline_status = bridge.pipeline_status
+            execution_mode = bridge.execution_mode
+            active_investigation_id = bridge.active_investigation_id
+            pending_hitl = len(bridge.pending_approvals)
+            log_entries_count = len(bridge.logs)
 
         investigations = bridge.get_existing_investigations(search_root=PROJECT_ROOT)
         return jsonify({
@@ -171,13 +222,13 @@ def register_management_routes(app):
             "pid": os.getpid(),
             "active_threads": threading.active_count(),
             "maintenance_mode": bool(app.config.get("MAINTENANCE_MODE", False)),
-            "pipeline_status": bridge.pipeline_status,
-            "execution_mode": bridge.execution_mode,
-            "active_investigation_id": bridge.active_investigation_id,
-            "pending_hitl": len(bridge.pending_approvals),
+            "pipeline_status": pipeline_status,
+            "execution_mode": execution_mode,
+            "active_investigation_id": active_investigation_id,
+            "pending_hitl": pending_hitl,
             "active_enrichment_jobs": active_jobs,
             "investigations_count": len(investigations),
-            "log_entries_count": len(bridge.logs),
+            "log_entries_count": log_entries_count,
             "users": user_counts,
             "llm": llm_summary,
             "storage": {
@@ -194,7 +245,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/operations/maintenance", methods=["POST"])
     def toggle_maintenance_mode():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         enabled = bool(data.get("enabled", False))
         app.config["MAINTENANCE_MODE"] = enabled
         state_str = "ENABLED" if enabled else "DISABLED"
@@ -203,13 +254,12 @@ def register_management_routes(app):
 
     @app.route("/api/management/operations/reset-pipeline", methods=["POST"])
     def force_reset_pipeline():
-        if hasattr(bridge, "cancel_event"):
-            bridge.cancel_event.set()
         bridge.save_snapshot(force=True)
-        bridge.pipeline_status = "IDLE"
-        bridge.active_investigation_id = None
+        cancel_active_pipeline()
         bridge.set_pause_state(False, announce=False)
         bridge.reset_state()
+        if hasattr(bridge, "cancel_event"):
+            bridge.cancel_event.set()
         bridge.log_event("MANAGEMENT", f"Pipeline force-reset to IDLE by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
 
@@ -239,26 +289,39 @@ def register_management_routes(app):
         fd, tmp_path = tempfile.mkstemp(prefix="iai_backup_", suffix=".db")
         os.close(fd)
         try:
-            src_conn = sqlite3.connect(DB_PATH)
-            dst_conn = sqlite3.connect(tmp_path)
+            src_conn = sqlite3.connect(DB_PATH, timeout=10.0)
+            dst_conn = sqlite3.connect(tmp_path, timeout=10.0)
             try:
                 src_conn.backup(dst_conn)
             finally:
                 dst_conn.close()
                 src_conn.close()
-            with open(tmp_path, "rb") as f:
-                data = f.read()
-        finally:
+        except sqlite3.Error as e:
             try:
                 os.remove(tmp_path)
             except OSError:
                 pass
+            return jsonify({"success": False, "error": f"Database backup failed: {e}"}), 500
+
+        def _cleanup_backup():
+            try:
+                if os.path.isfile(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+
+        @after_this_request
+        def _schedule_cleanup(response):
+            response.call_on_close(_cleanup_backup)
+            return response
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         bridge.log_event("MANAGEMENT", f"Database backup downloaded by {current_user()['username']}", level="INFO")
-        return Response(
-            data,
+        return send_file(
+            tmp_path,
+            as_attachment=True,
+            download_name=f"iai_backup_{stamp}.db",
             mimetype="application/octet-stream",
-            headers={"Content-Disposition": f"attachment; filename=iai_backup_{stamp}.db"},
         )
 
     @app.route("/api/management/logs", methods=["GET"])
@@ -271,7 +334,8 @@ def register_management_routes(app):
         except (TypeError, ValueError):
             limit = 500
 
-        logs_snapshot = list(bridge.logs)
+        with bridge._lock:
+            logs_snapshot = list(bridge.logs)
         sources = sorted({str(e.get("source", "")) for e in logs_snapshot if e.get("source")})
         filtered = []
         for entry in logs_snapshot:
@@ -296,15 +360,18 @@ def register_management_routes(app):
         if hasattr(bridge, "clear_logs"):
             bridge.clear_logs()
         else:
-            bridge.logs = []
+            with bridge._lock:
+                bridge.logs = []
         bridge.log_event("MANAGEMENT", f"Live log buffer cleared by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
 
     @app.route("/api/management/logs/download", methods=["GET"])
     def management_download_logs():
+        with bridge._lock:
+            logs_snapshot = list(bridge.logs)
         lines = [
             f"[{e.get('timestamp', '')}] [{e.get('level', 'INFO')}] [{e.get('source', 'SYSTEM')}] {e.get('message', '')}"
-            for e in list(bridge.logs)
+            for e in logs_snapshot
         ]
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         return Response(
@@ -325,14 +392,17 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions", methods=["POST"])
     def create_exclusion_rule():
-        data = request.get_json(silent=True) or {}
-        rule_type = data.get("rule_type")
-        pattern_value = (data.get("pattern_value") or "").strip()
-        pattern_mode = data.get("pattern_mode", "exact")
-        description_reason = (data.get("description_reason") or "").strip()
+        data = _json_dict()
+        for opt_field in ("pattern_mode", "matching_action", "source_agent_filter", "min_severity_filter", "expiration_date"):
+            if opt_field in data and data[opt_field] is not None and not isinstance(data[opt_field], str):
+                return jsonify({"success": False, "error": f"{opt_field} must be a string or null"}), 400
+        rule_type = _str_strip(data.get("rule_type"))
+        pattern_value = _str_strip(data.get("pattern_value"))
+        pattern_mode = _str_strip(data.get("pattern_mode"), "exact") or "exact"
+        description_reason = _str_strip(data.get("description_reason"))
         if not rule_type or not pattern_value or not description_reason:
             return jsonify({"success": False, "error": "rule_type, pattern_value, and description_reason are required"}), 400
-        if rule_type == "ip" and pattern_mode == "cidr":
+        if rule_type == "ip_cidr" or (rule_type == "ip" and pattern_mode == "cidr"):
             try:
                 ipaddress.ip_network(pattern_value, strict=False)
             except ValueError:
@@ -345,13 +415,13 @@ def register_management_routes(app):
                 rule_type=rule_type,
                 pattern_value=pattern_value,
                 pattern_mode=pattern_mode,
-                matching_action=data.get("matching_action", "mark_excluded"),
+                matching_action=_str_strip(data.get("matching_action"), "mark_excluded") or "mark_excluded",
                 description_reason=description_reason,
-                source_agent_filter=data.get("source_agent_filter") or None,
-                min_severity_filter=data.get("min_severity_filter") or None,
+                source_agent_filter=_str_strip(data.get("source_agent_filter")) or None,
+                min_severity_filter=_str_strip(data.get("min_severity_filter")) or None,
                 created_by=current_user()["username"],
                 created_at=datetime.now(timezone.utc).isoformat(),
-                expiration_date=data.get("expiration_date") or None,
+                expiration_date=_str_strip(data.get("expiration_date")) or None,
                 is_active=True,
             ))
         exclusion_engine.invalidate()
@@ -360,16 +430,48 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/<rule_id>", methods=["PATCH"])
     def update_exclusion_rule(rule_id):
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
+        _REQUIRED_STR_FIELDS = ("rule_type", "pattern_value", "description_reason")
+        for req_field in _REQUIRED_STR_FIELDS:
+            if req_field in data:
+                val = data[req_field]
+                if not isinstance(val, str) or not val.strip():
+                    return jsonify({"success": False, "error": f"{req_field} cannot be null or empty"}), 400
+        for opt_field in ("pattern_mode", "matching_action", "source_agent_filter", "min_severity_filter", "expiration_date"):
+            if opt_field in data and data[opt_field] is not None and not isinstance(data[opt_field], str):
+                return jsonify({"success": False, "error": f"{opt_field} must be a string or null"}), 400
+        if "is_active" in data:
+            raw_active = data["is_active"]
+            if isinstance(raw_active, bool):
+                coerced_active = raw_active
+            elif isinstance(raw_active, int) and raw_active in (0, 1):
+                coerced_active = bool(raw_active)
+            else:
+                return jsonify({"success": False, "error": "is_active must be a boolean"}), 400
+
         with get_session() as session:
             row = session.get(ExclusionRule, rule_id)
             if not row:
                 return jsonify({"success": False, "error": "Rule not found"}), 404
+            eff_type = data["rule_type"].strip() if "rule_type" in data else row.rule_type
+            eff_pattern = data["pattern_value"].strip() if "pattern_value" in data else row.pattern_value
+            eff_mode = (data["pattern_mode"].strip() if isinstance(data.get("pattern_mode"), str) else row.pattern_mode) if "pattern_mode" in data else row.pattern_mode
+            if eff_type == "ip_cidr" or (eff_type == "ip" and eff_mode == "cidr"):
+                try:
+                    ipaddress.ip_network(eff_pattern, strict=False)
+                except ValueError:
+                    return jsonify({"success": False, "error": f"Invalid CIDR network: {eff_pattern}"}), 400
+
             for field in ("rule_type", "pattern_value", "pattern_mode", "matching_action",
                           "description_reason", "source_agent_filter", "min_severity_filter",
                           "expiration_date", "is_active"):
                 if field in data:
-                    setattr(row, field, data[field])
+                    if field == "is_active":
+                        setattr(row, field, coerced_active)
+                    elif field in _REQUIRED_STR_FIELDS:
+                        setattr(row, field, data[field].strip())
+                    else:
+                        setattr(row, field, data[field])
         exclusion_engine.invalidate()
         return jsonify({"success": True})
 
@@ -386,7 +488,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/test", methods=["POST"])
     def test_exclusion_rule():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         try:
             result = exclusion_engine.test_rule(
                 data.get("rule_type"), data.get("pattern_value", ""),
@@ -407,10 +509,12 @@ def register_management_routes(app):
 
     @app.route("/api/management/exclusions/import-baseline", methods=["POST"])
     def import_baseline_hashes():
-        data = request.get_json(silent=True) or {}
-        hashes = data.get("hashes") or []
-        reason = (data.get("description_reason") or "Golden-image baseline import").strip()
-        clean_hashes = sorted({h.strip() for h in hashes if h and h.strip()})
+        data = _json_dict()
+        hashes = data.get("hashes")
+        if not isinstance(hashes, list):
+            return jsonify({"success": False, "error": "hashes must be a list"}), 400
+        reason = _str_strip(data.get("description_reason"), "Golden-image baseline import") or "Golden-image baseline import"
+        clean_hashes = sorted({h.strip() for h in hashes if isinstance(h, str) and h.strip()})
         if not clean_hashes:
             return jsonify({"success": False, "error": "No valid hashes provided"}), 400
 
@@ -439,7 +543,10 @@ def register_management_routes(app):
         fname = (up.filename or "").lower()
         if not fname.endswith((".txt", ".csv")):
             return jsonify({"success": False, "error": "Only .txt or .csv hash files are supported"}), 400
-        raw = up.read(20 * 1024 * 1024)
+        limit = 20 * 1024 * 1024
+        raw = up.read(limit + 1)
+        if len(raw) > limit:
+            return jsonify({"success": False, "error": "Baseline file exceeds the 20 MB upload limit"}), 413
         text = raw.decode("utf-8", errors="replace")
         reason = (request.form.get("description_reason") or f"Baseline upload ({secure_filename(up.filename or 'hashes')})").strip()
 
@@ -499,13 +606,16 @@ def register_management_routes(app):
                 session.flush()
             return jsonify({
                 "provider_label": row.provider_label, "base_url": row.base_url,
-                "api_key_set": bool(row.api_key), "model_name": row.model_name,
+                "api_key_set": _is_real_api_key(row.api_key), "model_name": row.model_name,
                 "context_limit": row.context_limit, "updated_at": row.updated_at,
             })
 
     @app.route("/api/management/llm-config", methods=["POST"])
     def update_llm_config():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
+        for opt_field in ("provider_label", "model_name"):
+            if opt_field in data and data[opt_field] is not None and not isinstance(data[opt_field], str):
+                return jsonify({"success": False, "error": f"{opt_field} must be a string or null"}), 400
         if "base_url" in data:
             url_err = _validate_llm_url(data.get("base_url"))
             if url_err:
@@ -524,8 +634,8 @@ def register_management_routes(app):
                 row = LlmProviderConfig(id=1)
                 session.add(row)
             row.provider_label = data.get("provider_label", row.provider_label)
-            row.base_url = (data.get("base_url") or row.base_url).strip()
-            if data.get("api_key"):
+            row.base_url = _str_strip(data.get("base_url"), row.base_url or "") or (row.base_url or "")
+            if data.get("api_key") and isinstance(data["api_key"], str):
                 row.api_key = data["api_key"]
             row.model_name = data.get("model_name", row.model_name)
             if context_limit is not None:
@@ -536,20 +646,20 @@ def register_management_routes(app):
 
     @app.route("/api/management/llm-config/test", methods=["POST"])
     def test_llm_config():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
             saved_url = row.base_url if row else ""
             saved_key = row.api_key if row else ""
             saved_model = row.model_name if row else ""
 
-        candidate_url = (data.get("base_url") or saved_url or "").strip()
+        candidate_url = _str_strip(data.get("base_url")) or (saved_url or "").strip()
         url_err = _validate_llm_url(candidate_url)
         if url_err:
             return jsonify({"success": False, "error": url_err}), 400
 
         # Never forward the stored API key to a different (unsaved) base_url.
-        if data.get("api_key"):
+        if data.get("api_key") and isinstance(data["api_key"], str):
             api_key = data["api_key"]
         elif candidate_url == (saved_url or "").strip():
             api_key = saved_key
@@ -562,17 +672,19 @@ def register_management_routes(app):
         model_name = data.get("model_name") or saved_model
 
         async def _probe():
+            import httpx
             from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=api_key, base_url=candidate_url)
-            response = await asyncio.wait_for(
-                client.chat.completions.create(
-                    model=model_name,
-                    messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
-                    max_tokens=5,
-                ),
-                timeout=15,
-            )
-            return response.choices[0].message.content
+            async with httpx.AsyncClient(follow_redirects=False, timeout=10.0) as http_client:
+                async with AsyncOpenAI(api_key=api_key, base_url=candidate_url, http_client=http_client) as client:
+                    response = await asyncio.wait_for(
+                        client.chat.completions.create(
+                            model=model_name,
+                            messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
+                            max_tokens=5,
+                        ),
+                        timeout=15,
+                    )
+                    return response.choices[0].message.content
 
         start = time.time()
         try:
@@ -600,9 +712,9 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-rules", methods=["POST"])
     def create_yara_rule():
-        data = request.get_json(silent=True) or {}
-        name = (data.get("name") or "").strip()
-        rule_text = data.get("rule_text") or ""
+        data = _json_dict()
+        name = _str_strip(data.get("name"))
+        rule_text = data.get("rule_text") if isinstance(data.get("rule_text"), str) else ""
         if not name or not rule_text.strip():
             return jsonify({"success": False, "error": "name and rule_text are required"}), 400
         error = yara_engine.validate_rule_text(rule_text)
@@ -620,7 +732,13 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-rules/<rule_id>", methods=["PATCH"])
     def update_yara_rule(rule_id):
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
+        if "name" in data:
+            if not isinstance(data["name"], str) or not data["name"].strip():
+                return jsonify({"success": False, "error": "name cannot be null or empty"}), 400
+        if "rule_text" in data:
+            if not isinstance(data["rule_text"], str) or not data["rule_text"].strip():
+                return jsonify({"success": False, "error": "rule_text cannot be null or empty"}), 400
         with get_session() as session:
             row = session.get(YaraRule, rule_id)
             if not row:
@@ -632,7 +750,7 @@ def register_management_routes(app):
                 row.rule_text = data["rule_text"]
                 row.last_error = None
             if "name" in data:
-                row.name = data["name"]
+                row.name = data["name"].strip()
             if "is_active" in data:
                 row.is_active = bool(data["is_active"])
         yara_engine.invalidate()
@@ -653,6 +771,29 @@ def register_management_routes(app):
         os.makedirs(d, exist_ok=True)
         return d
 
+    def _yara_pack_search_dirs():
+        """Return deduplicated list of directories to scan for YARA packs:
+        user-writable PROJECT_ROOT/tools/yara_rules first, followed by
+        BUNDLE_ROOT/tools/yara_rules and repo root fallback so custom
+        IAI_DATA_DIR never hides bundled packs."""
+        bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [_yara_packs_dir()]
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "tools", "yara_rules"))
+        candidates.extend([
+            os.path.join(bundle_root, "tools", "yara_rules"),
+            os.path.join(repo_root, "tools", "yara_rules"),
+        ])
+        seen = set()
+        dirs = []
+        for d in candidates:
+            norm = os.path.normcase(os.path.abspath(d))
+            if norm not in seen and os.path.isdir(d):
+                seen.add(norm)
+                dirs.append(d)
+        return dirs
+
     def _invalidate_all_yara():
         yara_engine.invalidate()
         try:
@@ -663,26 +804,30 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-packs", methods=["GET"])
     def list_yara_packs():
-        packs_dir = _yara_packs_dir()
-        packs = []
-        for entry in sorted(os.listdir(packs_dir)):
-            if not entry.lower().endswith((".yar", ".yara")):
-                continue
-            full = os.path.join(packs_dir, entry)
-            if not os.path.isfile(full) or os.path.islink(full):
-                continue
-            st = os.stat(full)
-            try:
-                txt = open(full, "r", encoding="utf-8", errors="ignore").read()
-                rule_cnt = len(re.findall(r"^\s*rule\s+[A-Za-z0-9_]+", txt, re.M))
-            except OSError:
-                rule_cnt = 0
-            packs.append({
-                "filename": entry,
-                "size_bytes": st.st_size,
-                "rule_count": rule_cnt,
-                "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
-            })
+        packs_by_name = {}
+        for packs_dir in _yara_pack_search_dirs():
+            for entry in sorted(os.listdir(packs_dir)):
+                if not entry.lower().endswith((".yar", ".yara")):
+                    continue
+                if entry in packs_by_name:
+                    continue
+                full = os.path.join(packs_dir, entry)
+                if not os.path.isfile(full) or os.path.islink(full):
+                    continue
+                st = os.stat(full)
+                try:
+                    with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                        txt = f.read()
+                    rule_cnt = len(re.findall(r"^\s*rule\s+[A-Za-z0-9_]+", txt, re.M))
+                except OSError:
+                    rule_cnt = 0
+                packs_by_name[entry] = {
+                    "filename": entry,
+                    "size_bytes": st.st_size,
+                    "rule_count": rule_cnt,
+                    "updated_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                }
+        packs = [packs_by_name[k] for k in sorted(packs_by_name)]
         return jsonify({"packs": packs})
 
     @app.route("/api/management/yara-packs/<filename>", methods=["DELETE"])
@@ -710,7 +855,10 @@ def register_management_routes(app):
         if not orig.lower().endswith((".yar", ".yara", ".zip")):
             return jsonify({"success": False, "error": "Only .yar, .yara, or .zip files are supported"}), 400
 
-        raw = up.read(50 * 1024 * 1024)
+        limit = 50 * 1024 * 1024
+        raw = up.read(limit + 1)
+        if len(raw) > limit:
+            return jsonify({"success": False, "error": "YARA upload exceeds the 50 MB limit"}), 413
         items = []  # list of (safe_name, rule_text)
         if orig.lower().endswith(".zip"):
             try:
@@ -727,22 +875,26 @@ def register_management_routes(app):
                             chunk = fh.read(30 * 1024 * 1024 + 1)
                         total_bytes += len(chunk)
                         if total_bytes > 50 * 1024 * 1024:
-                            return jsonify({"success": False, "error": "ZIP exceeds 50 MB YARA limit"}), 400
+                            return jsonify({"success": False, "error": "ZIP exceeds 50 MB YARA limit"}), 413
                         safe_name = secure_filename(os.path.basename(info.filename))
-                        if safe_name:
+                        if safe_name and safe_name.lower().endswith((".yar", ".yara")):
                             items.append((safe_name, chunk.decode("utf-8", errors="replace")))
-            except zipfile.BadZipFile:
-                return jsonify({"success": False, "error": "Invalid ZIP archive"}), 400
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
+                return jsonify({"success": False, "error": "Invalid, encrypted, or corrupted ZIP archive"}), 400
         else:
             safe_name = secure_filename(orig)
-            if not safe_name:
-                return jsonify({"success": False, "error": "Invalid filename"}), 400
+            if not safe_name or not safe_name.lower().endswith((".yar", ".yara")):
+                return jsonify({"success": False, "error": "Invalid YARA filename"}), 400
             items.append((safe_name, raw.decode("utf-8", errors="replace")))
 
         if not items:
             return jsonify({"success": False, "error": "No .yar/.yara files found in upload"}), 400
 
-        import yara as _yara_mod
+        try:
+            import yara as _yara_mod
+        except ImportError:
+            return jsonify({"success": False, "error": "YARA engine (yara-python) is not installed on this server."}), 503
+
         externals = {"filename": "", "filepath": "", "extension": "", "filetype": ""}
         saved = []
         errors = []
@@ -751,12 +903,11 @@ def register_management_routes(app):
         packs_dir = _yara_packs_dir()
 
         for safe_name, text in items:
-            try:
-                _yara_mod.compile(source=text, externals=externals, includes=False)
-            except Exception as e:
-                errors.append(f"{safe_name}: {e}")
-                continue
             if target == "db":
+                err = yara_engine.validate_rule_text(text)
+                if err:
+                    errors.append(f"{safe_name}: {err}")
+                    continue
                 rule_id = "yara-" + os.urandom(8).hex()
                 with get_session() as session:
                     session.add(YaraRule(
@@ -765,6 +916,11 @@ def register_management_routes(app):
                     ))
                 saved.append(safe_name)
             else:
+                try:
+                    _yara_mod.compile(source=text, externals=externals, includes=False)
+                except Exception as e:
+                    errors.append(f"{safe_name}: {e}")
+                    continue
                 out_path = os.path.join(packs_dir, safe_name)
                 with open(out_path, "w", encoding="utf-8") as f:
                     f.write(text)
@@ -792,9 +948,9 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules", methods=["POST"])
     def create_sigma_rule():
-        data = request.get_json(silent=True) or {}
-        name = (data.get("name") or "").strip()
-        rule_yaml = data.get("rule_yaml") or ""
+        data = _json_dict()
+        name = _str_strip(data.get("name"))
+        rule_yaml = data.get("rule_yaml") if isinstance(data.get("rule_yaml"), str) else ""
         if not name or not rule_yaml.strip():
             return jsonify({"success": False, "error": "name and rule_yaml are required"}), 400
         try:
@@ -816,7 +972,13 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules/<rule_id>", methods=["PATCH"])
     def update_sigma_rule(rule_id):
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
+        if "name" in data:
+            if not isinstance(data["name"], str) or not data["name"].strip():
+                return jsonify({"success": False, "error": "name cannot be null or empty"}), 400
+        if "rule_yaml" in data:
+            if not isinstance(data["rule_yaml"], str) or not data["rule_yaml"].strip():
+                return jsonify({"success": False, "error": "rule_yaml cannot be null or empty"}), 400
         with get_session() as session:
             row = session.get(SigmaRule, rule_id)
             if not row:
@@ -833,7 +995,7 @@ def register_management_routes(app):
             if "is_active" in data:
                 row.is_active = bool(data["is_active"])
             if "name" in data:
-                row.name = data["name"]
+                row.name = data["name"].strip()
         sigma_engine.invalidate()
         return jsonify({"success": True})
 
@@ -849,9 +1011,9 @@ def register_management_routes(app):
 
     @app.route("/api/management/sigma-rules/test", methods=["POST"])
     def test_sigma_rule():
-        data = request.get_json(silent=True) or {}
-        rule_yaml = data.get("rule_yaml") or ""
-        sample_fields = data.get("sample_fields") or {}
+        data = _json_dict()
+        rule_yaml = data.get("rule_yaml") if isinstance(data.get("rule_yaml"), str) else ""
+        sample_fields = data.get("sample_fields") if isinstance(data.get("sample_fields"), dict) else {}
         try:
             result = sigma_engine.test_rule(rule_yaml, sample_fields)
         except Exception as e:
@@ -926,7 +1088,10 @@ def register_management_routes(app):
         if not orig.lower().endswith((".yml", ".yaml", ".zip")):
             return jsonify({"success": False, "error": "Only .yml, .yaml, or .zip files are supported"}), 400
 
-        raw = up.read(25 * 1024 * 1024)
+        limit = 25 * 1024 * 1024
+        raw = up.read(limit + 1)
+        if len(raw) > limit:
+            return jsonify({"success": False, "error": "Sigma upload exceeds the 25 MB limit"}), 413
         blobs = []
         if orig.lower().endswith(".zip"):
             try:
@@ -938,13 +1103,13 @@ def register_management_routes(app):
                         if ".." in info.filename or info.filename.startswith(("/", "\\")):
                             return jsonify({"success": False, "error": "Unsafe path in ZIP archive"}), 400
                         with zf.open(info, "r") as fh:
-                            data = fh.read(2 * 1024 * 1024)
+                            data = fh.read(2 * 1024 * 1024 + 1)
                         total += len(data)
                         if total > 25 * 1024 * 1024:
-                            return jsonify({"success": False, "error": "ZIP exceeds 25 MB Sigma limit"}), 400
+                            return jsonify({"success": False, "error": "ZIP exceeds 25 MB Sigma limit"}), 413
                         blobs.append((os.path.basename(info.filename), data.decode("utf-8", errors="replace")))
-            except zipfile.BadZipFile:
-                return jsonify({"success": False, "error": "Invalid ZIP archive"}), 400
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
+                return jsonify({"success": False, "error": "Invalid, encrypted, or corrupted ZIP archive"}), 400
         else:
             blobs.append((orig, raw.decode("utf-8", errors="replace")))
 
@@ -961,15 +1126,18 @@ def register_management_routes(app):
         """One-click load of the bundled SigmaHQ Windows/Sysmon High/Critical pack."""
         bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        candidates = [
-            os.path.join(PROJECT_ROOT, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
+        candidates = [os.path.join(PROJECT_ROOT, "tools", "sigma_rules", "sigmahq_windows_core.yml")]
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "tools", "sigma_rules", "sigmahq_windows_core.yml"))
+        candidates.extend([
             os.path.join(bundle_root, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
             os.path.join(repo_root, "tools", "sigma_rules", "sigmahq_windows_core.yml"),
-        ]
+        ])
         pack_path = next((p for p in candidates if os.path.isfile(p)), None)
         if not pack_path:
             return jsonify({"success": False, "error": "Bundled SigmaHQ pack not found."}), 404
-        text = open(pack_path, "r", encoding="utf-8", errors="replace").read()
+        with open(pack_path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
         actor = current_user()["username"]
         stats = _import_sigma_yaml_documents([(os.path.basename(pack_path), text)], actor, overwrite=False)
         bridge.log_event("MANAGEMENT", f"Loaded bundled SigmaHQ pack by {actor}: {stats['imported']} imported, {stats['skipped']} skipped", level="INFO")
@@ -989,14 +1157,24 @@ def register_management_routes(app):
                 for r in session.query(LocalIOC).all()
             }
             for rec in records:
-                val = str(rec.get("value") or "").strip()
+                if not isinstance(rec, dict):
+                    continue
+                raw_val = rec.get("value")
+                val = raw_val.strip() if isinstance(raw_val, str) else ""
                 if not val:
                     continue
-                itype = (rec.get("ioc_type") or finding_utils.classify_ioc_type(val) or "other").strip().lower()
-                tlp = (rec.get("tlp") or "amber").strip().lower()
+                raw_itype = rec.get("ioc_type")
+                itype = (
+                    raw_itype.strip()
+                    if isinstance(raw_itype, str) and raw_itype.strip()
+                    else (finding_utils.classify_ioc_type(val) or "other")
+                ).lower()
+                raw_tlp = rec.get("tlp")
+                tlp = raw_tlp.strip().lower() if isinstance(raw_tlp, str) and raw_tlp.strip() else "amber"
                 if tlp not in ("white", "clear", "green", "amber", "red"):
                     tlp = "amber"
-                notes = str(rec.get("notes") or "").strip() or None
+                raw_notes = rec.get("notes")
+                notes = raw_notes.strip() if isinstance(raw_notes, str) and raw_notes.strip() else None
                 key = (itype, val.lower())
                 if key in existing:
                     skipped += 1
@@ -1018,15 +1196,15 @@ def register_management_routes(app):
 
     @app.route("/api/management/iocs/manual", methods=["POST"])
     def management_add_ioc_manual():
-        data = request.get_json(silent=True) or {}
-        value = (data.get("value") or "").strip()
+        data = _json_dict()
+        value = _str_strip(data.get("value"))
         if not value:
             return jsonify({"success": False, "error": "IOC value is required"}), 400
         stats = _bulk_insert_iocs([{
             "value": value,
-            "ioc_type": (data.get("ioc_type") or "").strip() or None,
-            "tlp": data.get("tlp") or "amber",
-            "notes": data.get("notes") or "",
+            "ioc_type": _str_strip(data.get("ioc_type")) or None,
+            "tlp": _str_strip(data.get("tlp"), "amber") or "amber",
+            "notes": _str_strip(data.get("notes")),
         }], current_user()["username"])
         if stats["imported"] == 0:
             return jsonify({"success": False, "error": "This IOC already exists in the library"}), 400
@@ -1044,7 +1222,11 @@ def register_management_routes(app):
         if not orig.endswith((".csv", ".txt", ".json")):
             return jsonify({"success": False, "error": "Only .csv, .txt, or .json (including STIX 2.1) files are supported"}), 400
 
-        text = up.read(20 * 1024 * 1024).decode("utf-8", errors="replace")
+        limit = 20 * 1024 * 1024
+        raw = up.read(limit + 1)
+        if len(raw) > limit:
+            return jsonify({"success": False, "error": "IOC upload exceeds the 20 MB limit"}), 413
+        text = raw.decode("utf-8", errors="replace")
         records = []
 
         if orig.endswith(".json"):
@@ -1053,7 +1235,11 @@ def register_management_routes(app):
             except Exception as e:
                 return jsonify({"success": False, "error": f"Invalid JSON: {e}"}), 400
             if isinstance(parsed, dict) and isinstance(parsed.get("iocs"), list):
-                records = parsed["iocs"]
+                for item in parsed["iocs"]:
+                    if isinstance(item, dict):
+                        records.append(item)
+                    elif isinstance(item, str) and item.strip():
+                        records.append({"value": item.strip(), "tlp": default_tlp, "notes": default_note})
             elif isinstance(parsed, dict) and parsed.get("type") == "bundle" and isinstance(parsed.get("objects"), list):
                 # STIX 2.1 bundle extraction
                 pat_re = re.compile(r"=\s*'([^']+)'")
@@ -1111,15 +1297,18 @@ def register_management_routes(app):
     def management_load_bundled_iocs():
         bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        candidates = [
-            os.path.join(PROJECT_ROOT, "tools", "ioc_feeds", "abusech_threat_intel.json"),
+        candidates = [os.path.join(PROJECT_ROOT, "tools", "ioc_feeds", "abusech_threat_intel.json")]
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "tools", "ioc_feeds", "abusech_threat_intel.json"))
+        candidates.extend([
             os.path.join(bundle_root, "tools", "ioc_feeds", "abusech_threat_intel.json"),
             os.path.join(repo_root, "tools", "ioc_feeds", "abusech_threat_intel.json"),
-        ]
+        ])
         pack_path = next((p for p in candidates if os.path.isfile(p)), None)
         if not pack_path:
             return jsonify({"success": False, "error": "Bundled threat-intel IOC pack not found."}), 404
-        payload = json.loads(open(pack_path, "r", encoding="utf-8").read())
+        with open(pack_path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
         actor = current_user()["username"]
         stats = _bulk_insert_iocs(payload.get("iocs") or [], actor)
         bridge.log_event("MANAGEMENT", f"Loaded bundled abuse.ch/DigitalSide IOC pack by {actor}: {stats['imported']} imported, {stats['skipped']} skipped", level="INFO")
@@ -1156,7 +1345,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/policies", methods=["POST"])
     def set_retention_policy():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         category = data.get("category")
         if category not in retention.CATEGORIES:
             return jsonify({"success": False, "error": "Invalid category"}), 400
@@ -1172,8 +1361,8 @@ def register_management_routes(app):
         if max_gb is not None:
             try:
                 max_gb = float(max_gb)
-                if max_gb <= 0:
-                    return jsonify({"success": False, "error": "max_total_gb must be > 0"}), 400
+                if not math.isfinite(max_gb) or max_gb <= 0:
+                    return jsonify({"success": False, "error": "max_total_gb must be a finite number > 0"}), 400
             except (TypeError, ValueError):
                 return jsonify({"success": False, "error": "max_total_gb must be a number"}), 400
 
@@ -1188,7 +1377,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/sweep-preview", methods=["POST"])
     def retention_sweep_preview():
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         category = data.get("category")
         if category not in retention.CATEGORIES:
             return jsonify({"success": False, "error": "Invalid category"}), 400
@@ -1201,10 +1390,10 @@ def register_management_routes(app):
 
     @app.route("/api/management/retention/sweep-execute", methods=["POST"])
     def retention_sweep_execute():
-        data = request.get_json(silent=True) or {}
-        paths = data.get("paths") or []
-        if not paths:
-            return jsonify({"success": False, "error": "No paths provided"}), 400
+        data = _json_dict()
+        paths, err = _validate_str_list(data.get("paths"), "paths")
+        if err or not paths:
+            return jsonify({"success": False, "error": err or "No paths provided"}), 400
         result = retention.execute_sweep(PROJECT_ROOT, paths)
         bridge.log_event("MANAGEMENT", f"Retention sweep by {current_user()['username']}: "
                           f"{len(result['deleted'])} file(s) deleted, {len(result['errors'])} error(s)", level="WARN")
@@ -1222,16 +1411,23 @@ def register_management_routes(app):
             limit = 200
         with get_session() as session:
             finding_entries = [
-                {"timestamp": r.timestamp, "actor": r.actor, "action": r.action, "reason": r.reason,
-                 "source": "finding", "context": r.finding_id}
+                {"timestamp": r.timestamp, "iso_timestamp": r.timestamp, "actor": r.actor, "action": r.action,
+                 "reason": r.reason, "source": "finding", "context": r.finding_id}
                 for r in session.query(AuditLogEntry).order_by(AuditLogEntry.id.desc()).limit(limit).all()
             ]
+        with bridge._lock:
+            logs_snapshot = list(bridge.logs)[-limit:]
         pipeline_entries = [
-            {"timestamp": e["timestamp"], "actor": e["source"], "action": e["level"], "reason": e["message"],
+            {"timestamp": e.get("timestamp", ""), "iso_timestamp": e.get("iso_timestamp") or e.get("timestamp") or "",
+             "actor": e.get("source", ""), "action": e.get("level", ""), "reason": e.get("message", ""),
              "source": "pipeline", "context": None}
-            for e in list(bridge.logs)[-limit:]
+            for e in logs_snapshot
         ]
-        combined = sorted(finding_entries + pipeline_entries, key=lambda e: e["timestamp"], reverse=True)
+        combined = sorted(
+            finding_entries + pipeline_entries,
+            key=lambda e: e.get("iso_timestamp") or e.get("timestamp") or "",
+            reverse=True,
+        )
         return jsonify({"entries": combined[:limit]})
 
     @app.route("/api/management/users", methods=["GET"])
@@ -1255,37 +1451,42 @@ def register_management_routes(app):
 
     @app.route("/api/management/users", methods=["POST"])
     def create_user():
-        data = request.get_json(silent=True) or {}
-        username = (data.get("username") or "").strip()
-        password = data.get("password") or ""
+        data = _json_dict()
+        username = _str_strip(data.get("username"))
+        password = data.get("password")
         role = data.get("role", "analyst")
         # Single-ADMIN invariant: admin-created users can only be analyst or viewer.
         if role == "admin":
             return jsonify({"success": False, "error": "Only a single ADMIN account is permitted in this platform."}), 400
-        if not username or len(password) < 8 or role not in ("analyst", "viewer"):
+        if not _USERNAME_RE.fullmatch(username):
+            return jsonify({"success": False, "error": "Username must be 3-32 characters using letters, numbers, '.', '_' or '-'."}), 400
+        if not isinstance(password, str) or len(password) < 8 or role not in ("analyst", "viewer"):
             return jsonify({"success": False, "error": "username, an 8+ char password, and a valid role (analyst/viewer) are required"}), 400
         now = datetime.now(timezone.utc).isoformat()
         admin_name = current_user()["username"]
-        with get_session() as session:
-            if session.query(User).filter(User.username == username).first():
-                return jsonify({"success": False, "error": "Username already exists"}), 400
-            session.add(User(
-                username=username,
-                password_hash=generate_password_hash(password),
-                role=role,
-                approval_status="approved",
-                session_version=1,
-                created_at=now,
-                approved_by=admin_name,
-                approved_at=now,
-                must_change_password=True,
-            ))
+        try:
+            with get_session() as session:
+                if session.query(User).filter(User.username == username).first():
+                    return jsonify({"success": False, "error": "Username already exists"}), 400
+                session.add(User(
+                    username=username,
+                    password_hash=generate_password_hash(password),
+                    role=role,
+                    approval_status="approved",
+                    session_version=1,
+                    created_at=now,
+                    approved_by=admin_name,
+                    approved_at=now,
+                    must_change_password=True,
+                ))
+        except IntegrityError:
+            return jsonify({"success": False, "error": "Username already exists"}), 400
         bridge.log_event("AUTH", f"User '{username}' ({role}) created and approved by {admin_name}", level="INFO")
         return jsonify({"success": True})
 
     @app.route("/api/management/users/<int:user_id>/approve", methods=["POST"])
     def approve_user(user_id):
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         role = data.get("role")
         if role is not None and role not in ("analyst", "viewer"):
             return jsonify({"success": False, "error": "Role must be 'analyst' or 'viewer'"}), 400
@@ -1349,7 +1550,7 @@ def register_management_routes(app):
 
     @app.route("/api/management/users/<int:user_id>", methods=["PATCH"])
     def update_user(user_id):
-        data = request.get_json(silent=True) or {}
+        data = _json_dict()
         reset_password = data.get("reset_password")
         if reset_password and (not isinstance(reset_password, str) or len(reset_password) < 8):
             return jsonify({"success": False, "error": "Reset password must be at least 8 characters"}), 400
@@ -1359,11 +1560,14 @@ def register_management_routes(app):
                 return jsonify({"success": False, "error": "User not found"}), 404
             if "role" in data:
                 new_role = data["role"]
-                if row.role == "admin" and new_role != "admin":
-                    return jsonify({"success": False, "error": "Cannot demote the single administrator account"}), 400
-                if row.role != "admin" and new_role == "admin":
-                    return jsonify({"success": False, "error": "Only a single ADMIN account is permitted"}), 400
-                if new_role in ("analyst", "viewer"):
+                if row.role == "admin":
+                    if new_role != "admin":
+                        return jsonify({"success": False, "error": "Cannot demote the single administrator account"}), 400
+                else:
+                    if new_role == "admin":
+                        return jsonify({"success": False, "error": "Only a single ADMIN account is permitted"}), 400
+                    if new_role not in ("analyst", "viewer"):
+                        return jsonify({"success": False, "error": "Role must be 'analyst' or 'viewer'"}), 400
                     row.role = new_role
             if reset_password:
                 row.password_hash = generate_password_hash(reset_password)

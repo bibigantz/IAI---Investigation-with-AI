@@ -160,15 +160,9 @@ class NetworkSocketCorrelatorAgent(BaseHITLAgent):
     async def process_task(self, staging_root: Path):
         image_path = vol.locate_memory_image(staging_root)
         if image_path is None:
-            deterministic_analysis = {
-                "agent_name": self.agent_name,
-                "status": "Clean",
-                "anomalies_found": [],
-                "summary": "No memory image found under MemoryDumps/raw/ -- socket correlation skipped.",
-            }
-            return await self.run_automated_with_hitl(
+            return await self.submit_skipped(
+                "No memory image found under MemoryDumps/raw/ -- socket correlation skipped.",
                 parsed_tool_data={"error": "no memory image staged"},
-                deterministic_analysis=deterministic_analysis,
             )
 
         netscan_rows = await asyncio.to_thread(vol.run_plugin, image_path, "windows.netscan.NetScan")

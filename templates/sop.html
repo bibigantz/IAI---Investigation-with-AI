@@ -19,12 +19,9 @@
 </style>
 
 <div dir="rtl" lang="he" class="sop-page sop-shell">
-    <div class="page-head" style="flex-direction: row-reverse;">
+    <div class="page-head">
         <div>
-            <h1>
-                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                נוהל ומדריך שימוש מקיף במערכת IAI (v1.0.0)
-            </h1>
+            <h1><svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>נוהל ומדריך שימוש מקיף במערכת IAI (<bdi dir="ltr">v2.0.0-offline</bdi>)</span></h1>
             <div class="page-sub">מדריך מבצעי מלא בעברית לכל יכולות הפלטפורמה: התחברות, איסוף פורנזי מרוחק, הרצת חקירה מקצה-לקצה, ניהול סוכני AI, תחקור ממצאים, IOCs וניהול השרת.</div>
         </div>
         <div class="flex gap-2" style="flex-wrap: wrap;">
@@ -119,7 +116,7 @@
                 <div class="subsection-head accent-teal">פרק 2: התחברות, הרשמה, אישור Admin ותפקידים</div>
                 <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
                     <li><strong>חשבון Admin יחיד:</strong> המערכת מוגדרת עם חשבון מנהל ראשי יחיד (<code>admin</code>). בכניסה הראשונה (ברירת מחדל: <code dir="ltr">admin / changeme</code>) המערכת מחייבת החלפת סיסמה מיידית לפני המשך עבודה.</li>
-                    <li><strong>הרשמה עצמית (Self-Registration):</strong> משתמש חדש לוחץ על <strong>Request access</strong> במסך ההתחברות (<code dir="ltr">/register</code>), בוחר שם משתמש וסיסמה (מינימום 8 תווים). החשבון נוצר במצב <strong>Pending</strong> ואינו יכול להתחבר למערכת עד לאישור מפורש של המנהל.</li>
+                    <li><strong>הרשמה עצמית (Self-Registration):</strong> משתמש חדש לוחץ על <strong>Request access</strong> במסך ההתחברות (<bdi dir="ltr"><code>/register</code></bdi>), בוחר שם משתמש וסיסמה (מינימום 8 תווים). החשבון נוצר במצב <strong>Pending</strong> ואינו יכול להתחבר למערכת עד לאישור מפורש של המנהל.</li>
                     <li><strong>אישור / דחייה / ביטול גישה:</strong> מנהל המערכת מאשר או דוחה בקשות ב-<strong>System Management &rarr; User Access &amp; Approvals</strong>. ביטול גישה (<strong>Revoke</strong>) או איפוס סיסמה מנתקים מיידית כל סשן פעיל של אותו משתמש.</li>
                     <li><strong>החלפת סיסמה יזומה:</strong> כל משתמש יכול להחליף סיסמה מתפריט המשתמש בפינה העליונה (<strong>Change Password</strong>) תוך אימות הסיסמה הנוכחית.</li>
                 </ol>
@@ -133,7 +130,7 @@
                 </table>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/01_login.png') }}" alt="מסך ההתחברות וההרשמה במערכת IAI">
-                    <figcaption class="sop-figcaption">איור 1: מסך ההתחברות הראשי (<code dir="ltr">/login</code>) כולל קישור להרשמת משתמש חדש (<code dir="ltr">/register</code>) הממתין לאישור מנהל.</figcaption>
+                    <figcaption class="sop-figcaption">איור 1: מסך ההתחברות הראשי (<bdi dir="ltr"><code>/login</code></bdi>) כולל קישור להרשמת משתמש חדש (<bdi dir="ltr"><code>/register</code></bdi>) הממתין לאישור מנהל.</figcaption>
                 </figure>
             </section>
 
@@ -175,7 +172,7 @@
             <!-- CHAPTER 4 -->
             <section id="ch4" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 4: פתיחת חקירה מקצה-לקצה במסך Launch Hub</div>
-                <p>המסך הראשי (<code dir="ltr">/</code>) מאפשר להזין ראיות ב-4 דרכים שונות:</p>
+                <p>המסך הראשי (<bdi dir="ltr"><code>/</code></bdi>) מאפשר להזין ראיות ב-4 דרכים שונות:</p>
                 <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
                     <li><strong>חקירת עמדה באמצעות העלאת ZIP (מומלץ לעמדות מרוחקות):</strong> בכרטיס <strong>Host Investigation (חקירת עמדה)</strong> בוחרים את קובץ ה-<code>.zip</code> שנוצר ע"י <code>IAI_Collector.exe</code>, בוחרים Scope, מוסיפים הקשר אירוע (Ticket / IOCs) ולוחצים <strong>Upload ZIP &amp; Create Investigation</strong>. השרת מאמת שהארכיון תקין, מפעיל הגנת <strong>Zip-Slip / Zip-Bomb</strong>, יוצר תיקיית חקירה חדשה ומתחיל ניתוח אוטומטית.</li>
                     <li><strong>איסוף מכונן מחובר או תיקייה מקומית:</strong> בוחרים כונן (למשל דיסק מחובר / תמונה מעוגנת) או לוחצים <strong>Browse&hellip;</strong> לבחירת תיקייה ספציפית לבדיקה.</li>
@@ -192,7 +189,7 @@
             <section id="ch5" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 5: שליטה בחקירה בזמן אמת &mdash; SUPERVISED (HITL) מול AUTOMATIC</div>
                 <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-                    <li><strong>מצב SUPERVISED (ברירת מחדל):</strong> כל סוכן שמסיים לנתח עוצר במצב <strong style="color:#f59e0b;">YELLOW (Pending HITL)</strong> וממתין לאישור האנליסט לפני שהממצאים עוברים הלאה. ניתן להחליף מצב בכל רגע בכפתור <strong>Switch</strong> שבסרגל העליון.</li>
+                    <li><strong>מצב SUPERVISED (ברירת מחדל):</strong> כל סוכן שמסיים לנתח עוצר במצב <strong style="color:var(--state-yellow);">YELLOW (Pending HITL)</strong> וממתין לאישור האנליסט לפני שהממצאים עוברים הלאה. ניתן להחליף מצב בכל רגע בכפתור <strong>Switch</strong> שבסרגל העליון.</li>
                     <li><strong>מצב AUTOMATIC:</strong> הסוכנים מתקדמים אוטומטית עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>) ללא עצירות.</li>
                     <li><strong>בקרי ריצה בזמן אמת:</strong>
                         <strong>Pause / Resume</strong> (השהיה והמשך), <strong>Stop Collecting / Continue Collecting</strong> (עצירה נקייה של איסוף עם שמירת התקדמות), <strong>Stop Swarm</strong> (איפוס ל-IDLE), <strong>Quick Context Injection</strong> (הזרקת מילות מפתח או IOCs חדשים תוך כדי ריצה), <strong>Add File</strong> (הוספת קובץ חשוד לחקירה פעילה), ו-<strong>Download Report</strong> בסיום.</li>
@@ -202,23 +199,23 @@
             <!-- CHAPTER 6 -->
             <section id="ch6" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 6: טופולוגיה דינמית ומרכז בקרת הסוכנים (HITL)</div>
-                <p>מסך <strong>Dynamic Topology</strong> (<code dir="ltr">/topology</code>) מציג מפה חיה ואינטראקטיבית (גרירה וזום) של כל 27 הסוכנים בהיררכיה. לחיצה על כל צומת פותחת את פרטי הניתוח שלו.</p>
+                <p>מסך <strong>Dynamic Topology</strong> (<bdi dir="ltr"><code>/topology</code></bdi>) מציג מפה חיה ואינטראקטיבית (גרירה וזום) של כל 27 הסוכנים בהיררכיה. לחיצה על כל צומת פותחת את פרטי הניתוח שלו.</p>
                 <div class="sop-badge-row">
                     <span class="sop-state-pill" style="background:rgba(148,163,184,0.18);">GRAY &mdash; ממתין (Idle)</span>
-                    <span class="sop-state-pill" style="background:rgba(52,211,153,0.18); color:#34d399;">GREEN &mdash; מנתח כעת (Running)</span>
-                    <span class="sop-state-pill" style="background:rgba(245,158,11,0.2); color:#fbbf24;">YELLOW &mdash; ממתין לאישור HITL</span>
-                    <span class="sop-state-pill" style="background:rgba(56,189,248,0.2); color:#38bdf8;">BLUE &mdash; אושר והושלם</span>
-                    <span class="sop-state-pill" style="background:rgba(248,113,113,0.2); color:#f87171;">RED &mdash; שגיאה</span>
+                    <span class="sop-state-pill" style="background:var(--state-green-dim); color:var(--state-green);">GREEN &mdash; מנתח כעת (Running)</span>
+                    <span class="sop-state-pill" style="background:var(--state-yellow-dim); color:var(--state-yellow);">YELLOW &mdash; ממתין לאישור HITL</span>
+                    <span class="sop-state-pill" style="background:var(--state-blue-dim); color:var(--state-blue);">BLUE &mdash; אושר והושלם</span>
+                    <span class="sop-state-pill" style="background:var(--danger-dim); color:var(--danger);">RED &mdash; שגיאה</span>
                 </div>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/03_topology.png') }}" alt="טופולוגיית הסוכנים הדינמית">
-                    <figcaption class="sop-figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) הממחיש את עץ סוכני החקירה בזמן אמת.</figcaption>
+                    <figcaption class="sop-figcaption">איור 3: מסך Dynamic Topology (<bdi dir="ltr"><code>/topology</code></bdi>) הממחיש את עץ סוכני החקירה בזמן אמת.</figcaption>
                 </figure>
 
-                <p style="margin-top: var(--sp-3);">במסך <strong>Agent Control Center</strong> (<code dir="ltr">/agents</code>) ניתן לבחור כל סוכן, להשוות בין <strong>Raw Parsed Evidence</strong> לבין <strong>Proposed AI Analysis</strong>, לבצע <strong>Approve</strong> או לשלוח משוב ממוקד (<strong>Revise with Feedback</strong>) שגורם לסוכן לנתח מחדש, וכן לערוך <strong>System Prompt Override</strong> מותאם אישית לכל סוכן.</p>
+                <p style="margin-top: var(--sp-3);">במסך <strong>Agent Control Center</strong> (<bdi dir="ltr"><code>/agents</code></bdi>) ניתן לבחור כל סוכן, להשוות בין <strong>Raw Parsed Evidence</strong> לבין <strong>Proposed AI Analysis</strong>, לבצע <strong>Approve</strong> או לשלוח משוב ממוקד (<strong>Revise with Feedback</strong>) שגורם לסוכן לנתח מחדש, וכן לערוך <strong>System Prompt Override</strong> מותאם אישית לכל סוכן.</p>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/04_agents.png') }}" alt="מרכז בקרת הסוכנים ואישור HITL">
-                    <figcaption class="sop-figcaption">איור 4: מסך Agent Control Center (<code dir="ltr">/agents</code>) &mdash; עריכת System Prompt, בדיקת נתונים גולמיים וביצוע אישור/משוב HITL.</figcaption>
+                    <figcaption class="sop-figcaption">איור 4: מסך Agent Control Center (<bdi dir="ltr"><code>/agents</code></bdi>) &mdash; עריכת System Prompt, בדיקת נתונים גולמיים וביצוע אישור/משוב HITL.</figcaption>
                 </figure>
             </section>
 
@@ -263,7 +260,7 @@
             <!-- CHAPTER 8 -->
             <section id="ch8" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 8: תחקור ממצאים (Findings Triage) וניהול IOCs</div>
-                <p>מסך <strong>Findings</strong> (<code dir="ltr">/findings</code>) מרכז את כלל הממצאים מכל הסוכנים במקום אחד עם כלי עבודה מלאים לצוות SOC:</p>
+                <p>מסך <strong>Findings</strong> (<bdi dir="ltr"><code>/findings</code></bdi>) מרכז את כלל הממצאים מכל הסוכנים במקום אחד עם כלי עבודה מלאים לצוות SOC:</p>
                 <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
                     <li><strong>סינון, חיפוש ו-Saved Views:</strong> סינון לפי חומרה (<code>CRITICAL</code>/<code>HIGH</code>/<code>MEDIUM</code>/<code>LOW</code>), סטטוס, סוכן, הצגת ממצאים מוחרגים/מושלכים ושמירת תצוגות סינון קבועות.</li>
                     <li><strong>מגירת פרטי ממצא (Detail Drawer):</strong> שיוך לאנליסט, תיוג חופשי, מיפוי טכניקות <strong>MITRE ATT&amp;CK</strong>, ציון ודאות (Confidence 0&ndash;100), תגובות צוות, היסטוריית Audit מלאה, <strong>נעילת ממצא (Lock)</strong> למניעת עבודה כפולה של שני אנליסטים, והפעלת <strong>Deep Analyze with Agent</strong> להעמקה נוספת.</li>
@@ -272,27 +269,27 @@
                 </ul>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/05_findings.png') }}" alt="מסך תחקור הממצאים">
-                    <figcaption class="sop-figcaption">איור 5: מסך Findings (<code dir="ltr">/findings</code>) &mdash; טריאז' ממצאים, סינון לפי חומרה, פעולות מרובות וייצוא דוחות.</figcaption>
+                    <figcaption class="sop-figcaption">איור 5: מסך Findings (<bdi dir="ltr"><code>/findings</code></bdi>) &mdash; טריאז' ממצאים, סינון לפי חומרה, פעולות מרובות וייצוא דוחות.</figcaption>
                 </figure>
 
-                <p style="margin-top: var(--sp-3);">מכל ממצא ניתן ללחוץ <strong>Save as IOC</strong> כדי להוסיף מזהים (Hash, IP, Domain, Path, Registry Key) לספריית ה-<strong>IOCs</strong> (<code dir="ltr">/iocs</code>) עם תיוג <strong>TLP</strong> (<code>white</code>/<code>green</code>/<code>amber</code>/<code>red</code>) וייצוא בלחיצה אחת ל-<strong>STIX 2.1</strong>, <strong>MISP JSON</strong>, <strong>CSV</strong> או <strong>JSON</strong>.</p>
+                <p style="margin-top: var(--sp-3);">מכל ממצא ניתן ללחוץ <strong>Save as IOC</strong> כדי להוסיף מזהים (Hash, IP, Domain, Path, Registry Key) לספריית ה-<strong>IOCs</strong> (<bdi dir="ltr"><code>/iocs</code></bdi>) עם תיוג <strong>TLP</strong> (<code>white</code>/<code>green</code>/<code>amber</code>/<code>red</code>) וייצוא בלחיצה אחת ל-<strong>STIX 2.1</strong>, <strong>MISP JSON</strong>, <strong>CSV</strong> או <strong>JSON</strong>.</p>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/06_iocs.png') }}" alt="ספריית IOCs וייצוא STIX/MISP">
-                    <figcaption class="sop-figcaption">איור 6: מסך IOCs (<code dir="ltr">/iocs</code>) &mdash; ספריית מזהי תקיפה מקומית עם ייצוא STIX 2.1, MISP ו-CSV.</figcaption>
+                    <figcaption class="sop-figcaption">איור 6: מסך IOCs (<bdi dir="ltr"><code>/iocs</code></bdi>) &mdash; ספריית מזהי תקיפה מקומית עם ייצוא STIX 2.1, MISP ו-CSV.</figcaption>
                 </figure>
             </section>
 
             <!-- CHAPTER 9 -->
             <section id="ch9" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 9: ממשק ניהול השרת (System Management &mdash; Admin GUI)</div>
-                <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד בנתיב <code dir="ltr">/management</code> וכולל 8 לשוניות תפעול מלאות:</p>
+                <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד בנתיב <bdi dir="ltr"><code>/management</code></bdi> וכולל 8 לשוניות תפעול מלאות:</p>
                 <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-                    <li><strong>Server Status &amp; Controls (<code dir="ltr">/management/overview</code>):</strong> כרטיסי מדדים חיים (Uptime, PID, מצב Pipeline, כמות משתמשים מאושרים/ממתינים, RAM, דיסק, גודל SQLite וסטטוס LLM) + כפתורי תפעול: <strong>Maintenance Mode</strong>, <strong>Force Reset Pipeline</strong>, <strong>Download DB Backup</strong> (גיבוי SQLite מקוון עקבי), <strong>Clear Temp Uploads</strong> והורדת <code>IAI_Collector.exe</code>.</li>
-                    <li><strong>Live Logs Viewer (<code dir="ltr">/management/logs</code>):</strong> צפייה ביומני השרת והסוכנים בזמן אמת עם סינון לפי Level/Source/טקסט חופשי, עצירת רענון אוטומטי והורדת קובץ <code>.log</code>.</li>
-                    <li><strong>User Access &amp; Approvals (<code dir="ltr">/management/access</code>):</strong> תור אישור הרשמות ממתינות (Approve + בחירת תפקיד / Reject), ניהול משתמשים פעילים (Revoke / Enable / Reset Password / Delete) ו-Global Audit Log.</li>
+                    <li><strong>Server Status &amp; Controls (<bdi dir="ltr"><code>/management/overview</code></bdi>):</strong> כרטיסי מדדים חיים (Uptime, PID, מצב Pipeline, כמות משתמשים מאושרים/ממתינים, RAM, דיסק, גודל SQLite וסטטוס LLM) + כפתורי תפעול: <strong>Maintenance Mode</strong>, <strong>Force Reset Pipeline</strong>, <strong>Download DB Backup</strong> (גיבוי SQLite מקוון עקבי), <strong>Clear Temp Uploads</strong> והורדת <code>IAI_Collector.exe</code>.</li>
+                    <li><strong>Live Logs Viewer (<bdi dir="ltr"><code>/management/logs</code></bdi>):</strong> צפייה ביומני השרת והסוכנים בזמן אמת עם סינון לפי Level/Source/טקסט חופשי, עצירת רענון אוטומטי והורדת קובץ <code>.log</code>.</li>
+                    <li><strong>User Access &amp; Approvals (<bdi dir="ltr"><code>/management/access</code></bdi>):</strong> תור אישור הרשמות ממתינות (Approve + בחירת תפקיד / Reject), ניהול משתמשים פעילים (Revoke / Enable / Reset Password / Delete) ו-Global Audit Log.</li>
                     <li><strong>Exclusions, Baselines, YARA &amp; Sigma:</strong> יצירת חוקי החרגה (Hash/Path/IP/CIDR/Regex/Glob), ייבוא רשימות Golden-Image Hash, כתיבה ובדיקה חיה של חוקי <strong>YARA</strong> ו-<strong>Sigma</strong>.</li>
-                    <li><strong>LLM Provider Configuration (<code dir="ltr">/management/llm</code>):</strong> הגדרת שרת LLM אופליין (Open WebUI / Ollama) או API חיצוני, מפתח API, מגבלת קונטקסט וכפתור <strong>Test Connection</strong> מאובטח.</li>
-                    <li><strong>Evidence Storage &amp; Retention (<code dir="ltr">/management/retention</code>):</strong> מעקב נפח אחסון לפי חקירה, הגדרת מדיניות התיישנות וביצוע Sweep Preview מבוקר לפני מחיקה.</li>
+                    <li><strong>LLM Provider Configuration (<bdi dir="ltr"><code>/management/llm</code></bdi>):</strong> הגדרת שרת LLM אופליין (Open WebUI / Ollama) או API חיצוני, מפתח API, מגבלת קונטקסט וכפתור <strong>Test Connection</strong> מאובטח.</li>
+                    <li><strong>Evidence Storage &amp; Retention (<bdi dir="ltr"><code>/management/retention</code></bdi>):</strong> מעקב נפח אחסון לפי חקירה, הגדרת מדיניות התיישנות וביצוע Sweep Preview מבוקר לפני מחיקה.</li>
                 </ol>
 
                 <figure class="sop-figure">

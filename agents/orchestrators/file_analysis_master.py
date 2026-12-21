@@ -121,13 +121,16 @@ class FileAnalysisMaster:
             self.yara.process_task(staging_root, targets=all_targets),
             return_exceptions=True,
         )
+        for out in (binary_out, document_out, yara_out):
+            if isinstance(out, asyncio.CancelledError):
+                raise out
 
         agent_results: Dict[str, Any] = {}
         if intake_result is not None:
             agent_results[self.intake.agent_name] = intake_result
         binary_report = document_report = None
         binary_ctx: Dict[str, Any] = {"static_reports": {}, "capabilities": {}, "re_skipped_reason": None}
-        if isinstance(binary_out, Exception):
+        if isinstance(binary_out, BaseException):
             errors[self.binary_master.master_name] = str(binary_out)
             direct_errors[self.binary_master.master_name] = str(binary_out)
             _log(self.master_name, f"Binary Analysis sub-master failed: {binary_out}", "ERROR")
@@ -135,7 +138,7 @@ class FileAnalysisMaster:
             binary_report, binary_ctx = binary_out
             agent_results.update(binary_ctx["results"])
             errors.update(binary_ctx["errors"])
-        if isinstance(document_out, Exception):
+        if isinstance(document_out, BaseException):
             errors[self.document_master.master_name] = str(document_out)
             direct_errors[self.document_master.master_name] = str(document_out)
             _log(self.master_name, f"Document & Script sub-master failed: {document_out}", "ERROR")
@@ -143,7 +146,7 @@ class FileAnalysisMaster:
             document_report, doc_ctx = document_out
             agent_results.update(doc_ctx["results"])
             errors.update(doc_ctx["errors"])
-        if isinstance(yara_out, Exception):
+        if isinstance(yara_out, BaseException):
             errors[self.yara.agent_name] = str(yara_out)
             direct_errors[self.yara.agent_name] = str(yara_out)
         else:
@@ -173,7 +176,7 @@ class FileAnalysisMaster:
                                direct_errors: Optional[Dict[str, str]] = None) -> dict:
         def analysis(name: str) -> Dict[str, Any]:
             r = agent_results.get(name)
-            return r.ai_analysis if r is not None and not isinstance(r, Exception) and isinstance(r.ai_analysis, dict) else {}
+            return r.ai_analysis if r is not None and not isinstance(r, BaseException) and isinstance(r.ai_analysis, dict) else {}
 
         # Each child response appears exactly once in this list (see module docstring).
         # Sub-master child errors are already recorded inside binary_report / document_report,
@@ -185,7 +188,7 @@ class FileAnalysisMaster:
             detailed.append({"source": self.binary_master.master_name, "report": binary_report})
         if document_report is not None:
             detailed.append({"source": self.document_master.master_name, "report": document_report})
-        if yara_out is not None and not isinstance(yara_out, Exception):
+        if yara_out is not None and not isinstance(yara_out, BaseException):
             detailed.append(yara_out.dict())
         if verdict_result is not None:
             detailed.append(verdict_result.dict())
@@ -194,7 +197,7 @@ class FileAnalysisMaster:
 
         all_anomalies = []
         for name, r in list(agent_results.items()) + [(self.verdict.agent_name, verdict_result)]:
-            if r is None or isinstance(r, Exception):
+            if r is None or isinstance(r, BaseException):
                 continue
             ai_analysis = r.ai_analysis if isinstance(r.ai_analysis, dict) else {}
             raw_anoms = ai_analysis.get("anomalies_found", [])

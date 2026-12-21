@@ -105,7 +105,7 @@
                 <input type="text" id="mgmt-logs-search" class="form-input" style="flex:1; min-width:200px;" placeholder="Filter log messages..." oninput="loadMgmtLogs()">
             </div>
             <div class="form-hint" id="mgmt-logs-count" style="margin-bottom:0.5rem;"></div>
-            <div id="mgmt-logs-viewer" class="mono" style="background: var(--bg-subtle, #0d1117); border: 1px solid var(--border, #2b3440); border-radius: 8px; padding: var(--sp-3); max-height: 560px; overflow-y: auto; font-size: 0.82rem; line-height: 1.5;"></div>
+            <div id="mgmt-logs-viewer" class="mono"></div>
         </div>
 
         {% elif active_tab == 'exclusions' %}
@@ -177,23 +177,23 @@
                 <div class="panel-title">IOC Threat-Intel Feed Management</div>
                 <div class="flex gap-2" style="flex-wrap:wrap;">
                     <button class="btn btn-outline" onclick="loadBundledIocPack()">Load Bundled abuse.ch / Threat-Intel Pack</button>
-                    <a href="/api/iocs/export?format=stix" class="btn btn-outline btn-sm">Export STIX 2.1</a>
-                    <a href="/api/iocs/export?format=csv" class="btn btn-outline btn-sm">Export CSV</a>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="exportIocs('stix')">Export STIX 2.1</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="exportIocs('csv')">Export CSV</button>
                     <button class="btn btn-danger btn-sm" onclick="clearAllMgmtIocs()">Clear All</button>
                 </div>
             </div>
             <p class="panel-meta">Add individual IOCs manually or upload threat-intel feeds (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1 bundles) to keep your air-gapped server up to date.</p>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); margin-top: var(--sp-3);">
+            <div class="mgmt-two-col-grid">
                 <div class="panel" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:700; margin-bottom:0.6rem;">Add IOC Manually</div>
                     <div class="form-group">
-                        <label class="form-label">Indicator value (Hash / IP / Domain / Path)</label>
+                        <label class="form-label" for="mgmt-ioc-value">Indicator value (Hash / IP / Domain / Path)</label>
                         <input type="text" id="mgmt-ioc-value" class="form-input mono" placeholder="e.g. 198.51.100.42 or evil.example or SHA-256">
                     </div>
                     <div class="flex gap-2">
                         <div class="form-group" style="flex:1;">
-                            <label class="form-label">Type</label>
+                            <label class="form-label" for="mgmt-ioc-type">Type</label>
                             <select id="mgmt-ioc-type" class="form-select">
                                 <option value="">Auto-detect</option>
                                 <option value="file_hash">File Hash</option>
@@ -204,7 +204,7 @@
                             </select>
                         </div>
                         <div class="form-group" style="flex:1;">
-                            <label class="form-label">TLP</label>
+                            <label class="form-label" for="mgmt-ioc-tlp">TLP</label>
                             <select id="mgmt-ioc-tlp" class="form-select">
                                 <option value="amber">TLP:AMBER</option>
                                 <option value="red">TLP:RED</option>
@@ -214,7 +214,7 @@
                         </div>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">Notes / Campaign</label>
+                        <label class="form-label" for="mgmt-ioc-notes">Notes / Campaign</label>
                         <input type="text" id="mgmt-ioc-notes" class="form-input" placeholder="Source, malware family, ticket #...">
                     </div>
                     <button class="btn btn-primary btn-sm" onclick="submitManualMgmtIoc()">+ Add IOC</button>
@@ -223,11 +223,11 @@
                 <div class="panel" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:700; margin-bottom:0.6rem;">Upload IOC Feed File</div>
                     <div class="form-group">
-                        <label class="form-label">Feed file (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1)</label>
+                        <label class="form-label" for="mgmt-ioc-file">Feed file (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1)</label>
                         <input type="file" id="mgmt-ioc-file" class="form-input" accept=".csv,.txt,.json">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">Default TLP</label>
+                        <label class="form-label" for="mgmt-ioc-upload-tlp">Default TLP</label>
                         <select id="mgmt-ioc-upload-tlp" class="form-select">
                             <option value="amber">TLP:AMBER</option>
                             <option value="clear">TLP:CLEAR</option>
@@ -236,7 +236,7 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">Default source note</label>
+                        <label class="form-label" for="mgmt-ioc-upload-notes">Default source note</label>
                         <input type="text" id="mgmt-ioc-upload-notes" class="form-input" placeholder="e.g. Monthly offline TI sync">
                     </div>
                     <button class="btn btn-primary btn-sm" onclick="submitUploadMgmtIocs()">Upload &amp; Import Feed</button>
@@ -294,7 +294,7 @@
                 </ol>
             </div>
             <div class="form-group">
-                <label class="form-label">Provider preset</label>
+                <label class="form-label" for="llm-preset-select">Provider preset</label>
                 <select id="llm-preset-select" class="form-select" onchange="applyLlmPreset(this.value)">
                     <option value="openwebui">Open WebUI (offline)</option>
                     <option value="gemini">Google AI Studio / Gemini (online — for testing)</option>
@@ -302,23 +302,23 @@
                 </select>
             </div>
             <div class="form-group">
-                <label class="form-label">Provider label</label>
+                <label class="form-label" for="llm-provider-label">Provider label</label>
                 <input type="text" id="llm-provider-label" class="form-input">
             </div>
             <div class="form-group">
-                <label class="form-label">Base URL (OpenAI-compatible endpoint)</label>
+                <label class="form-label" for="llm-base-url">Base URL (OpenAI-compatible endpoint)</label>
                 <input type="text" id="llm-base-url" class="form-input" placeholder="http://localhost:3000/api">
             </div>
             <div class="form-group">
-                <label class="form-label">API key <span class="form-hint">(leave blank to keep the current key -- Open WebUI validates this, unlike Ollama, so it must be a real key generated there; Gemini/Google AI Studio always requires a real key)</span></label>
+                <label class="form-label" for="llm-api-key">API key <span class="form-hint">(leave blank to keep the current key -- Open WebUI validates this, unlike Ollama, so it must be a real key generated there; Gemini/Google AI Studio always requires a real key)</span></label>
                 <input type="password" id="llm-api-key" class="form-input" placeholder="Currently set">
             </div>
             <div class="form-group">
-                <label class="form-label">Model name</label>
+                <label class="form-label" for="llm-model-name">Model name</label>
                 <input type="text" id="llm-model-name" class="form-input" placeholder="llama3.1">
             </div>
             <div class="form-group">
-                <label class="form-label">Context limit (characters)</label>
+                <label class="form-label" for="llm-context-limit">Context limit (characters)</label>
                 <input type="number" id="llm-context-limit" class="form-input">
             </div>
             <button class="btn btn-primary" onclick="saveLlmConfig()">Save Configuration</button>
@@ -381,13 +381,13 @@
 
 <!-- ===================== EXCLUSION RULE DRAWER ===================== -->
 <div class="drawer-overlay" id="exclusion-drawer-overlay" onclick="closeExclusionDrawer()"></div>
-<div class="drawer" id="exclusion-drawer">
+<div class="drawer" id="exclusion-drawer" role="dialog" aria-modal="true" aria-label="Add Exclusion Rule">
     <div class="drawer-head">
         <div><h2>Add Exclusion Rule</h2><div class="drawer-role">Suppress matching findings from the dashboard</div></div>
         <button class="btn btn-ghost btn-icon" onclick="closeExclusionDrawer()">✕</button>
     </div>
     <div class="form-group">
-        <label class="form-label">Rule type</label>
+        <label class="form-label" for="ex-rule-type">Rule type</label>
         <select id="ex-rule-type" class="form-select" onchange="onExclusionRuleTypeChange()">
             <option value="file_hash">File Hash</option>
             <option value="file_path">File Name / Path</option>
@@ -401,11 +401,11 @@
         </select>
     </div>
     <div class="form-group" id="ex-pattern-group">
-        <label class="form-label">Pattern value</label>
+        <label class="form-label" for="ex-pattern-value">Pattern value</label>
         <input type="text" id="ex-pattern-value" class="form-input" placeholder="e.g. svchost.exe or *\System32\*.tmp">
     </div>
     <div class="form-group" id="ex-mode-group">
-        <label class="form-label">Pattern mode</label>
+        <label class="form-label" for="ex-pattern-mode">Pattern mode</label>
         <select id="ex-pattern-mode" class="form-select">
             <option value="exact">Exact / substring</option>
             <option value="glob">Glob</option>
@@ -414,11 +414,11 @@
         </select>
     </div>
     <div class="form-group" id="ex-agent-filter-group" style="display:none;">
-        <label class="form-label">Only from agent (optional)</label>
+        <label class="form-label" for="ex-source-agent">Only from agent (optional)</label>
         <input type="text" id="ex-source-agent" class="form-input" placeholder="e.g. Amcache_Analyzer">
     </div>
     <div class="form-group" id="ex-severity-filter-group" style="display:none;">
-        <label class="form-label">Only at/below severity (optional)</label>
+        <label class="form-label" for="ex-min-severity">Only at/below severity (optional)</label>
         <select id="ex-min-severity" class="form-select">
             <option value="">Any</option>
             <option value="LOW">Low</option>
@@ -428,22 +428,22 @@
         </select>
     </div>
     <div class="form-group">
-        <label class="form-label">Matching action</label>
+        <label class="form-label" for="ex-matching-action">Matching action</label>
         <select id="ex-matching-action" class="form-select">
             <option value="mark_excluded">Mark as excluded (auditable, still visible via "Show excluded")</option>
             <option value="hide_completely">Hide completely</option>
         </select>
     </div>
     <div class="form-group">
-        <label class="form-label">Reason *</label>
+        <label class="form-label" for="ex-reason">Reason *</label>
         <textarea id="ex-reason" class="form-textarea" rows="2" placeholder="Why is this being excluded?"></textarea>
     </div>
     <div class="form-group">
-        <label class="form-label">Expiration date (optional)</label>
+        <label class="form-label" for="ex-expiration">Expiration date (optional)</label>
         <input type="date" id="ex-expiration" class="form-input">
     </div>
-    <div class="form-group">
-        <label class="form-label">Test before saving</label>
+    <div class="form-group" id="ex-test-group">
+        <label class="form-label" for="ex-test-sample">Test before saving</label>
         <div class="flex gap-2">
             <input type="text" id="ex-test-sample" class="form-input" placeholder="Sample value to test against">
             <button class="btn btn-outline btn-sm" onclick="testExclusionRule()">Test</button>
@@ -457,17 +457,17 @@
 
 <!-- ===================== YARA RULE DRAWER ===================== -->
 <div class="drawer-overlay" id="yara-drawer-overlay" onclick="closeYaraDrawer()"></div>
-<div class="drawer" id="yara-drawer">
+<div class="drawer" id="yara-drawer" role="dialog" aria-modal="true" aria-label="Add YARA Rule">
     <div class="drawer-head">
         <div><h2>Add YARA Rule</h2><div class="drawer-role">Executed against every raw file in File Analysis</div></div>
         <button class="btn btn-ghost btn-icon" onclick="closeYaraDrawer()">✕</button>
     </div>
     <div class="form-group">
-        <label class="form-label">Name</label>
+        <label class="form-label" for="yara-name">Name</label>
         <input type="text" id="yara-name" class="form-input">
     </div>
     <div class="form-group">
-        <label class="form-label">Rule text</label>
+        <label class="form-label" for="yara-rule-text">Rule text</label>
         <textarea id="yara-rule-text" class="form-textarea mono" rows="14" placeholder="rule my_rule {&#10;    meta:&#10;        severity = &quot;High&quot;&#10;        description = &quot;...&quot;&#10;    strings:&#10;        $a = &quot;evil string&quot;&#10;    condition:&#10;        $a&#10;}"></textarea>
     </div>
     <div id="yara-error" class="auth-error" style="display:none;"></div>
@@ -478,21 +478,21 @@
 
 <!-- ===================== SIGMA RULE DRAWER ===================== -->
 <div class="drawer-overlay" id="sigma-drawer-overlay" onclick="closeSigmaDrawer()"></div>
-<div class="drawer" id="sigma-drawer">
+<div class="drawer" id="sigma-drawer" role="dialog" aria-modal="true" aria-label="Add Sigma Rule">
     <div class="drawer-head">
         <div><h2>Add Sigma Rule</h2><div class="drawer-role">Executed against every EVTX/Sysmon event (selection/filter + and/or/not subset)</div></div>
         <button class="btn btn-ghost btn-icon" onclick="closeSigmaDrawer()">✕</button>
     </div>
     <div class="form-group">
-        <label class="form-label">Name</label>
+        <label class="form-label" for="sigma-name">Name</label>
         <input type="text" id="sigma-name" class="form-input">
     </div>
     <div class="form-group">
-        <label class="form-label">Rule YAML</label>
+        <label class="form-label" for="sigma-rule-yaml">Rule YAML</label>
         <textarea id="sigma-rule-yaml" class="form-textarea mono" rows="14" placeholder="title: ...&#10;logsource:&#10;  category: process_creation&#10;detection:&#10;  selection:&#10;    Image|contains: 'evil.exe'&#10;  condition: selection"></textarea>
     </div>
     <div class="form-group">
-        <label class="form-label">Test before saving</label>
+        <label class="form-label" for="sigma-test-fields">Test before saving</label>
         <textarea id="sigma-test-fields" class="form-textarea mono" rows="3" placeholder='{"Image": "C:\\evil.exe", "EventID": 1}'></textarea>
         <button class="btn btn-outline btn-sm" style="margin-top:0.4rem;" onclick="testSigmaRule()">Test</button>
         <div id="sigma-test-result" class="form-hint"></div>
@@ -506,14 +506,14 @@
 
 <!-- ===================== BASELINE IMPORT MODAL ===================== -->
 <div class="modal-overlay" id="baseline-import-modal-overlay" onclick="if(event.target===this) closeBaselineImportModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Import Baseline Hash List">
         <div class="modal-title">Import Baseline Hash List</div>
         <p class="modal-copy">Paste one hash per line (MD5/SHA1/SHA256). Each becomes a "mark as excluded" file-hash rule.</p>
         <div class="form-group">
             <textarea id="baseline-hashes-input" class="form-textarea mono" rows="10" placeholder="3f2b1a...&#10;9c8d7e...&#10;..."></textarea>
         </div>
         <div class="form-group">
-            <label class="form-label">Reason</label>
+            <label class="form-label" for="baseline-reason-input">Reason</label>
             <input type="text" id="baseline-reason-input" class="form-input" value="Golden-image baseline import">
         </div>
         <div class="confirm-actions">
@@ -525,18 +525,18 @@
 
 <!-- ===================== CREATE USER MODAL ===================== -->
 <div class="modal-overlay" id="create-user-modal-overlay" onclick="if(event.target===this) closeCreateUserModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Create User">
         <div class="modal-title">Create User</div>
         <div class="form-group">
-            <label class="form-label">Username</label>
+            <label class="form-label" for="cu-username">Username</label>
             <input type="text" id="cu-username" class="form-input">
         </div>
         <div class="form-group">
-            <label class="form-label">Temporary password (8+ characters)</label>
+            <label class="form-label" for="cu-password">Temporary password (8+ characters)</label>
             <input type="password" id="cu-password" class="form-input" autocomplete="new-password">
         </div>
         <div class="form-group">
-            <label class="form-label">Role</label>
+            <label class="form-label" for="cu-role">Role</label>
             <select id="cu-role" class="form-select">
                 <option value="analyst">Analyst</option>
                 <option value="viewer">Viewer</option>
@@ -552,11 +552,11 @@
 
 <!-- ===================== RESET PASSWORD MODAL ===================== -->
 <div class="modal-overlay" id="reset-pw-modal-overlay" onclick="if(event.target===this) closeResetPasswordModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Reset Password">
         <div class="modal-title">Reset Password for <span id="rp-username"></span></div>
         <input type="hidden" id="rp-user-id">
         <div class="form-group">
-            <label class="form-label">New temporary password (8+ characters)</label>
+            <label class="form-label" for="rp-password">New temporary password (8+ characters)</label>
             <input type="password" id="rp-password" class="form-input" autocomplete="new-password">
         </div>
         <p class="form-hint">Existing sessions for this user will be invalidated immediately and they must choose a new password on next sign-in.</p>
@@ -569,7 +569,7 @@
 
 <!-- ===================== RETENTION SWEEP PREVIEW MODAL ===================== -->
 <div class="modal-overlay" id="sweep-preview-modal-overlay" onclick="if(event.target===this) closeSweepPreviewModal()">
-    <div class="modal-box" style="width:640px;">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Retention Sweep Preview" style="width:640px;">
         <div class="modal-title">Retention Sweep Preview -- <span id="sweep-category-label"></span></div>
         <p class="modal-copy">Nothing is deleted until you select files below and confirm.</p>
         <div id="sweep-candidates-list" class="sweep-candidates-list"></div>
@@ -582,18 +582,18 @@
 
 <!-- ===================== UPLOAD YARA PACK MODAL ===================== -->
 <div class="modal-overlay" id="yara-upload-modal-overlay" onclick="if(event.target===this) closeYaraUploadModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Upload YARA Rules / Pack">
         <div class="modal-title">Upload YARA Rules / Pack</div>
         <p class="modal-copy">Upload a <code>.yar</code>, <code>.yara</code>, or <code>.zip</code> archive of YARA rules. Every rule is compiled with <code>includes=False</code> before saving and hot-reloaded immediately.</p>
         <div class="form-group">
-            <label class="form-label">Destination</label>
+            <label class="form-label" for="yara-upload-target">Destination</label>
             <select id="yara-upload-target" class="form-select">
                 <option value="pack">On-Disk Rule Pack (tools/yara_rules/ -- recommended for large packs like YARA-Forge)</option>
                 <option value="db">Custom Database Rules (manageable individually in UI)</option>
             </select>
         </div>
         <div class="form-group">
-            <label class="form-label">YARA file or ZIP pack</label>
+            <label class="form-label" for="yara-upload-file">YARA file or ZIP pack</label>
             <input type="file" id="yara-upload-file" class="form-input" accept=".yar,.yara,.zip">
         </div>
         <div id="yara-upload-status" class="form-hint"></div>
@@ -606,11 +606,11 @@
 
 <!-- ===================== UPLOAD SIGMA RULES MODAL ===================== -->
 <div class="modal-overlay" id="sigma-upload-modal-overlay" onclick="if(event.target===this) closeSigmaUploadModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Upload Sigma Detection Rules">
         <div class="modal-title">Upload Sigma Detection Rules</div>
         <p class="modal-copy">Upload a single <code>.yml</code>/<code>.yaml</code>, a multi-document YAML pack, or a <code>.zip</code> archive of Sigma rules. Incompatible rules are skipped safely.</p>
         <div class="form-group">
-            <label class="form-label">Sigma file or ZIP pack</label>
+            <label class="form-label" for="sigma-upload-file">Sigma file or ZIP pack</label>
             <input type="file" id="sigma-upload-file" class="form-input" accept=".yml,.yaml,.zip">
         </div>
         <div class="form-group">
@@ -629,15 +629,15 @@
 
 <!-- ===================== UPLOAD BASELINE HASH FILE MODAL ===================== -->
 <div class="modal-overlay" id="baseline-upload-modal-overlay" onclick="if(event.target===this) closeBaselineUploadModal()">
-    <div class="modal-box">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="Upload Baseline Hash File">
         <div class="modal-title">Upload Baseline Hash File (.txt / .csv)</div>
         <p class="modal-copy">Upload a golden-image hash list or <code>hash_manifest.csv</code>. Valid MD5, SHA-1, and SHA-256 hashes are automatically extracted and deduplicated.</p>
         <div class="form-group">
-            <label class="form-label">Hash file (.txt or .csv)</label>
+            <label class="form-label" for="baseline-upload-file">Hash file (.txt or .csv)</label>
             <input type="file" id="baseline-upload-file" class="form-input" accept=".txt,.csv">
         </div>
         <div class="form-group">
-            <label class="form-label">Reason / Baseline label</label>
+            <label class="form-label" for="baseline-upload-reason">Reason / Baseline label</label>
             <input type="text" id="baseline-upload-reason" class="form-input" value="Golden-image baseline file upload">
         </div>
         <div class="confirm-actions">

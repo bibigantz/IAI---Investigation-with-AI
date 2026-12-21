@@ -50,16 +50,27 @@ class MasterAnalystAgent:
             "cross_agent_handoffs": [],
         }
 
+        def _check_cancelled() -> None:
+            try:
+                from bridge.hitl_bridge import bridge
+                if bridge.cancel_event.is_set():
+                    raise asyncio.CancelledError("Investigation cancelled")
+            except ImportError:
+                pass
+
+        _check_cancelled()
         if scope in ("ALL", "MEMORY"):
             await self._run_father(
                 "memory_analysis", self.memory_analysis_father, staging_root, investigation_summary
             )
 
+        _check_cancelled()
         if scope in ("ALL", "WINDOWS"):
             await self._run_father(
                 "windows_forensics", self.windows_forensics_father, staging_root, investigation_summary
             )
 
+        _check_cancelled()
         if scope in ("ALL", "FILE"):
             # No handoff scan after this one -- File Analysis is the terminal
             # destination for every handoff this pipeline currently makes.
@@ -67,6 +78,7 @@ class MasterAnalystAgent:
                 "file_analysis", self.file_analysis_father, staging_root, investigation_summary
             )
 
+        _check_cancelled()
         return self._compile_executive_intelligence_report(investigation_summary, staging_root)
 
     async def _run_father(self, key: str, father, staging_root: Path, investigation_summary: dict):

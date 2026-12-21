@@ -309,6 +309,14 @@ def _record_for_file(
     original_override: Optional[str] = None, parent_container: Optional[str] = None,
 ) -> Tuple[Optional[FileIntakeRecord], Optional[Dict[str, Any]]]:
     try:
+        if fpath.is_symlink():
+            return None, {"path": str(fpath), "reason": "skipped symlink"}
+        resolved = fpath.resolve()
+        if not resolved.is_relative_to(staging_root.resolve()):
+            return None, {"path": str(fpath), "reason": "path escapes staging root"}
+    except OSError as e:
+        return None, {"path": str(fpath), "reason": f"path validation failed: {e}"}
+    try:
         size = fpath.stat().st_size
     except OSError as e:
         return None, {"path": str(fpath), "reason": f"stat failed: {e}"}
@@ -337,7 +345,10 @@ def _record_for_file(
     if not handoff_agent and fpath.name.startswith("handoff_"):
         handoff_agent = "unknown_agent (see handoffs.json)"
 
-    motw = _read_zone_identifier(str(fpath)) or (_read_zone_identifier(original) if original and Path(original).exists() else None)
+    is_unc = bool(original) and original.replace("/", "\\").startswith("\\\\")
+    motw = _read_zone_identifier(str(fpath)) or (
+        _read_zone_identifier(original) if original and not is_unc and Path(original).exists() else None
+    )
     has_motw = bool(motw) or (bool(original) and _norm(original) in ads_flagged)
 
     entropy = fc.shannon_entropy(data) if data is not None else 0.0
@@ -391,15 +402,23 @@ def build_intake_manifest(staging_root: Path) -> FileIntakeManifest:
     budget = _ExtractionBudget()
 
     queue: List[Tuple[Path, str, Optional[str], Optional[str], int]] = []
-    for category_dir in sorted(p for p in staging_root.iterdir() if p.is_dir()):
+    for category_dir in sorted(p for p in staging_root.iterdir() if not p.is_symlink() and p.is_dir()):
         if category_dir.name in fc.NON_FILE_ANALYSIS_CATEGORIES:
             continue
         raw_dir = category_dir / "raw"
-        if not raw_dir.is_dir():
+        if raw_dir.is_symlink() or not raw_dir.is_dir():
             continue
-        for root, _, files in os.walk(raw_dir):
+        for root, dirs, files in os.walk(raw_dir):
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
             for fname in sorted(files):
-                queue.append((Path(root) / fname, category_dir.name, None, None, 0))
+                candidate = Path(root) / fname
+                try:
+                    if candidate.is_symlink() or not candidate.resolve().is_relative_to(staging_root):
+                        skipped.append({"path": str(candidate), "reason": "skipped symlink or out-of-root path"})
+                        continue
+                except OSError:
+                    continue
+                queue.append((candidate, category_dir.name, None, None, 0))
 
     extracted_count = 0
     while queue:
