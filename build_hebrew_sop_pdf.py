@@ -47,7 +47,7 @@ def _build_html() -> str:
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<title>IAI v1.0.0 - נוהל ומדריך שימוש מקיף במערכת</title>
+<title>IAI v2.0.0-offline - נוהל ומדריך שימוש מקיף במערכת</title>
 <style>
   @page {{
     size: A4;
@@ -150,7 +150,7 @@ def _build_html() -> str:
 </div>
 
 <div class="meta-bar">
-  <span><strong>גרסת מערכת:</strong> IAI v1.0.0 (Air-Gapped Offline)</span>
+  <span><strong>גרסת מערכת:</strong> IAI v2.0.0-offline (Air-Gapped Offline)</span>
   <span><strong>קהל יעד:</strong> צוותי SOC, חוקרי DFIR ומנהלי שרת</span>
   <span><strong>סיווג:</strong> פנימי &mdash; לשימוש מבצעי</span>
 </div>
@@ -362,7 +362,7 @@ def _build_html() -> str:
 </div>
 
 <div class="footer">
-  IAI (Investigate with AI) v1.0.0 &mdash; נוהל ומדריך שימוש מקיף במערכת &middot; הופק מקומית לשימוש בסביבה מאובטחת ומנותקת
+  IAI (Investigate with AI) v2.0.0-offline &mdash; נוהל ומדריך שימוש מקיף במערכת &middot; הופק מקומית לשימוש בסביבה מאובטחת ומנותקת
 </div>
 </body>
 </html>"""
