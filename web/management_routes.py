@@ -642,7 +642,8 @@ def register_management_routes(app):
                 except Exception:
                     _host = None
                 row.provider_label = f"Custom ({_host})" if _host else (row.provider_label or "Custom OpenAI-compatible")
-            row.base_url = _str_strip(data.get("base_url"), row.base_url or "") or (row.base_url or "")
+            from core.llm_config import normalize_llm_base_url
+            row.base_url = normalize_llm_base_url(_str_strip(data.get("base_url"), row.base_url or "") or (row.base_url or ""))
             if data.get("api_key") and isinstance(data["api_key"], str):
                 row.api_key = data["api_key"]
             row.model_name = data.get("model_name", row.model_name)
@@ -680,26 +681,27 @@ def register_management_routes(app):
         model_name = data.get("model_name") or saved_model
 
         async def _probe():
-            from openai import AsyncOpenAI, DefaultAsyncHttpxClient
-            async with DefaultAsyncHttpxClient(follow_redirects=False, timeout=10.0) as http_client:
-                async with AsyncOpenAI(api_key=api_key, base_url=candidate_url, http_client=http_client) as client:
-                    response = await asyncio.wait_for(
-                        client.chat.completions.create(
-                            model=model_name,
-                            messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
-                            max_tokens=16,
-                        ),
-                        timeout=15,
-                    )
-                    msg = response.choices[0].message
-                    return msg.content or getattr(msg, "reasoning_content", None) or "OK"
+            from core.llm_config import create_offline_openai_client
+            async with create_offline_openai_client(
+                candidate_url, api_key, timeout=45.0, follow_redirects=False
+            ) as client:
+                response = await asyncio.wait_for(
+                    client.chat.completions.create(
+                        model=model_name,
+                        messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
+                        max_tokens=16,
+                    ),
+                    timeout=45,
+                )
+                msg = response.choices[0].message
+                return msg.content or getattr(msg, "reasoning_content", None) or "OK"
 
         start = time.time()
         try:
             reply = asyncio.run(_probe())
             return jsonify({"success": True, "reply": reply, "elapsed_seconds": round(time.time() - start, 2)})
         except asyncio.TimeoutError:
-            return jsonify({"success": False, "error": "Timed out after 15s -- endpoint unreachable or model too slow to respond."}), 502
+            return jsonify({"success": False, "error": "Timed out after 45s -- endpoint unreachable or model still loading."}), 502
         except Exception as e:
             status_code = getattr(e, "status_code", None)
             detail = f"{type(e).__name__} (HTTP {status_code})" if status_code else type(e).__name__
@@ -731,22 +733,23 @@ def register_management_routes(app):
             }), 400
 
         async def _list_models():
-            from openai import AsyncOpenAI, DefaultAsyncHttpxClient
-            async with DefaultAsyncHttpxClient(follow_redirects=False, timeout=10.0) as http_client:
-                async with AsyncOpenAI(api_key=api_key, base_url=candidate_url, http_client=http_client) as client:
-                    page = await asyncio.wait_for(client.models.list(), timeout=15)
-                    ids = []
-                    for item in getattr(page, "data", None) or []:
-                        mid = getattr(item, "id", None)
-                        if isinstance(mid, str) and mid.strip():
-                            ids.append(mid.strip())
-                    return sorted(set(ids))
+            from core.llm_config import create_offline_openai_client
+            async with create_offline_openai_client(
+                candidate_url, api_key, timeout=20.0, follow_redirects=False
+            ) as client:
+                page = await asyncio.wait_for(client.models.list(), timeout=20)
+                ids = []
+                for item in getattr(page, "data", None) or []:
+                    mid = getattr(item, "id", None)
+                    if isinstance(mid, str) and mid.strip():
+                        ids.append(mid.strip())
+                return sorted(set(ids))
 
         try:
             models = asyncio.run(_list_models())
             return jsonify({"success": True, "models": models, "count": len(models)})
         except asyncio.TimeoutError:
-            return jsonify({"success": False, "error": "Timed out after 15s while fetching models."}), 502
+            return jsonify({"success": False, "error": "Timed out after 20s while fetching models."}), 502
         except Exception as e:
             status_code = getattr(e, "status_code", None)
             detail = f"{type(e).__name__} (HTTP {status_code})" if status_code else type(e).__name__

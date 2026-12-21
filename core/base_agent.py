@@ -662,26 +662,40 @@ class BaseHITLAgent:
         return result
 
     async def execute_llm_analysis(self, data_context: str) -> Dict:
-        try:
-            if self._llm_client is not None:
-                response = await self._llm_client.chat.completions.create(
+        from core.llm_config import create_offline_openai_client, parse_llm_json_response
+
+        async def _call_chat(client):
+            try:
+                return await client.chat.completions.create(
                     model=self.model_name,
                     messages=self.conversation_history,
                     response_format={"type": "json_object"},
                     temperature=0.1,
                 )
-            else:
-                async with AsyncOpenAI(
-                    api_key=self._llm_api_key,
-                    base_url=self._llm_base_url,
-                ) as client:
-                    response = await client.chat.completions.create(
+            except Exception as rf_err:
+                # Some offline servers/models (llama.cpp, older vLLM, DeepSeek-R1)
+                # reject response_format={"type": "json_object"} with HTTP 400.
+                if getattr(rf_err, "status_code", None) in (400, 422) or "response_format" in str(rf_err).lower():
+                    return await client.chat.completions.create(
                         model=self.model_name,
                         messages=self.conversation_history,
-                        response_format={"type": "json_object"},
                         temperature=0.1,
                     )
-            parsed = json.loads(response.choices[0].message.content)
+                raise
+
+        try:
+            if self._llm_client is not None:
+                response = await _call_chat(self._llm_client)
+            else:
+                async with create_offline_openai_client(
+                    self._llm_base_url,
+                    self._llm_api_key,
+                    timeout=180.0,
+                ) as client:
+                    response = await _call_chat(client)
+            msg = response.choices[0].message
+            raw_content = msg.content or getattr(msg, "reasoning_content", None) or ""
+            parsed = parse_llm_json_response(raw_content)
             return self._validate_llm_output(parsed, self.agent_name)
         except Exception as e:
             # status="ERROR" (the same vocabulary the orchestrators use for a

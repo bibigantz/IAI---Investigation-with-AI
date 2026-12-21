@@ -8,14 +8,119 @@ matters if the DB row is somehow missing (e.g. a hand-rolled DB not created
 via db.database.init_db()) -- the real, admin-editable defaults live on the
 LlmProviderConfig model itself."""
 import ipaddress
+import json
+import os
+import re
 import socket
 import sys
 import urllib.parse
-from typing import Dict
+from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
 
 _BLOCKED_METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata.goog"}
 _LINK_LOCAL_V4 = ipaddress.ip_network("169.254.0.0/16")
 _LINK_LOCAL_V6 = ipaddress.ip_network("fe80::/10")
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _is_local_or_private_host(host: str) -> bool:
+    """True for localhost, private RFC1918/ULA IPs, or local-only hostnames
+    (single-label, .local, .internal, .lan) so corporate HTTP_PROXY env vars
+    never hijack air-gapped LAN LLM traffic."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h in ("localhost", "127.0.0.1", "::1") or "." not in h or h.endswith((".local", ".internal", ".lan", ".corp", ".home")):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return bool(ip.is_private or ip.is_loopback)
+    except ValueError:
+        return False
+
+
+def normalize_llm_base_url(url: str) -> str:
+    """Clean common user paste mistakes (whitespace, trailing /chat/completions
+    or /models suffix) so OpenAI-compatible SDK calls always hit the right path."""
+    cleaned = (url or "").strip()
+    for suffix in ("/chat/completions", "/chat/completions/", "/models", "/models/"):
+        if cleaned.lower().endswith(suffix):
+            cleaned = cleaned[: -len(suffix)]
+            break
+    return cleaned.rstrip("/")
+
+
+def parse_llm_json_response(raw_text: Optional[str]) -> Any:
+    """Parse JSON from an LLM response, tolerating DeepSeek-R1/reasoning
+    <think>...</think> blocks, markdown ```json ... ``` fences, and leading/
+    trailing prose that local offline models frequently emit."""
+    if not raw_text or not isinstance(raw_text, str):
+        raise ValueError("LLM returned empty response content")
+    text = _THINK_TAG_RE.sub("", raw_text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    m = _CODE_FENCE_RE.search(text)
+    if m:
+        try:
+            return json.loads(m.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return json.loads(text[start : end + 1])
+    raise ValueError("LLM response did not contain a valid JSON object")
+
+
+@asynccontextmanager
+async def create_offline_openai_client(
+    base_url: str,
+    api_key: Optional[str],
+    *,
+    timeout: float = 120.0,
+    follow_redirects: bool = False,
+):
+    """Create an AsyncOpenAI client hardened for offline / air-gapped LAN
+    deployments:
+    - Uses openai.DefaultAsyncHttpxClient (works with both httpx and httpx2).
+    - Supplies 'not-required' when api_key is blank (Ollama/vLLM/LM Studio).
+    - Disables corporate HTTP_PROXY env vars for localhost/LAN hosts.
+    - Honors IAI_LLM_CA_BUNDLE (internal CA .pem) and IAI_LLM_VERIFY_SSL=0
+      (self-signed offline HTTPS certificates)."""
+    from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+    clean_url = normalize_llm_base_url(base_url)
+    effective_key = (api_key or "").strip() or "not-required"
+    parsed = urllib.parse.urlparse(clean_url)
+    host = (parsed.hostname or "").strip().lower()
+
+    ignore_proxy = (
+        os.environ.get("IAI_LLM_IGNORE_PROXY", "").strip() == "1"
+        or _is_local_or_private_host(host)
+    )
+    verify: Any = True
+    ca_bundle = (os.environ.get("IAI_LLM_CA_BUNDLE") or "").strip()
+    if os.environ.get("IAI_LLM_VERIFY_SSL", "1").strip().lower() in ("0", "false", "no"):
+        verify = False
+    elif ca_bundle and os.path.isfile(ca_bundle):
+        verify = ca_bundle
+
+    http_kwargs: Dict[str, Any] = {
+        "follow_redirects": follow_redirects,
+        "timeout": timeout,
+        "trust_env": not ignore_proxy,
+        "verify": verify,
+    }
+    async with DefaultAsyncHttpxClient(**http_kwargs) as http_client:
+        async with AsyncOpenAI(
+            api_key=effective_key,
+            base_url=clean_url,
+            http_client=http_client,
+        ) as client:
+            yield client
 
 
 def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:

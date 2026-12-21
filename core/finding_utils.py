@@ -416,12 +416,28 @@ async def run_deep_analysis(agent_label: str, raw_data_parsed: Any, prior_ai_ana
         )},
     ]
 
+    from core.llm_config import create_offline_openai_client, parse_llm_json_response
+
     try:
-        async with AsyncOpenAI(api_key=llm_config["api_key"], base_url=llm_config["base_url"]) as client:
-            response = await client.chat.completions.create(
-                model=model_name, messages=messages, response_format={"type": "json_object"}, temperature=0.1,
-            )
-            parsed = _json.loads(response.choices[0].message.content)
+        async with create_offline_openai_client(
+            llm_config["base_url"],
+            llm_config["api_key"],
+            timeout=180.0,
+        ) as client:
+            try:
+                response = await client.chat.completions.create(
+                    model=model_name, messages=messages, response_format={"type": "json_object"}, temperature=0.1,
+                )
+            except Exception as rf_err:
+                if getattr(rf_err, "status_code", None) in (400, 422) or "response_format" in str(rf_err).lower():
+                    response = await client.chat.completions.create(
+                        model=model_name, messages=messages, temperature=0.1,
+                    )
+                else:
+                    raise
+            msg = response.choices[0].message
+            raw_content = msg.content or getattr(msg, "reasoning_content", None) or ""
+            parsed = parse_llm_json_response(raw_content)
             if not isinstance(parsed, dict):
                 return {"status": "ERROR", "summary": "LLM returned non-object JSON", "anomalies_found": []}
             return parsed
