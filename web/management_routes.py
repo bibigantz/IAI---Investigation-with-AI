@@ -672,19 +672,19 @@ def register_management_routes(app):
         model_name = data.get("model_name") or saved_model
 
         async def _probe():
-            import httpx
-            from openai import AsyncOpenAI
-            async with httpx.AsyncClient(follow_redirects=False, timeout=10.0) as http_client:
+            from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+            async with DefaultAsyncHttpxClient(follow_redirects=False, timeout=10.0) as http_client:
                 async with AsyncOpenAI(api_key=api_key, base_url=candidate_url, http_client=http_client) as client:
                     response = await asyncio.wait_for(
                         client.chat.completions.create(
                             model=model_name,
                             messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
-                            max_tokens=5,
+                            max_tokens=16,
                         ),
                         timeout=15,
                     )
-                    return response.choices[0].message.content
+                    msg = response.choices[0].message
+                    return msg.content or getattr(msg, "reasoning_content", None) or "OK"
 
         start = time.time()
         try:
