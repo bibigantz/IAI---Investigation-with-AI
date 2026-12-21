@@ -4191,9 +4191,24 @@ const LLM_PRESETS = {
     gemini: { label: "Gemini (Google AI Studio -- testing)", base_url: "https://generativelanguage.googleapis.com/v1beta/openai/", model_name: "gemini-2.5-flash" },
 };
 
+function _syncLlmPresetFieldVisibility(preset) {
+    const isCustom = preset === "custom";
+    const owHelp = document.getElementById("llm-preset-help-openwebui");
+    const gmHelp = document.getElementById("llm-preset-help-gemini");
+    if (owHelp) owHelp.style.display = preset === "openwebui" ? "block" : "none";
+    if (gmHelp) gmHelp.style.display = preset === "gemini" ? "block" : "none";
+    const labelGrp = document.getElementById("llm-provider-label-group");
+    const ctxGrp = document.getElementById("llm-context-limit-group");
+    if (labelGrp) labelGrp.style.display = isCustom ? "none" : "block";
+    if (ctxGrp) ctxGrp.style.display = isCustom ? "none" : "block";
+}
+
 function applyLlmPreset(preset) {
-    document.getElementById("llm-preset-help-openwebui").style.display = preset === "openwebui" ? "block" : "none";
-    document.getElementById("llm-preset-help-gemini").style.display = preset === "gemini" ? "block" : "none";
+    _syncLlmPresetFieldVisibility(preset);
+    const picker = document.getElementById("llm-model-picker");
+    const mStatus = document.getElementById("llm-models-status");
+    if (picker) { picker.style.display = "none"; picker.innerHTML = ""; }
+    if (mStatus) mStatus.textContent = "";
     if (preset === "custom") return; // leave whatever the admin already typed alone
     const p = LLM_PRESETS[preset];
     if (!p) return;
@@ -4201,6 +4216,73 @@ function applyLlmPreset(preset) {
     document.getElementById("llm-base-url").value = p.base_url;
     document.getElementById("llm-model-name").value = p.model_name;
     // API key is never auto-filled -- always the admin's own secret to paste.
+}
+
+function onLlmModelPicked(val) {
+    if (val) {
+        const input = document.getElementById("llm-model-name");
+        if (input) input.value = val;
+    }
+}
+
+async function fetchLlmModels() {
+    const btn = document.getElementById("btn-fetch-llm-models");
+    const picker = document.getElementById("llm-model-picker");
+    const statusEl = document.getElementById("llm-models-status");
+    const modelInput = document.getElementById("llm-model-name");
+    const baseUrl = (document.getElementById("llm-base-url")?.value || "").trim();
+    const apiKey = (document.getElementById("llm-api-key")?.value || "").trim();
+    if (!baseUrl) {
+        showToast("Enter a Base URL first.", "error");
+        return;
+    }
+    const body = { base_url: baseUrl };
+    if (apiKey) body.api_key = apiKey;
+
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = "Fetching available models...";
+    try {
+        const res = await fetch("/api/management/llm-config/models", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            if (statusEl) statusEl.textContent = "✗ " + (data.error || "Could not fetch models.");
+            showToast(data.error || "Could not fetch models.", "error");
+            return;
+        }
+        const models = Array.isArray(data.models) ? data.models : [];
+        if (models.length === 0) {
+            if (picker) { picker.style.display = "none"; picker.innerHTML = ""; }
+            if (statusEl) statusEl.textContent = "Endpoint reachable, but returned 0 models. Type the model ID manually.";
+            return;
+        }
+        if (picker) {
+            picker.innerHTML = "";
+            const currentVal = (modelInput?.value || "").trim();
+            models.forEach((m) => {
+                const opt = document.createElement("option");
+                opt.value = m;
+                opt.textContent = m;
+                if (m === currentVal) opt.selected = true;
+                picker.appendChild(opt);
+            });
+            picker.style.display = "block";
+            if (!currentVal || !models.includes(currentVal)) {
+                picker.selectedIndex = 0;
+                if (modelInput) modelInput.value = models[0];
+            }
+        }
+        if (statusEl) statusEl.textContent = `✓ Loaded ${models.length} model(s). Choose one above.`;
+        showToast(`Fetched ${models.length} model(s).`, "success");
+    } catch (e) {
+        if (statusEl) statusEl.textContent = "✗ Request failed while fetching models.";
+        showToast("Request failed while fetching models.", "error");
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 function detectLlmPreset(baseUrl) {
@@ -4223,19 +4305,21 @@ async function fetchLlmConfig() {
 
         const preset = detectLlmPreset(data.base_url || "");
         document.getElementById("llm-preset-select").value = preset;
-        document.getElementById("llm-preset-help-openwebui").style.display = preset === "openwebui" ? "block" : "none";
-        document.getElementById("llm-preset-help-gemini").style.display = preset === "gemini" ? "block" : "none";
+        _syncLlmPresetFieldVisibility(preset);
     } catch (e) {
         console.error("Fetch LLM config error:", e);
     }
 }
 
 async function saveLlmConfig() {
+    const preset = document.getElementById("llm-preset-select")?.value || "custom";
+    const baseUrl = document.getElementById("llm-base-url").value.trim();
+    const rawLabel = document.getElementById("llm-provider-label").value.trim();
     const body = {
-        provider_label: document.getElementById("llm-provider-label").value.trim(),
-        base_url: document.getElementById("llm-base-url").value.trim(),
+        provider_label: preset === "custom" ? "" : rawLabel,
+        base_url: baseUrl,
         model_name: document.getElementById("llm-model-name").value.trim(),
-        context_limit: parseInt(document.getElementById("llm-context-limit").value, 10) || 30000,
+        context_limit: preset === "custom" ? 30000 : (parseInt(document.getElementById("llm-context-limit").value, 10) || 30000),
     };
     const apiKey = document.getElementById("llm-api-key").value.trim();
     if (apiKey) body.api_key = apiKey;

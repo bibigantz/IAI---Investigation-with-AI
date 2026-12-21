@@ -633,7 +633,15 @@ def register_management_routes(app):
             if row is None:
                 row = LlmProviderConfig(id=1)
                 session.add(row)
-            row.provider_label = data.get("provider_label", row.provider_label)
+            raw_label = data.get("provider_label")
+            if raw_label and isinstance(raw_label, str) and raw_label.strip():
+                row.provider_label = raw_label.strip()
+            elif not row.provider_label or "provider_label" in data:
+                try:
+                    _host = urlparse(_str_strip(data.get("base_url"), row.base_url or "")).hostname
+                except Exception:
+                    _host = None
+                row.provider_label = f"Custom ({_host})" if _host else (row.provider_label or "Custom OpenAI-compatible")
             row.base_url = _str_strip(data.get("base_url"), row.base_url or "") or (row.base_url or "")
             if data.get("api_key") and isinstance(data["api_key"], str):
                 row.api_key = data["api_key"]
@@ -693,7 +701,56 @@ def register_management_routes(app):
         except asyncio.TimeoutError:
             return jsonify({"success": False, "error": "Timed out after 15s -- endpoint unreachable or model too slow to respond."}), 502
         except Exception as e:
-            return jsonify({"success": False, "error": f"LLM probe failed: {type(e).__name__}"}), 502
+            status_code = getattr(e, "status_code", None)
+            detail = f"{type(e).__name__} (HTTP {status_code})" if status_code else type(e).__name__
+            return jsonify({"success": False, "error": f"LLM probe failed: {detail}"}), 502
+
+    @app.route("/api/management/llm-config/models", methods=["POST"])
+    def fetch_llm_models():
+        """Fetch available model IDs from an OpenAI-compatible endpoint using
+        only Base URL and API key so the admin can pick a model from a dropdown."""
+        data = _json_dict()
+        with get_session() as session:
+            row = session.get(LlmProviderConfig, 1)
+            saved_url = row.base_url if row else ""
+            saved_key = row.api_key if row else ""
+
+        candidate_url = _str_strip(data.get("base_url")) or (saved_url or "").strip()
+        url_err = _validate_llm_url(candidate_url)
+        if url_err:
+            return jsonify({"success": False, "error": url_err}), 400
+
+        if data.get("api_key") and isinstance(data["api_key"], str):
+            api_key = data["api_key"].strip()
+        elif candidate_url == (saved_url or "").strip():
+            api_key = saved_key
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Enter your API key to fetch models from this Base URL.",
+            }), 400
+
+        async def _list_models():
+            from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+            async with DefaultAsyncHttpxClient(follow_redirects=False, timeout=10.0) as http_client:
+                async with AsyncOpenAI(api_key=api_key, base_url=candidate_url, http_client=http_client) as client:
+                    page = await asyncio.wait_for(client.models.list(), timeout=15)
+                    ids = []
+                    for item in getattr(page, "data", None) or []:
+                        mid = getattr(item, "id", None)
+                        if isinstance(mid, str) and mid.strip():
+                            ids.append(mid.strip())
+                    return sorted(set(ids))
+
+        try:
+            models = asyncio.run(_list_models())
+            return jsonify({"success": True, "models": models, "count": len(models)})
+        except asyncio.TimeoutError:
+            return jsonify({"success": False, "error": "Timed out after 15s while fetching models."}), 502
+        except Exception as e:
+            status_code = getattr(e, "status_code", None)
+            detail = f"{type(e).__name__} (HTTP {status_code})" if status_code else type(e).__name__
+            return jsonify({"success": False, "error": f"Failed to fetch models: {detail}"}), 502
 
     # ==========================================================================
     # YARA RULES

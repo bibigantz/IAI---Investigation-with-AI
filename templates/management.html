@@ -301,23 +301,28 @@
                     <option value="custom">Custom / other OpenAI-compatible endpoint</option>
                 </select>
             </div>
-            <div class="form-group">
+            <div class="form-group" id="llm-provider-label-group">
                 <label class="form-label" for="llm-provider-label">Provider label</label>
                 <input type="text" id="llm-provider-label" class="form-input">
             </div>
             <div class="form-group">
                 <label class="form-label" for="llm-base-url">Base URL (OpenAI-compatible endpoint)</label>
-                <input type="text" id="llm-base-url" class="form-input" placeholder="http://localhost:3000/api">
+                <input type="text" id="llm-base-url" class="form-input" placeholder="https://api.deepseek.com/v1">
             </div>
             <div class="form-group">
-                <label class="form-label" for="llm-api-key">API key <span class="form-hint">(leave blank to keep the current key -- Open WebUI validates this, unlike Ollama, so it must be a real key generated there; Gemini/Google AI Studio always requires a real key)</span></label>
+                <label class="form-label" for="llm-api-key">API key <span class="form-hint">(leave blank to keep the current key)</span></label>
                 <input type="password" id="llm-api-key" class="form-input" placeholder="Currently set">
             </div>
             <div class="form-group">
-                <label class="form-label" for="llm-model-name">Model name</label>
-                <input type="text" id="llm-model-name" class="form-input" placeholder="llama3.1">
+                <label class="form-label" for="llm-model-name">Model</label>
+                <div class="flex gap-2" style="align-items: center;">
+                    <input type="text" id="llm-model-name" class="form-input" style="flex: 1;" placeholder="Enter model ID or click Fetch Models">
+                    <button type="button" class="btn btn-outline" id="btn-fetch-llm-models" onclick="fetchLlmModels()">Fetch Models</button>
+                </div>
+                <select id="llm-model-picker" class="form-select" style="display:none; margin-top: 0.45rem;" onchange="onLlmModelPicked(this.value)" aria-label="Choose fetched model"></select>
+                <div class="form-hint" id="llm-models-status" style="margin-top: 0.3rem;"></div>
             </div>
-            <div class="form-group">
+            <div class="form-group" id="llm-context-limit-group">
                 <label class="form-label" for="llm-context-limit">Context limit (characters)</label>
                 <input type="number" id="llm-context-limit" class="form-input">
             </div>
