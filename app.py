@@ -46,12 +46,17 @@ app.config["SERVER_START_TIME"] = time.time()
 app.config["MAINTENANCE_MODE"] = False
 app.config["APP_VERSION"] = "2.0.0-offline"
 
-# Hard upload cap (default 1 GB for memory dumps / forensic archives, tunable via env).
-try:
-    _max_upload_mb = max(10, int(os.environ.get("IAI_MAX_UPLOAD_MB", "1024")))
-except ValueError:
-    _max_upload_mb = 1024
-app.config["MAX_CONTENT_LENGTH"] = _max_upload_mb * 1024 * 1024
+# Upload body cap: Unlimited by default so multi-GB RAM dumps and full host
+# collection ZIPs never hit HTTP 413; admins can cap via IAI_MAX_UPLOAD_MB or
+# System Management -> Upload & Archive Limits.
+_raw_max_upload_mb = (os.environ.get("IAI_MAX_UPLOAD_MB") or "").strip()
+_max_upload_mb = 0
+if _raw_max_upload_mb:
+    try:
+        _max_upload_mb = max(0, int(_raw_max_upload_mb))
+    except ValueError:
+        _max_upload_mb = 0
+app.config["MAX_CONTENT_LENGTH"] = (_max_upload_mb * 1024 * 1024) if _max_upload_mb > 0 else None
 
 # Session cookie hardening.
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -150,7 +155,8 @@ def run_server():
         return
     try:
         from waitress import serve
-        serve(app, host=host, port=port, threads=8)
+        _waitress_max = (_max_upload_mb * 1024 * 1024) if _max_upload_mb > 0 else (100 * 1024 * 1024 * 1024)
+        serve(app, host=host, port=port, threads=8, max_request_body_size=_waitress_max)
     except ImportError:
         app.run(host=host, port=port, debug=False, threaded=True)
 
