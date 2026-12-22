@@ -50,8 +50,14 @@ def build_collector_exe() -> Path:
         "--specpath", str(WORK_DIR),
         "--paths", str(ROOT),
         "--add-data", f"{ROOT / 'collector_paths.json'}{sep}.",
-        str(entry_script),
     ]
+    # Auto-bundle any signed Windows RAM acquisition tool present in tools/
+    for ram_tool in ("winpmem_mini_x64_rc2.exe", "winpmem_mini_x64.exe", "winpmem.exe", "DumpIt.exe", "MagnetRAMCapture.exe", "RamCapture64.exe"):
+        candidate = ROOT / "tools" / ram_tool
+        if candidate.is_file():
+            cmd.extend(["--add-binary", f"{candidate}{sep}tools"])
+            print(f"[+] Bundling RAM acquisition tool into IAI_Collector.exe: {ram_tool}")
+    cmd.append(str(entry_script))
     print("[*] Building standalone IAI_Collector.exe via PyInstaller...")
     res = subprocess.run(cmd, cwd=str(ROOT))
     if res.returncode != 0:

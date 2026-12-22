@@ -1172,7 +1172,206 @@ def run_folder_collection(folder_path: str, staging_root: str) -> dict:
     return dict(execution_report)
 
 
-def run_collection(target_drive: str, staging_root: str, config_path: str = None, scope: str = "ALL") -> dict:
+def _get_system_ram_bytes() -> int:
+    """Return total physical RAM in bytes on Windows (0 if unavailable)."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        st = _MEMORYSTATUSEX()
+        st.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return int(st.ullTotalPhys)
+    except Exception:
+        pass
+    return 0
+
+
+def _locate_memory_dumper():
+    """Locate a Microsoft-signed Windows RAM acquisition tool in priority order:
+    WinPmem -> Comae DumpIt -> Magnet RAM Capture -> Belkasoft RAM Capturer.
+    Searches next to the executable (USB/field kit), sys._MEIPASS, tools/, and PATH."""
+    search_dirs = []
+    if getattr(sys, "frozen", False):
+        search_dirs.append(os.path.dirname(os.path.abspath(sys.executable)))
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            search_dirs.append(meipass)
+            search_dirs.append(os.path.join(meipass, "tools"))
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    search_dirs.extend([
+        os.path.join(repo_root, "tools"),
+        os.getcwd(),
+    ])
+    candidates = [
+        ("winpmem", ["winpmem_mini_x64_rc2.exe", "winpmem_mini_x64.exe", "winpmem_x64.exe", "winpmem.exe"]),
+        ("dumpit", ["DumpIt.exe", "dumpit.exe"]),
+        ("magnet", ["MagnetRAMCapture.exe", "MRCv120.exe", "MRC.exe"]),
+        ("belkasoft", ["RamCapture64.exe", "RamCapture.exe"]),
+    ]
+    for kind, names in candidates:
+        for d in search_dirs:
+            if not d or not os.path.isdir(d):
+                continue
+            for n in names:
+                p = os.path.join(d, n)
+                if os.path.isfile(p):
+                    return kind, p
+        for n in names:
+            found = shutil.which(n)
+            if found:
+                return kind, found
+    return None, None
+
+
+def collect_memory_dump(target_drive: str):
+    """Order-of-Volatility FIRST step: acquire live physical RAM into
+    MemoryDumps/raw/<HOST>_<TIMESTAMP>.raw using an available signed Windows
+    acquisition binary (WinPmem / DumpIt / Magnet RAM Capture / Belkasoft),
+    and also collect any existing Windows crash dumps (MEMORY.DMP / Minidump)."""
+    print("\n[*] [Order of Volatility -- Step 1] Memory Acquisition...")
+    raw_dir = os.path.join(STAGING_ROOT, "MemoryDumps", "raw")
+    meta_dir = os.path.join(STAGING_ROOT, "MemoryDumps", "metadata")
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(meta_dir, exist_ok=True)
+
+    meta_record = {
+        "timestamp_utc": datetime.now().isoformat(),
+        "live_ram_captured": False,
+        "tool": None,
+        "output_file": None,
+        "size_bytes": 0,
+        "crash_dumps_copied": [],
+        "notes": [],
+    }
+
+    # 1. Live physical RAM acquisition (Windows + Administrator required)
+    if os.name == "nt":
+        is_adm = False
+        try:
+            import ctypes
+            is_adm = ctypes.windll.shell32.IsUserAnAdmin() != 0
+        except Exception:
+            pass
+
+        kind, tool_path = _locate_memory_dumper()
+        if not kind:
+            msg = (
+                "No signed RAM acquisition binary found (winpmem_mini_x64_rc2.exe / DumpIt.exe / "
+                "MagnetRAMCapture.exe / RamCapture64.exe). Place winpmem_mini_x64_rc2.exe next to "
+                "IAI_Collector.exe or in tools/ to capture live physical RAM."
+            )
+            log_warning(msg)
+            meta_record["notes"].append(msg)
+        elif not is_adm:
+            msg = f"Found {os.path.basename(tool_path)}, but Administrator privileges are required to acquire live RAM."
+            log_warning(msg)
+            meta_record["notes"].append(msg)
+        else:
+            total_ram = _get_system_ram_bytes()
+            free_bytes = shutil.disk_usage(STAGING_ROOT).free
+            required_bytes = total_ram + (1024 * 1024 * 1024)  # RAM + 1 GB headroom
+            if total_ram > 0 and free_bytes < required_bytes:
+                ram_gb = total_ram / (1024 ** 3)
+                free_gb = free_bytes / (1024 ** 3)
+                msg = (
+                    f"Insufficient free disk space on output drive ({free_gb:.1f} GB free, need ~{ram_gb + 1.0:.1f} GB "
+                    f"for {ram_gb:.1f} GB RAM). Run IAI_Collector.exe from an external USB/drive with enough free space."
+                )
+                log_warning(msg)
+                meta_record["notes"].append(msg)
+            else:
+                host = re.sub(r"[^A-Za-z0-9_-]", "_", os.environ.get("COMPUTERNAME", "host"))
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                out_raw = os.path.join(raw_dir, f"{host}_{ts}.raw")
+                if kind == "winpmem":
+                    cmd = [tool_path, out_raw]
+                elif kind == "dumpit":
+                    cmd = [tool_path, "/Q", "/O", out_raw]
+                elif kind == "magnet":
+                    cmd = [tool_path, "/accepteula", "/go", out_raw]
+                else:
+                    cmd = [tool_path, out_raw]
+
+                print(f"[*] Acquiring live physical RAM using {os.path.basename(tool_path)} -> {out_raw}")
+                print("    (This may take several minutes depending on RAM size and USB/disk speed...)")
+                try:
+                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=3600)
+                    if res.returncode == 0 and os.path.isfile(out_raw) and os.path.getsize(out_raw) > 0:
+                        sz = os.path.getsize(out_raw)
+                        meta_record["live_ram_captured"] = True
+                        meta_record["tool"] = os.path.basename(tool_path)
+                        meta_record["output_file"] = os.path.basename(out_raw)
+                        meta_record["size_bytes"] = sz
+                        log_success(f"Captured live physical RAM: {os.path.basename(out_raw)} ({sz / (1024**3):.2f} GB)")
+                        try:
+                            digest = compute_sha256(out_raw)
+                            hash_manifest_entries.append({
+                                "category": "MemoryDumps",
+                                "source_path": r"\\.\PhysicalMemory",
+                                "dest_path": os.path.relpath(out_raw, STAGING_ROOT),
+                                "size_bytes": sz,
+                                "sha256": digest,
+                                "status": "acquired",
+                                "error": "",
+                            })
+                        except Exception:
+                            pass
+                    else:
+                        tail = (res.stdout or "").strip()[-300:]
+                        msg = f"{os.path.basename(tool_path)} failed (rc={res.returncode}): {tail}"
+                        log_warning(msg)
+                        meta_record["notes"].append(msg)
+                except Exception as e:
+                    msg = f"Live RAM acquisition error: {e}"
+                    log_error(msg, e)
+                    meta_record["notes"].append(msg)
+
+    # 2. Also collect existing Windows kernel crash dumps (MEMORY.DMP & Minidump)
+    try:
+        win_dir = os.path.join(target_drive, "Windows")
+        crash_candidates = [os.path.join(win_dir, "MEMORY.DMP")]
+        minidump_dir = os.path.join(win_dir, "Minidump")
+        if os.path.isdir(minidump_dir) and not _is_reparse_or_symlink(minidump_dir):
+            for fname in os.listdir(minidump_dir):
+                if fname.lower().endswith(".dmp"):
+                    crash_candidates.append(os.path.join(minidump_dir, fname))
+        for src in crash_candidates:
+            if not os.path.isfile(src) or _is_reparse_or_symlink(src):
+                continue
+            sz = os.path.getsize(src)
+            if shutil.disk_usage(STAGING_ROOT).free < sz + (512 * 1024 * 1024):
+                log_warning(f"Skipping crash dump {src} (insufficient free disk space).")
+                continue
+            dst = os.path.join(raw_dir, os.path.basename(src))
+            shutil.copy2(src, dst)
+            meta_record["crash_dumps_copied"].append(os.path.basename(dst))
+            log_success(f"Collected Windows crash dump: {os.path.basename(dst)} ({sz / (1024**2):.1f} MB)")
+    except Exception as e:
+        log_warning(f"Crash dump sweep warning: {e}")
+
+    try:
+        with open(os.path.join(meta_dir, "memory_acquisition.json"), "w", encoding="utf-8") as mf:
+            json.dump(meta_record, mf, indent=2)
+    except Exception:
+        pass
+
+
+def run_collection(target_drive: str, staging_root: str, config_path: str = None, scope: str = "ALL", collect_memory: bool = True) -> dict:
     """
     Run the full evidence collection pipeline programmatically.
 
@@ -1245,13 +1444,18 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
     # short-circuits every remaining step the moment any one of them halts.
     stopped = False
     try:
+        # Order of Volatility: acquire live RAM FIRST before touching disk artifacts
+        if collect_memory and scope.upper() in ("ALL", "MEMORY"):
+            stopped = not _run_step_once(progress, "memory_dump", collect_memory_dump, target_drive)
+
         if is_memory_scope:
-            log_success("Memory Analysis scope: skipping evidence collection. Upload memory dumps to MemoryDumps/raw.")
+            if not stopped:
+                log_success("Memory Analysis scope complete. Memory dumps staged under MemoryDumps/raw.")
         else:
-            if artifact_targets:
+            if not stopped and artifact_targets:
                 if not collect_standard_artifacts(target_drive, artifact_targets, progress=progress):
                     stopped = True
-            else:
+            elif not stopped:
                 log_warning("No artifact targets loaded -- skipping standard artifact collection entirely.")
 
             if not stopped and not is_memory_or_file:
@@ -1312,6 +1516,8 @@ def main(argv=None):
     parser.add_argument("--config", help="Path to collector_paths.json config file.")
     parser.add_argument("--scope", choices=["ALL", "WINDOWS", "FILE", "MEMORY"], default="ALL",
                         help="Collection scope filter (default: ALL)")
+    parser.add_argument("--no-memory", action="store_true",
+                        help="Skip live RAM / crash dump acquisition")
     args = parser.parse_args(argv)
 
     print("=====================================================")
@@ -1330,6 +1536,7 @@ def main(argv=None):
             staging_root=STAGING_ROOT,
             config_path=args.config,
             scope=args.scope,
+            collect_memory=not args.no_memory,
         )
 
 

@@ -64,7 +64,7 @@ def package_collection_to_zip(staging_dir: str, zip_path: str) -> dict:
     folder_name = os.path.basename(staging_abs)
     file_count = 0
 
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
         for root, _dirs, files in os.walk(staging_abs, followlinks=False):
             for fname in files:
                 full = os.path.join(root, fname)
@@ -73,7 +73,11 @@ def package_collection_to_zip(staging_dir: str, zip_path: str) -> dict:
                 rel = os.path.relpath(full, staging_abs).replace("\\", "/")
                 arcname = f"{folder_name}/{rel}"
                 try:
-                    zf.write(full, arcname)
+                    # Store large memory dumps uncompressed (ZIP_STORED) for 10x faster packaging
+                    ext = os.path.splitext(fname)[1].lower()
+                    fsize = os.path.getsize(full)
+                    ctype = zipfile.ZIP_STORED if (ext in (".raw", ".dmp", ".mem", ".vmem", ".lime") and fsize >= 256 * 1024 * 1024) else zipfile.ZIP_DEFLATED
+                    zf.write(full, arcname, compress_type=ctype)
                     file_count += 1
                 except OSError as e:
                     print(f"[!] Skipping unreadable file during ZIP packaging ({rel}): {e}")
@@ -95,6 +99,7 @@ def main():
                         help="Collection scope filter (default: ALL)")
     parser.add_argument("--label", help="Label appended to output name (default: this machine's hostname)")
     parser.add_argument("--output", help="Explicit output staging directory path (overrides default folder)")
+    parser.add_argument("--no-memory", action="store_true", help="Skip live RAM / crash dump acquisition")
     parser.add_argument("--no-zip", action="store_true", help="Skip automatic .zip archive creation")
     parser.add_argument("--no-pause", action="store_true", help="Do not wait for Enter before exiting")
     args = parser.parse_args()
@@ -123,7 +128,7 @@ def main():
     print(f"[+] Scope         : {args.scope}")
     print(f"[+] Output folder : {staging_dir}\n")
 
-    run_collection(target_drive=target_drive, staging_root=staging_dir, scope=args.scope)
+    run_collection(target_drive=target_drive, staging_root=staging_dir, scope=args.scope, collect_memory=not args.no_memory)
 
     zip_info = None
     if not args.no_zip:
