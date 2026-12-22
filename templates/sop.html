@@ -204,20 +204,21 @@
 
             <!-- CHAPTER 5 -->
             <section id="ch5" class="panel sop-chapter">
-                <div class="subsection-head accent-teal">פרק 5: שליטה בחקירה בזמן אמת, סרגלי התקדמות ו-HITL</div>
+                <div class="subsection-head accent-teal">פרק 5: שליטה בחקירה בזמן אמת, AI Copilot, סרגלי התקדמות ו-HITL</div>
                 <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
                     <li><strong>מצב SUPERVISED (ברירת מחדל):</strong> כל סוכן שמסיים לנתח עוצר במצב <strong style="color:var(--state-yellow);">YELLOW (Pending HITL)</strong> וממתין לאישור האנליסט לפני שהממצאים עוברים הלאה. ניתן להחליף מצב בכל רגע בכפתור <strong>Switch</strong> שבסרגל העליון.</li>
                     <li><strong>מצב AUTOMATIC:</strong> הסוכנים מתקדמים אוטומטית עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>) ללא עצירות.</li>
                     <li><strong>סרגלי התקדמות חיים (Live Progress Bars) ולוגים בזמן אמת:</strong> לכל תהליך פעיל מוצג סרגל התקדמות מונפש עם אחוזים ושלב נוכחי &mdash; בעת <strong>העלאה וחילוץ ZIP</strong>, בעת <strong>איסוף פורנזי (Collecting)</strong>, ובעת <strong>ריצת ה-AI Swarm</strong>. חלון הטרמינל מזרים לוגים שורה-אחר-שורה בצבעי חומרה (<code>INFO</code>/<code>WARN</code>/<code>ERROR</code>) ללא קפיאה גם לאחר אלפי שורות.</li>
+                    <li><strong>AI Copilot כולל לצד הלוגים החיים:</strong> פאנל צ'אט מובנה לצד ה-<strong>Live Investigation Log Stream</strong> (כולל כפתור <strong>&minus; Minimize</strong> למזעור/הרחבה ששומר העדפה ב-<code>localStorage</code>). העוזר מכיר בעל-פה את כל המדריך ואת כל 10 לשוניות ה-Management, קורא את הלוגים החיים, שולף פרטי ממצאים וסוכנים ספציפיים (לפי שם קובץ, ממצא או סוכן), מסביר שגיאות ואזהרות ומציע פעולות המשך בעברית או באנגלית.</li>
                     <li><strong>בקרי ריצה בזמן אמת:</strong>
-                        <strong>Pause / Resume</strong> (השהיה והמשך), <strong>Stop Collecting / Continue Collecting</strong> (עצירה נקייה של איסוף עם שמירת התקדמות), <strong>Stop Swarm</strong> (איפוס ל-IDLE), <strong>Quick Context Injection</strong> (הזרקת מילות מפתח או IOCs חדשים תוך כדי ריצה), <strong>Add File</strong> (הוספת קובץ חשוד לחקירה פעילה), ו-<strong>Download Report</strong> בסיום.</li>
+                        <strong>Pause / Resume</strong> (השהיה והמשך), <strong>Stop Collecting / Continue Collecting</strong> (עצירה נקייה של איסוף עם שמירת התקדמות), <strong>Stop Swarm</strong> (איפוס ל-IDLE), <strong>Quick Context Injection</strong> (הזרקת מילות מפתח או IOCs חדשים תוך כדי ריצה), <strong>Add File</strong> (הוספת קובץ חשוד לחקירה פעילה &mdash; <strong>מפעיל אוטומטית את סוכן ה-File &amp; Malware Analysis</strong> על הקובץ שנוסף!), ו-<strong>Download Report</strong> בסיום.</li>
                 </ul>
             </section>
 
             <!-- CHAPTER 6 -->
             <section id="ch6" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 6: טופולוגיה דינמית ומרכז בקרת הסוכנים (HITL)</div>
-                <p>מסך <strong>Dynamic Topology</strong> (<bdi dir="ltr"><code>/topology</code></bdi>) מציג מפה חיה ואינטראקטיבית (גרירה, זום ומצב <strong>מסך מלא</strong> עם יציאה ב-<span class="sop-kbd">Esc</span>) של כל <strong>36 הסוכנים</strong> בהיררכיה. לחיצה על כל צומת פותחת את פרטי הניתוח שלו.</p>
+                <p>מסך <strong>Dynamic Topology</strong> (<bdi dir="ltr"><code>/topology</code></bdi>) מציג מפה חיה ואינטראקטיבית (גרירה, זום ומצב <strong>מסך מלא</strong> עם יציאה ב-<span class="sop-kbd">Esc</span>) של כל <strong>38 הסוכנים</strong> בהיררכיה. לחיצה על כל צומת פותחת את פרטי הניתוח שלו.</p>
                 <div class="sop-badge-row">
                     <span class="sop-state-pill" style="background:rgba(148,163,184,0.18);">GRAY &mdash; ממתין (Idle)</span>
                     <span class="sop-state-pill" style="background:var(--state-green-dim); color:var(--state-green);">GREEN &mdash; מנתח כעת (Running)</span>
@@ -239,22 +240,29 @@
 
             <!-- CHAPTER 7 -->
             <section id="ch7" class="panel sop-chapter">
-                <div class="subsection-head accent-teal">פרק 7: שלושת מנועי החקירה וכיסוי פורנזי</div>
+                <div class="subsection-head accent-teal">פרק 7: ארבעת מנועי החקירה וכיסוי פורנזי</div>
                 <table class="mgmt-table">
                     <thead><tr><th>עץ חקירה (Father Agent)</th><th>תתי-סוכנים ויכולות מרכזיות</th></tr></thead>
                     <tbody>
                         <tr>
-                            <td><strong>1. Windows Forensics Master</strong></td>
+                            <td><strong>1. Adaptive Evidence Router &amp; Generic Cyber Expert</strong></td>
+                            <td>
+                                <strong>Generic Evidence Router (Stage 0):</strong> מזהה אוטומטית תיקיות וקבצים שהועלו שלא לפי מבנה IAI הסטנדרטי (כגון KAPE, Velociraptor, קבצים מפוזרים), ומשתמש ב-<strong>AI</strong> לניתוב אוטומטי של ראיות מוכרות לסוכנים הייעודיים (Prefetch, EVTX, Registry, MFT, Memory, File Analysis).<br>
+                                <strong>Generic Cyber Expert Agent:</strong> עבור כל תיקייה או פורמט לא מוכר שאין לו סוכן ייעודי (יומני Linux כגון <code>auth.log</code>/<code>syslog</code>, יומני Firewall/Proxy/IIS/nginx, ייצוא SIEM/CSV/JSON, יומני ענן) &mdash; מופעל אוטומטית מומחה סייבר גנרי שמחלץ IOCs וחוקר לעומק עם תמיכת HITL וממצאים מלאה.
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>2. Windows Forensics Master</strong></td>
                             <td>
                                 <strong>Execution Artifacts:</strong> Prefetch (<code>PECmd</code>), Amcache (<code>AmcacheParser</code>), Shimcache (<code>AppCompatCacheParser</code>) + זיהוי Masquerading/Typosquatting.<br>
-                                <strong>EVTX / Sysmon Correlator:</strong> פענוח יומני אבטחה ו-Sysmon (Event IDs קריטיים) + הרצת חוקי <strong>Sigma</strong> דטרמיניסטיים.<br>
+                                <strong>EVTX / Sysmon Correlator:</strong> פענוח יומני אבטחה ו-Sysmon (Event IDs קריטיים) + טעינה אוטומטית של <strong>120 חוקי SigmaHQ Windows Core אופליין</strong> יחד עם חוקי Sigma מותאמים.<br>
                                 <strong>Registry Persistence Miner:</strong> מיצוי Run Keys (HKLM/HKCU), Winlogon Shell/Userinit ו-AppInit_DLLs.<br>
                                 <strong>Timeline Anomaly:</strong> קורלציה מ-<code>$MFT</code> / Plaso SQLite וזיהוי Timestomping ופעילות אנטי-פורנזית.<br>
                                 <strong>Common Malware Paths:</strong> סריקת Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services ו-Drivers.
                             </td>
                         </tr>
                         <tr>
-                            <td><strong>2. Memory Analysis Master</strong></td>
+                            <td><strong>3. Memory Analysis Master</strong></td>
                             <td>
                                 מופעל על קבצי זיכרון (<code>.raw</code> / <code>.dmp</code> / <code>.vmem</code>) באמצעות <strong>Volatility3</strong>:<br>
                                 <strong>Malfind Correlator &amp; Injected Code:</strong> זיהוי אזורי RWX מוזרקים, קורלציה מול Threads/Handles ושליפת VAD dumps לבדיקת File Analysis.<br>
@@ -263,12 +271,12 @@
                             </td>
                         </tr>
                         <tr>
-                            <td><strong>3. File &amp; Malware Analysis Master</strong></td>
+                            <td><strong>4. File &amp; Malware Analysis Master</strong></td>
                             <td>
                                 <strong>Stage 0 (File Intake):</strong> זיהוי Magic Bytes, חילוץ מאובטח של ZIP/ISO, חישוב MD5/SHA1/SHA256 ו-Fuzzy Hashing.<br>
-                                <strong>Binary Analysis:</strong> Static PE/ELF Triage (אנטרופיה, Imports, Rich Header, Authenticode), סריקת <strong>YARA</strong> (כולל YARA-Forge וחוקי Admin), מיפוי יכולות <strong>CAPA</strong>, חילוץ מחרוזות <strong>FLOSS</strong> ו-Reverse Engineering (XOR brute-force / Ghidra MCP).<br>
+                                <strong>Binary Analysis:</strong> Static PE/ELF Triage (אנטרופיה, Imports, Rich Header, Authenticode), סריקת <strong>YARA</strong> (טעינה אוטומטית של חבילת <strong>YARA-Forge Core 7.8 MB</strong> + חוקי Admin), מיפוי יכולות <strong>CAPA</strong> (<code>capa.exe</code>), חילוץ מחרוזות <strong>FLOSS</strong> (<code>floss.exe</code>), ו-<strong>Built-in Offline PE Reverse Engineering</strong> (זיהוי מקטעי RWX, TLS Callbacks, Exports, קבוצות API, XOR/Base64 + אופציה ל-Ghidra MCP).<br>
                                 <strong>Document &amp; Script Analysis:</strong> מאקרואים ב-Office (<code>oletools</code>), חילוץ JavaScript מ-PDF, דה-אובפוסקציה של PowerShell/JS/VBS/HTA וניתוח LNK/Containers.<br>
-                                <strong>Cross-Agent Handoff:</strong> ממצאים חשודים שנמצאו ב-Windows/Memory מועברים אוטומטית לסריקה מעמיקה בעץ File Analysis.
+                                <strong>Cross-Agent Handoff &amp; Add File:</strong> ממצאים חשודים מועברים ל-File Analysis אוטומטית או בלחיצת <strong>Yes</strong> ממסך הממצאים, וכל קובץ שנוסף ב-<strong>Add File</strong> מנותח מיד.
                             </td>
                         </tr>
                     </tbody>
@@ -277,17 +285,19 @@
 
             <!-- CHAPTER 8 -->
             <section id="ch8" class="panel sop-chapter">
-                <div class="subsection-head accent-teal">פרק 8: תחקור ממצאים (Findings Triage) וניהול IOCs</div>
+                <div class="subsection-head accent-teal">פרק 8: תחקור ממצאים (Findings Triage), חיפוש חכם וניהול IOCs</div>
                 <p>מסך <strong>Findings</strong> (<bdi dir="ltr"><code>/findings</code></bdi>) מרכז את כלל הממצאים מכל הסוכנים במקום אחד עם כלי עבודה מלאים לצוות SOC:</p>
                 <ul style="margin: 0.5rem 1.25rem; line-height: 1.8;">
-                    <li><strong>סינון, חיפוש ו-Saved Views:</strong> סינון לפי חומרה (<code>CRITICAL</code>/<code>HIGH</code>/<code>MEDIUM</code>/<code>LOW</code>), סטטוס, סוכן, הצגת ממצאים מוחרגים/מושלכים ושמירת תצוגות סינון קבועות.</li>
+                    <li><strong>חיפוש חכם (Smart Findings Search &mdash; אופליין ומיידי):</strong> הקש <span class="sop-kbd">/</span> למיקוד מהיר (ו-<span class="sop-kbd">Esc</span> לניקוי). תומך באופרטורים מובנים (<code dir="ltr">sev:critical,high</code>, <code dir="ltr">agent:evtx</code>, <code dir="ltr">mitre:T1059</code>, <code dir="ltr">tag:c2</code>, <code dir="ltr">ext:exe</code>, <code dir="ltr">file:beacon</code>, <code dir="ltr">conf&gt;=80</code>, <code dir="ltr">has:file|mitre|tag|lock</code>), שלילה (<code dir="ltr">-svchost</code>), <code>OR</code>, ביטויים מדויקים במירכאות, <strong>סובלנות לשגיאות כתיב (Fuzzy Matching)</strong>, <strong>מילים נרדפות DFIR</strong> (<code>persistence</code>, <code>injection</code>, <code>c2</code>, <code>lateral</code>, <code>creds</code>, <code>ransomware</code>, <code>macro</code>), דירוג רלוונטיות, הדגשת התאמות ו-8 כפתורי <strong>Quick Hunts</strong>.</li>
+                    <li><strong>שליחת קובץ חשוד לניתוח נוזקות (Yes / No):</strong> בכל ממצא המצביע על קובץ חשוד (<code>.exe</code>, <code>.dll</code>, <code>.ps1</code>, <code>.docm</code> וכו') מופיעה שאלה ישירה בכרטיס ובמגירת הפרטים: <strong>Send to File &amp; Malware Analysis? [Yes] [No]</strong>. לחיצה על <strong>Yes</strong> מריצה מיד את סוכן ה-File Analysis (ואם הקובץ לא נאסף מראש, נפתח חלון העלאה מיידי).</li>
+                    <li><strong>סינון ו-Saved Views:</strong> סינון לפי חומרה (<code>CRITICAL</code>/<code>HIGH</code>/<code>MEDIUM</code>/<code>LOW</code>), סטטוס, הצגת ממצאים מוחרגים/מושלכים ושמירת תצוגות סינון קבועות.</li>
                     <li><strong>מגירת פרטי ממצא (Detail Drawer):</strong> שיוך לאנליסט, תיוג חופשי, מיפוי טכניקות <strong>MITRE ATT&amp;CK</strong>, ציון ודאות (Confidence 0&ndash;100), תגובות צוות, היסטוריית Audit מלאה, <strong>נעילת ממצא (Lock)</strong> למניעת עבודה כפולה של שני אנליסטים, והפעלת <strong>Deep Analyze with Agent</strong> להעמקה נוספת.</li>
                     <li><strong>פעולות מרובות (Bulk Actions) וקיצורי מקלדת:</strong> בחירת ממצאים מרובים לסיווג המוני (Acknowledge / Dismiss / False Positive / Escalate / Cluster / Delete) או ניווט מהיר במקלדת (<span class="sop-kbd">j</span>/<span class="sop-kbd">k</span> מעבר, <span class="sop-kbd">a</span> אישור, <span class="sop-kbd">d</span> דחייה).</li>
                     <li><strong>הוספת ממצא ידני וייצוא דוחות:</strong> כפתור <strong>+ Add Manual Finding</strong> לתיעוד ממצאים חיצוניים, וייצוא דוחות בפורמט <strong>Markdown / CSV / JSON</strong> עם אפשרות ל-<strong>PII Redaction</strong> (השחרת שמות משתמשים ו-IPs פנימיים) ו-Chain of Custody.</li>
                 </ul>
                 <figure class="sop-figure">
                     <img src="{{ url_for('static', filename='docs/images/05_findings.png') }}" alt="מסך תחקור הממצאים">
-                    <figcaption class="sop-figcaption">איור 5: מסך Findings (<bdi dir="ltr"><code>/findings</code></bdi>) &mdash; טריאז' ממצאים, סינון לפי חומרה, פעולות מרובות וייצוא דוחות.</figcaption>
+                    <figcaption class="sop-figcaption">איור 5: מסך Findings (<bdi dir="ltr"><code>/findings</code></bdi>) &mdash; חיפוש חכם (Smart Search + Quick Hunts), שאלת Yes/No לשליחה ל-File Analysis, סינון וייצוא דוחות.</figcaption>
                 </figure>
 
                 <p style="margin-top: var(--sp-3);">מכל ממצא ניתן ללחוץ <strong>Save as IOC</strong> כדי להוסיף מזהים (Hash, IP, Domain, Path, Registry Key) לספריית ה-<strong>IOCs</strong> (<bdi dir="ltr"><code>/iocs</code></bdi>) עם תיוג <strong>TLP</strong> (<code>white</code>/<code>green</code>/<code>amber</code>/<code>red</code>) וייצוא בלחיצה אחת ל-<strong>STIX 2.1</strong>, <strong>MISP JSON</strong>, <strong>CSV</strong> או <strong>JSON</strong>.</p>
@@ -300,7 +310,7 @@
             <!-- CHAPTER 9 -->
             <section id="ch9" class="panel sop-chapter">
                 <div class="subsection-head accent-teal">פרק 9: ממשק ניהול השרת (System Management &mdash; Admin GUI)</div>
-                <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד בנתיב <bdi dir="ltr"><code>/management</code></bdi> וכולל 8 לשוניות תפעול מלאות:</p>
+                <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד בנתיב <bdi dir="ltr"><code>/management</code></bdi> וכולל 10 לשוניות תפעול מלאות:</p>
                 <ol style="margin: 0.5rem 1.25rem; line-height: 1.8;">
                     <li><strong>Server Status &amp; Controls (<bdi dir="ltr"><code>/management/overview</code></bdi>):</strong> כרטיסי מדדים חיים (Uptime, PID, מצב Pipeline, כמות משתמשים מאושרים/ממתינים, RAM, דיסק, גודל SQLite וסטטוס LLM) + כפתורי תפעול: <strong>Maintenance Mode</strong>, <strong>Force Reset Pipeline</strong>, <strong>Download DB Backup</strong> (גיבוי SQLite מקוון עקבי), <strong>Clear Temp Uploads</strong>, כרטיס <strong>Upload &amp; Archive Limits</strong> (קביעת תקרת קבצים ונפח ל-ZIP &mdash; ברירת מחדל <code>0</code> = <strong>ללא הגבלה</strong>) והורדת <code>IAI_Collector.exe</code>.</li>
                     <li><strong>Live Logs Viewer (<bdi dir="ltr"><code>/management/logs</code></bdi>):</strong> צפייה ביומני השרת והסוכנים בזמן אמת עם סינון לפי Level/Source/טקסט חופשי, עצירת רענון אוטומטי והורדת קובץ <code>.log</code>.</li>

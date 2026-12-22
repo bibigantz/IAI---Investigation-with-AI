@@ -274,12 +274,12 @@ def _build_html() -> str:
 
 <!-- CH 5 & 6 -->
 <div class="chapter chapter-break">
-  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת, סרגלי התקדמות ו-HITL</div>
+  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת, AI Copilot, סרגלי התקדמות ו-HITL</div>
   <ul>
     <li><strong>SUPERVISED (ברירת מחדל):</strong> כל סוכן עוצר במצב <strong>YELLOW</strong> וממתין לאישור האנליסט (<code>Approve</code> / <code>Revise</code>).</li>
     <li><strong>AUTOMATIC:</strong> ריצה רציפה ללא עצירות עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>).</li>
-    <li><strong>סרגלי התקדמות חיים ולוגים משודרגים:</strong> סרגל התקדמות מונפש לכל תהליך (העלאת ZIP, איסוף פורנזי וריצת AI Swarm) + הזרמת לוגים חיה שורה-אחר-שורה בצבעי חומרה (<code>INFO</code>/<code>WARN</code>/<code>ERROR</code>) ללא קפיאת מסך.</li>
-    <li><strong>בקרי ריצה:</strong> Pause / Resume, Stop / Continue Collecting (עם שמירת התקדמות), Stop Swarm, Quick Context Injection, Add File ו-Download Report.</li>
+    <li><strong>סרגלי התקדמות חיים ו-AI Copilot כולל:</strong> סרגל התקדמות מונפש לכל תהליך + הזרמת לוגים חיה בצבעי חומרה, ולצדו <strong>AI Copilot</strong> (ניתן למזעור עם <strong>&minus; Minimize</strong>) המכיר את כל המדריך ו-10 לשוניות ה-Management, קורא את הלוגים החיים ושולף פרטי ממצאים וסוכנים ספציפיים.</li>
+    <li><strong>בקרי ריצה:</strong> Pause / Resume, Stop / Continue Collecting, Stop Swarm, Quick Context Injection, <strong>Add File</strong> (מפעיל אוטומטית את סוכן ה-File &amp; Malware Analysis) ו-Download Report.</li>
   </ul>
 </div>
 
@@ -294,7 +294,7 @@ def _build_html() -> str:
   </div>
   <div class="figure">
     <img src="{imgs['img3']}" alt="טופולוגיה דינמית">
-    <div class="figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית (כולל מסך מלא ו-<code>Esc</code>) של היררכיית 36 סוכני החקירה.</div>
+    <div class="figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית (כולל מסך מלא ו-<code>Esc</code>) של היררכיית 38 סוכני החקירה.</div>
   </div>
   <div class="figure" style="margin-top:8px;">
     <img src="{imgs['img4']}" alt="מרכז בקרת סוכנים">
@@ -304,21 +304,22 @@ def _build_html() -> str:
 
 <!-- CH 7 -->
 <div class="chapter chapter-break">
-  <div class="ch-title"><span class="ch-num">פרק 7</span> שלושת מנועי החקירה וכיסוי פורנזי</div>
+  <div class="ch-title"><span class="ch-num">פרק 7</span> ארבעת מנועי החקירה וכיסוי פורנזי</div>
   <table>
     <thead><tr><th style="width:24%;">עץ חקירה</th><th>סוכנים ויכולות מרכזיות</th></tr></thead>
     <tbody>
-      <tr><td><strong>Windows Forensics Master</strong></td><td>Prefetch (<code>PECmd</code>), Amcache, Shimcache + זיהוי Masquerading; EVTX/Sysmon + מנוע <strong>Sigma</strong> דטרמיניסטי; Registry Persistence (HKLM/HKCU Run, Winlogon, AppInit_DLLs); Timeline/<code>$MFT</code>/Plaso SQLite לזיהוי Timestomping; סריקת Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services ו-Drivers.</td></tr>
-      <tr><td><strong>Memory Analysis Master</strong></td><td><strong>Volatility3:</strong> Malfind Correlator &amp; Injected Code (אזורי RWX מוזרקים + שליפת VAD dumps), Process Tree Mapper (PsTree) לזיהוי עצי תהליכים חשודים, ו-Network Socket Correlator (NetScan) לזיהוי חיבורים יוצאים חריגים.</td></tr>
-      <tr><td><strong>File &amp; Malware Analysis Master</strong></td><td>File Intake (Magic Bytes, חילוץ ZIP/ISO מאובטח, Fuzzy Hash); Binary Analysis (PE/ELF Static Triage, <strong>YARA</strong>, <strong>CAPA</strong>, <strong>FLOSS</strong>, XOR/Ghidra MCP); Document &amp; Script Analysis (מאקרואים ב-Office, JavaScript ב-PDF, דה-אובפוסקציה של PowerShell/JS/VBS/HTA, LNK) + Cross-Agent Handoff אוטומטי.</td></tr>
+      <tr><td><strong>Adaptive Evidence Router &amp; Generic Cyber Expert</strong></td><td><strong>Stage 0 Router:</strong> מזהה תיקיות לא-סטנדרטיות ומנתב ב-AI לסוכנים הקיימים; <strong>Generic Cyber Expert:</strong> חוקר עומק אוטומטי לכל פורמט לא מוכר (Linux, Firewall, Web, SIEM, Cloud).</td></tr>
+      <tr><td><strong>Windows Forensics Master</strong></td><td>Prefetch (<code>PECmd</code>), Amcache, Shimcache; EVTX/Sysmon + <strong>120 חוקי SigmaHQ אופליין</strong> נטענים אוטומטית; Registry Persistence; Timeline/<code>$MFT</code>; סריקת Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services ו-Drivers.</td></tr>
+      <tr><td><strong>Memory Analysis Master</strong></td><td><strong>Volatility3:</strong> Malfind Correlator &amp; Injected Code (אזורי RWX מוזרקים + שליפת VAD dumps), Process Tree Mapper (PsTree), ו-Network Socket Correlator (NetScan).</td></tr>
+      <tr><td><strong>File &amp; Malware Analysis Master</strong></td><td>File Intake; Binary Analysis (PE/ELF Static Triage, <strong>YARA-Forge Core 7.8 MB</strong> אוטומטי, <strong>CAPA</strong>, <strong>FLOSS</strong>, ו-<strong>Built-in Offline PE Reverse Engineering</strong> עם זיהוי RWX/TLS/Exports/XOR + אופציה ל-Ghidra MCP); Document &amp; Script Analysis + Add File אוטומטי ושאלת Yes/No ממסך הממצאים.</td></tr>
     </tbody>
   </table>
 </div>
 
 <!-- CH 8 -->
 <div class="chapter">
-  <div class="ch-title"><span class="ch-num">פרק 8</span> תחקור ממצאים (Findings) וספריית IOCs</div>
-  <p>במסך <strong>Findings</strong> (<code dir="ltr">/findings</code>) מתבצע כל הטריאז': סינון לפי חומרה/סטטוס/סוכן, Saved Views, קיצורי מקלדת (<code>j</code>/<code>k</code>/<code>a</code>/<code>d</code>), מגירת פרטים עם שיוך, תיוג, <strong>MITRE ATT&amp;CK</strong>, Confidence, הערות צוות, נעילת ממצא למניעת התנגשות, <strong>Deep Analyze with Agent</strong>, הוספת ממצא ידני וייצוא דוחות (Markdown / CSV / JSON) עם אפשרות <strong>PII Redaction</strong>.</p>
+  <div class="ch-title"><span class="ch-num">פרק 8</span> תחקור ממצאים (Findings), חיפוש חכם וספריית IOCs</div>
+  <p>במסך <strong>Findings</strong> (<code dir="ltr">/findings</code>) מתבצע כל הטריאז': <strong>חיפוש חכם (Smart Search)</strong> אופליין עם אופרטורים (<code>sev:</code>, <code>agent:</code>, <code>mitre:</code>, <code>ext:</code>, <code>conf&gt;=</code>, <code>has:</code>, <code>-negation</code>, <code>OR</code>), סובלנות לשגיאות כתיב, מילים נרדפות DFIR ו-8 כפתורי Quick Hunts; שאלת <strong>Yes / No</strong> לשליחת קבצים חשודים ל-File Analysis; Saved Views, קיצורי מקלדת (<code>/</code> חיפוש, <code>j</code>/<code>k</code>/<code>a</code>/<code>d</code>), מגירת פרטים עם שיוך, תיוג, <strong>MITRE ATT&amp;CK</strong>, נעילת ממצא, <strong>Deep Analyze</strong> וייצוא עם <strong>PII Redaction</strong>.</p>
   <div class="figure">
     <img src="{imgs['img5']}" alt="מסך ממצאים">
     <div class="figcaption">איור 5: מסך Findings (<code dir="ltr">/findings</code>) &mdash; טריאז' ממצאים, סינון, שיוך, MITRE ATT&amp;CK וייצוא דוחות.</div>
