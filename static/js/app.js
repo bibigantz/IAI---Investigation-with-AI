@@ -6517,8 +6517,14 @@ async function fetchGhidraConfig() {
         if (urlEl) urlEl.value = data.ghidra_mcp_url || "";
         if (cmdEl) cmdEl.value = data.ghidra_mcp_command || "";
         if (badge) {
-            badge.textContent = data.configured ? `Ghidra MCP (${data.active_transport})` : "Built-in Offline PE RE";
-            badge.style.color = data.configured ? "var(--state-green)" : "var(--brand)";
+            if (data.mode === "custom_external") {
+                badge.textContent = `Custom Ghidra MCP (${data.active_transport})`;
+            } else {
+                badge.textContent = data.ghidra_headless_detected
+                    ? "Auto-MCP (Ghidra Headless)"
+                    : "Auto-MCP (Built-in PE RE)";
+            }
+            badge.style.color = "var(--state-green)";
         }
     } catch (e) {}
 }

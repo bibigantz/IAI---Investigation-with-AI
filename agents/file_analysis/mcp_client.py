@@ -17,6 +17,7 @@ import json
 import os
 import shlex
 import shutil
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -75,8 +76,30 @@ GHIDRA_MCP = MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghi
 CAPA_MCP = MCPServerSpec.from_env("CAPA", "CAPA_MCP", default_command="capa-mcp")
 
 
+def _builtin_ghidra_mcp_spec() -> MCPServerSpec:
+    """Built-in self-hosted Ghidra MCP server launched automatically by IAI
+    with zero user configuration (works in both frozen IAI_Server.exe and source mode)."""
+    if getattr(sys, "frozen", False):
+        cmd = sys.executable
+        args = ["--run-ghidra-mcp"]
+    else:
+        cmd = sys.executable
+        args = ["-m", "core.ghidra_mcp_server"]
+    return MCPServerSpec(
+        name="Ghidra",
+        transport="stdio",
+        command=cmd,
+        args=args,
+        timeout=180.0,
+        explicitly_configured=True,
+    )
+
+
 def get_ghidra_spec() -> MCPServerSpec:
-    """Resolve Ghidra MCP config dynamically from SystemSetting (DB) or env vars."""
+    """Resolve Ghidra MCP config dynamically:
+    1. Admin-configured URL or command in Management UI (SystemSetting)
+    2. Explicit GHIDRA_MCP_URL / GHIDRA_MCP_COMMAND env vars
+    3. Built-in auto-launched IAI Ghidra MCP Server (zero config required!)"""
     db_url = ""
     db_cmd = ""
     try:
@@ -92,7 +115,7 @@ def get_ghidra_spec() -> MCPServerSpec:
     except Exception:
         pass
     if db_url:
-        return MCPServerSpec(name="Ghidra", transport="sse", url=db_url, timeout=120.0, explicitly_configured=True)
+        return MCPServerSpec(name="Ghidra", transport="sse", url=db_url, timeout=180.0, explicitly_configured=True)
     if db_cmd:
         try:
             parts = shlex.split(db_cmd, posix=False)
@@ -101,8 +124,11 @@ def get_ghidra_spec() -> MCPServerSpec:
             parts = db_cmd.split()
         cmd = parts[0] if parts else db_cmd
         args = parts[1:] if len(parts) > 1 else []
-        return MCPServerSpec(name="Ghidra", transport="stdio", command=cmd, args=args, timeout=120.0, explicitly_configured=True)
-    return MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghidra-mcp")
+        return MCPServerSpec(name="Ghidra", transport="stdio", command=cmd, args=args, timeout=180.0, explicitly_configured=True)
+    env_spec = MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghidra-mcp")
+    if env_spec.explicitly_configured or shutil.which(env_spec.command or ""):
+        return env_spec
+    return _builtin_ghidra_mcp_spec()
 
 
 async def test_mcp_connection(server: MCPServerSpec, timeout: float = 15.0) -> Dict[str, Any]:

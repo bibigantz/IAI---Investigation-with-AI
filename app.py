@@ -12,6 +12,11 @@ if len(sys.argv) > 1 and sys.argv[1] == "--run-collector":
     _collector_main(sys.argv[2:])
     sys.exit(0)
 
+if len(sys.argv) > 1 and sys.argv[1] == "--run-ghidra-mcp":
+    from core.ghidra_mcp_server import main as _ghidra_mcp_main
+    _ghidra_mcp_main()
+    sys.exit(0)
+
 import time
 from datetime import timedelta
 from flask import Flask, jsonify, request

@@ -1841,18 +1841,24 @@ def register_management_routes(app):
     def get_ghidra_config():
         from db.models import SystemSetting
         from agents.file_analysis import mcp_client
+        from core.ghidra_mcp_server import find_ghidra_headless
         with get_session() as session:
             ru = session.get(SystemSetting, "ghidra_mcp_url")
             rc = session.get(SystemSetting, "ghidra_mcp_command")
             db_url = (ru.value or "").strip() if ru else ""
             db_cmd = (rc.value or "").strip() if rc else ""
         spec = mcp_client.get_ghidra_spec()
+        is_custom = bool(db_url or db_cmd or os.getenv("GHIDRA_MCP_URL") or os.getenv("GHIDRA_MCP_COMMAND"))
+        headless = find_ghidra_headless()
         return jsonify({
             "success": True,
             "ghidra_mcp_url": db_url,
             "ghidra_mcp_command": db_cmd,
             "configured": mcp_client.is_configured(spec),
-            "active_transport": spec.transport if mcp_client.is_configured(spec) else "builtin_pe_re",
+            "mode": "custom_external" if is_custom else "auto_builtin_mcp",
+            "ghidra_headless_detected": headless is not None,
+            "ghidra_headless_path": str(headless) if headless else None,
+            "active_transport": spec.transport,
         })
 
     @app.route("/api/management/ghidra-config", methods=["POST"])
