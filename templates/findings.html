@@ -29,6 +29,47 @@
     </div>
 </div>
 
+<!-- SMART FINDINGS SEARCH BAR -->
+<div class="smart-search-wrap" id="findings-smart-search-wrap">
+    <div class="smart-search-box">
+        <svg class="icon smart-search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="findings-smart-search" class="smart-search-input"
+               placeholder="Smart search: powershell, sev:critical, agent:evtx, mitre:T1059, ext:exe, conf>=80, -svchost, &quot;exact phrase&quot;... (press /)"
+               autocomplete="off" spellcheck="false"
+               oninput="onFindingsSmartSearchInput(this.value)">
+        <span class="smart-search-count" id="findings-search-count" style="display:none;"></span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-smart-search" style="display:none;" onclick="clearFindingsSmartSearch()" title="Clear search (Esc)">✕</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-smart-search-help" onclick="toggleSmartSearchHelp()" title="Smart search syntax guide">?</button>
+    </div>
+
+    <div class="smart-search-quick-row">
+        <span class="smart-quick-label">Quick hunts:</span>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('sev:critical,high')">Critical &amp; High</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('has:file')">Suspicious Files</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('persistence')">Persistence</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('injection')">Memory / Injection</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('powershell OR ext:ps1 OR ext:bat OR ext:vbs')">Scripts &amp; PowerShell</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('c2')">C2 / Network</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('conf>=80')">Confidence &ge; 80%</button>
+        <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('has:mitre')">Has MITRE</button>
+    </div>
+
+    <div class="smart-search-help" id="smart-search-help" style="display:none;">
+        <div><strong>Smart Search Features (100% Instant &amp; Offline):</strong></div>
+        <div class="smart-help-grid">
+            <div><code>sev:critical,high</code> &mdash; Filter by severity</div>
+            <div><code>agent:evtx</code> / <code>agent:yara</code> &mdash; Filter by agent</div>
+            <div><code>mitre:T1059</code> &mdash; MITRE ATT&amp;CK ID</div>
+            <div><code>ext:exe</code> / <code>file:beacon</code> &mdash; File extension or path</div>
+            <div><code>conf>=80</code> / <code>conf&lt;50</code> &mdash; Confidence threshold</div>
+            <div><code>has:file</code> / <code>has:mitre</code> / <code>has:tag</code> &mdash; Presence checks</div>
+            <div><code>-svchost</code> / <code>-sev:low</code> &mdash; Exclude terms or fields</div>
+            <div><code>&quot;encoded command&quot; OR mimikatz</code> &mdash; Exact phrases &amp; OR</div>
+        </div>
+        <div class="form-hint" style="margin-top:0.35rem;">Also includes <strong>typo-tolerant fuzzy matching</strong> (e.g. <code>powrshell</code> &rarr; <code>powershell</code>) and <strong>DFIR synonyms</strong> (<code>persistence</code>, <code>injection</code>, <code>c2</code>, <code>lateral</code>, <code>creds</code>, <code>ransomware</code>, <code>macro</code>).</div>
+    </div>
+</div>
+
 <div class="filter-bar" id="findings-filter-bar">
     <button class="filter-chip active" data-severity="ALL" onclick="setFindingsSeverityFilter('ALL')">
         All <span class="count" id="chip-count-ALL">0</span>

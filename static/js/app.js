@@ -2178,6 +2178,306 @@ function toggleFindingsShowExcluded() {
     fetchFindings();
 }
 
+let findingsSmartQuery = "";
+
+const _SMART_DFIR_SYNONYMS = {
+    persistence: ["run key", "winlogon", "scheduled task", "service", "autorun", "startup", "t1547", "t1053", "t1543", "registry"],
+    persist: ["run key", "winlogon", "scheduled task", "service", "autorun", "startup", "t1547", "t1053"],
+    injection: ["malfind", "rwx", "page_execute_readwrite", "hollow", "vad", "shellcode", "t1055", "injected"],
+    inject: ["malfind", "rwx", "page_execute_readwrite", "hollow", "vad", "t1055"],
+    c2: ["beacon", "netscan", "callback", "outbound", "socket", "command and control", "t1071", "reverse shell"],
+    beacon: ["c2", "netscan", "callback", "outbound", "t1071"],
+    lateral: ["psexec", "wmi", "winrm", "rdp", "smb", "pass the hash", "t1021", "remote"],
+    creds: ["lsass", "mimikatz", "sam", "ntds", "credential", "password", "dump", "t1003"],
+    credential: ["lsass", "mimikatz", "sam", "ntds", "password", "t1003"],
+    ransomware: ["vssadmin", "shadow", "encrypt", "wipe", "ransom", "t1486", "t1490"],
+    macro: ["vba", "oletools", "docm", "xlsm", "office", "autoopen"],
+    powershell: ["ps1", "encodedcommand", "-enc", "iex", "invoke-expression", "t1059.001"],
+    privesc: ["sudo", "root", "uac", "system", "token", "privilege", "escalation", "t1548", "t1068"],
+    bruteforce: ["failed password", "invalid user", "4625", "ssh", "logon failure", "t1110"],
+};
+
+function _boundedEditDistance(a, b, maxDist) {
+    if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+    let prev = new Array(b.length + 1);
+    let curr = new Array(b.length + 1);
+    for (let j = 0; j <= b.length; j++) prev[j] = j;
+    for (let i = 1; i <= a.length; i++) {
+        curr[0] = i;
+        let rowMin = i;
+        const ai = a.charCodeAt(i - 1);
+        for (let j = 1; j <= b.length; j++) {
+            const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
+            let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+            if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === b.charCodeAt(j - 1)) {
+                val = Math.min(val, prev[j - 2] + 1);
+            }
+            curr[j] = val;
+            if (val < rowMin) rowMin = val;
+        }
+        if (rowMin > maxDist) return maxDist + 1;
+        const tmp = prev; prev = curr; curr = tmp;
+    }
+    return prev[b.length];
+}
+
+function _fuzzyWordMatch(haystackLower, term) {
+    if (!term) return false;
+    if (haystackLower.includes(term)) return true;
+    if (term.length < 4) return false;
+    const maxDist = term.length >= 7 ? 2 : 1;
+    const words = haystackLower.split(/[^a-z0-9_.\-]+/);
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (!w || Math.abs(w.length - term.length) > maxDist) continue;
+        if (_boundedEditDistance(term, w, maxDist) <= maxDist) return true;
+    }
+    return false;
+}
+
+function _tokenizeSmartQuery(raw) {
+    const tokens = [];
+    const re = /(-?[a-zA-Z]+(?::|>=|<=|>|<)"[^"]*"|-?[a-zA-Z]+(?::|>=|<=|>|<)\S+|-"[^"]*"|"[^"]*"|\S+)/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+        tokens.push(m[1]);
+    }
+    return tokens;
+}
+
+function _parseSmartFindingQuery(raw) {
+    const tokens = _tokenizeSmartQuery((raw || "").trim());
+    // Split into OR-branches (each branch is an AND list of clauses)
+    const branches = [[]];
+    for (const tok of tokens) {
+        if (tok.toUpperCase() === "OR") {
+            if (branches[branches.length - 1].length > 0) branches.push([]);
+            continue;
+        }
+        let neg = false;
+        let t = tok;
+        if (t.startsWith("-") && t.length > 1) {
+            neg = true;
+            t = t.slice(1);
+        }
+        const cmpMatch = t.match(/^([a-zA-Z]+)(>=|<=|>|<|:)(.+)$/);
+        if (cmpMatch) {
+            const field = cmpMatch[1].toLowerCase();
+            const op = cmpMatch[2];
+            let val = cmpMatch[3];
+            if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) val = val.slice(1, -1);
+            branches[branches.length - 1].push({ type: "field", field, op, val: val.toLowerCase(), neg });
+        } else {
+            const exact = t.startsWith('"') && t.endsWith('"') && t.length >= 2;
+            const val = (exact ? t.slice(1, -1) : t).toLowerCase();
+            if (val) branches[branches.length - 1].push({ type: "text", val, exact, neg });
+        }
+    }
+    return branches.filter(b => b.length > 0);
+}
+
+function _scoreFindingClause(f, clause) {
+    if (clause.type === "field") {
+        const { field, op, val } = clause;
+        const vals = val.split(",").map(v => v.trim()).filter(Boolean);
+        let ok = false;
+        if (field === "sev" || field === "severity") {
+            const sev = (f.severity || "").toLowerCase();
+            ok = vals.some(v => sev === v || sev.startsWith(v));
+        } else if (field === "agent") {
+            const ag = `${f.agent_label || ""} ${f.agent_id || ""}`.toLowerCase();
+            ok = vals.some(v => ag.includes(v));
+        } else if (field === "mitre") {
+            const ms = (f.mitre_techniques || []).map(x => x.toLowerCase());
+            ok = vals.some(v => ms.some(m => m.includes(v)));
+        } else if (field === "tag" || field === "tags") {
+            const ts = (f.tags || []).map(x => x.toLowerCase());
+            ok = vals.some(v => ts.some(t => t.includes(v)));
+        } else if (field === "status") {
+            const st = (f.status || "new").toLowerCase();
+            ok = vals.some(v => st === v || st.includes(v));
+        } else if (field === "path" || field === "file") {
+            const fp = (f.filepath || "").toLowerCase();
+            ok = vals.some(v => fp.includes(v));
+        } else if (field === "ext") {
+            const fp = (f.filepath || "").toLowerCase();
+            ok = vals.some(v => {
+                const dot = v.startsWith(".") ? v : `.${v}`;
+                return fp.endsWith(dot) || fp.includes(`${dot} `) || fp.includes(`${dot}"`);
+            });
+        } else if (field === "assigned" || field === "assignee") {
+            const asg = (f.assigned_to || "").toLowerCase();
+            ok = vals.some(v => (v === "none" ? !asg : asg.includes(v)));
+        } else if (field === "conf" || field === "confidence") {
+            const num = parseFloat(val);
+            const c = confidenceOf(f);
+            if (!isNaN(num)) {
+                if (op === ">=") ok = c >= num;
+                else if (op === "<=") ok = c <= num;
+                else if (op === ">") ok = c > num;
+                else if (op === "<") ok = c < num;
+                else ok = Math.round(c) === Math.round(num);
+            }
+        } else if (field === "has") {
+            ok = vals.some(v => {
+                if (v === "file") return !!(f.file_analysis_prompt && f.file_analysis_prompt.eligible);
+                if (v === "mitre") return (f.mitre_techniques || []).length > 0;
+                if (v === "tag" || v === "tags") return (f.tags || []).length > 0;
+                if (v === "lock") return !!f.locked_by;
+                return false;
+            });
+        } else {
+            // Unknown field prefix: treat as plain text search
+            const hay = `${f.anomaly_type || ""} ${f.filepath || ""} ${f.justification || ""}`.toLowerCase();
+            ok = hay.includes(`${field}:${val}`);
+        }
+        if (clause.neg) return ok ? -1 : 1;
+        return ok ? 10 : -1;
+    }
+
+    // Plain / fuzzy / synonym text clause
+    const title = (f.anomaly_type || "").toLowerCase();
+    const path = (f.filepath || "").toLowerCase();
+    const agent = `${f.agent_label || ""} ${f.agent_id || ""}`.toLowerCase();
+    const tags = (f.tags || []).join(" ").toLowerCase();
+    const mitre = (f.mitre_techniques || []).join(" ").toLowerCase();
+    const just = `${f.justification || ""} ${f.recommended_action || ""}`.toLowerCase();
+    const fullHay = `${title} ${path} ${agent} ${tags} ${mitre} ${just}`;
+
+    let score = -1;
+    const term = clause.val;
+    if (title.includes(term)) score = 15;
+    else if (path.includes(term)) score = 14;
+    else if (mitre.includes(term) || tags.includes(term)) score = 12;
+    else if (agent.includes(term)) score = 10;
+    else if (just.includes(term)) score = 8;
+    else if (!clause.exact) {
+        // Check DFIR synonyms
+        const syns = _SMART_DFIR_SYNONYMS[term];
+        if (syns && syns.some(s => fullHay.includes(s))) {
+            score = 6;
+        } else if (_fuzzyWordMatch(fullHay, term)) {
+            score = 4;
+        }
+    }
+
+    if (clause.neg) return score > 0 ? -1 : 1;
+    return score;
+}
+
+function evaluateSmartFindingSearch(findings, rawQuery) {
+    const branches = _parseSmartFindingQuery(rawQuery);
+    if (branches.length === 0) return { results: findings, highlightTerms: [] };
+
+    const hlTerms = [];
+    branches.forEach(b => b.forEach(c => {
+        if (!c.neg && c.type === "text" && c.val.length >= 2) hlTerms.push(c.val);
+        if (!c.neg && c.type === "field" && ["path", "file", "agent", "mitre", "tag", "ext"].includes(c.field) && c.val.length >= 2) {
+            c.val.split(",").forEach(v => { if (v.trim().length >= 2) hlTerms.push(v.trim()); });
+        }
+    }));
+
+    const scored = [];
+    for (const f of findings) {
+        let bestScore = -1;
+        for (const branch of branches) {
+            let branchScore = 0;
+            let allOk = true;
+            for (const clause of branch) {
+                const s = _scoreFindingClause(f, clause);
+                if (s < 0) { allOk = false; break; }
+                branchScore += s;
+            }
+            if (allOk && branchScore > bestScore) bestScore = branchScore;
+        }
+        if (bestScore >= 0) scored.push({ f, score: bestScore });
+    }
+
+    const sevRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+    scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (sevRank[(b.f.severity || "").toUpperCase()] || 0) - (sevRank[(a.f.severity || "").toUpperCase()] || 0);
+    });
+    return { results: scored.map(x => x.f), highlightTerms: [...new Set(hlTerms)] };
+}
+
+function _appendHighlightedText(el, text, terms) {
+    const str = String(text || "");
+    if (!terms || terms.length === 0) {
+        el.textContent = str;
+        return;
+    }
+    const escaped = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).filter(Boolean);
+    if (!escaped.length) { el.textContent = str; return; }
+    const re = new RegExp(`(${escaped.join("|")})`, "gi");
+    const parts = str.split(re);
+    parts.forEach((part, idx) => {
+        if (!part) return;
+        if (idx % 2 === 1) {
+            const mark = document.createElement("mark");
+            mark.className = "smart-hl";
+            mark.textContent = part;
+            el.appendChild(mark);
+        } else {
+            el.appendChild(document.createTextNode(part));
+        }
+    });
+}
+
+let _smartSearchHighlightTerms = [];
+
+function onFindingsSmartSearchInput(val) {
+    findingsSmartQuery = val || "";
+    const clearBtn = document.getElementById("btn-clear-smart-search");
+    if (clearBtn) clearBtn.style.display = findingsSmartQuery.trim() ? "inline-flex" : "none";
+    renderFindingsList(true);
+}
+
+function clearFindingsSmartSearch() {
+    findingsSmartQuery = "";
+    const input = document.getElementById("findings-smart-search");
+    if (input) input.value = "";
+    const clearBtn = document.getElementById("btn-clear-smart-search");
+    if (clearBtn) clearBtn.style.display = "none";
+    renderFindingsList(true);
+}
+
+function applySmartQuickQuery(q) {
+    const input = document.getElementById("findings-smart-search");
+    if (findingsSmartQuery.trim() === q.trim()) {
+        clearFindingsSmartSearch();
+        return;
+    }
+    findingsSmartQuery = q;
+    if (input) {
+        input.value = q;
+        input.focus();
+    }
+    onFindingsSmartSearchInput(q);
+}
+
+function toggleSmartSearchHelp() {
+    const el = document.getElementById("smart-search-help");
+    if (el) el.style.display = el.style.display === "none" ? "block" : "none";
+}
+
+// Press '/' on Findings page to jump straight into Smart Search
+document.addEventListener("keydown", (e) => {
+    const input = document.getElementById("findings-smart-search");
+    if (!input) return;
+    if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement?.tagName || "").toUpperCase())) {
+        e.preventDefault();
+        input.focus();
+        input.select();
+    } else if (e.key === "Escape" && document.activeElement === input) {
+        if (input.value) {
+            clearFindingsSmartSearch();
+        } else {
+            input.blur();
+        }
+    }
+});
+
 function getFilteredFindings() {
     let findings = currentState.findings || [];
     if (findingsSeverityFilter !== "ALL") {
@@ -2192,6 +2492,28 @@ function getFilteredFindings() {
     if (!findingsShowFalsePositives) {
         findings = findings.filter(f => f.status !== "false_positive");
     }
+    const baseCount = findings.length;
+    if (findingsSmartQuery && findingsSmartQuery.trim()) {
+        const res = evaluateSmartFindingSearch(findings, findingsSmartQuery);
+        _smartSearchHighlightTerms = res.highlightTerms;
+        findings = res.results;
+    } else {
+        _smartSearchHighlightTerms = [];
+    }
+    const countEl = document.getElementById("findings-search-count");
+    if (countEl) {
+        if (findingsSmartQuery && findingsSmartQuery.trim()) {
+            countEl.textContent = `${findings.length} of ${baseCount}`;
+            countEl.style.display = "inline-block";
+        } else {
+            countEl.style.display = "none";
+        }
+    }
+    document.querySelectorAll(".smart-quick-chip").forEach(btn => {
+        const onclickStr = btn.getAttribute("onclick") || "";
+        const m = onclickStr.match(/applySmartQuickQuery\('([^']+)'\)/);
+        btn.classList.toggle("active", !!(m && m[1] === findingsSmartQuery.trim()));
+    });
     return findings;
 }
 
@@ -2284,7 +2606,7 @@ function buildFindingCard(f, extra, rowIndex) {
 
     const title = document.createElement("div");
     title.className = "finding-title";
-    title.textContent = f.anomaly_type || "Anomaly";
+    _appendHighlightedText(title, f.anomaly_type || "Anomaly", _smartSearchHighlightTerms);
     head.appendChild(title);
 
     const badgeGroup = document.createElement("div");
@@ -2347,7 +2669,7 @@ function buildFindingCard(f, extra, rowIndex) {
     if (f.filepath) {
         const pathSpan = document.createElement("span");
         pathSpan.className = "path";
-        pathSpan.textContent = f.filepath;
+        _appendHighlightedText(pathSpan, f.filepath, _smartSearchHighlightTerms);
         meta.appendChild(pathSpan);
     }
     const confSpan = document.createElement("span");
