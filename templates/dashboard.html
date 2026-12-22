@@ -373,34 +373,37 @@
             <div class="terminal-box" id="terminal-stream"></div>
         </div>
 
-        <!-- LIVE AI INVESTIGATION LOG COPILOT -->
+        <!-- LIVE AI INVESTIGATION ALL-COPILOT -->
         <div class="panel log-copilot-panel" id="log-copilot-panel">
             <div class="panel-header" style="margin-bottom: var(--sp-2);">
                 <div>
                     <div class="panel-title" style="color: var(--brand);">
                         <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                        AI Log Copilot
+                        AI Copilot
                     </div>
-                    <div class="form-hint" id="log-copilot-context-pill" style="margin-top:0.15rem;">Live access to project, logs &amp; findings</div>
+                    <div class="form-hint" id="log-copilot-context-pill" style="margin-top:0.15rem;">Knows the full guide, management console, live logs &amp; findings</div>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="clearLogCopilot()" title="Clear chat history">Clear</button>
+                <div class="flex gap-2">
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="clearLogCopilot()" title="Clear chat history">Clear</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-minimize-log-copilot" onclick="minimizeLogCopilot()" title="Minimize AI Copilot">&minus; Minimize</button>
+                </div>
             </div>
 
             <div class="log-copilot-messages" id="log-copilot-messages" aria-live="polite">
                 <div class="log-copilot-welcome" id="log-copilot-welcome">
-                    <div style="font-weight:600; color: var(--text-primary); margin-bottom:0.35rem;">Ask anything about the live logs or IAI</div>
-                    <div class="form-hint" style="margin-bottom:0.75rem;">I can read every line of the live log stream, explain errors/warnings, summarize agent progress, and answer questions about IAI features.</div>
+                    <div style="font-weight:600; color: var(--text-primary); margin-bottom:0.35rem;">Your All-in-One IAI Investigation Copilot</div>
+                    <div class="form-hint" style="margin-bottom:0.75rem;">Ask me about the live logs, any specific finding, how to use any Management page, Collector modes, Volatility 3 symbols, or Smart Search.</div>
                     <div class="log-copilot-chips">
                         <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Summarize what is happening in the investigation right now.')">Summarize current status</button>
                         <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Explain any errors or warnings in the live logs and how to fix them.')">Explain errors &amp; warnings</button>
-                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('What are the top suspicious findings so far?')">Top suspicious findings</button>
-                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Which agents were skipped or failed, and why?')">Skipped / failed agents</button>
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('What are the top suspicious findings and what should I do next?')">Top findings &amp; next steps</button>
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('How do I fix a missing Volatility 3 symbol or configure an offline LLM in Management?')">How-to &amp; Management help</button>
                     </div>
                 </div>
             </div>
 
             <div class="log-copilot-input-row">
-                <textarea id="log-copilot-input" class="form-textarea log-copilot-input" rows="2" placeholder="Ask about the live logs, an error, an agent, or a finding... (Enter to send)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendLogCopilotMessage(); }"></textarea>
+                <textarea id="log-copilot-input" class="form-textarea log-copilot-input" rows="2" placeholder="Ask about logs, a specific finding, Management settings, or the SOP... (Enter to send)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendLogCopilotMessage(); }"></textarea>
                 <button type="button" class="btn btn-primary" id="btn-send-log-copilot" onclick="sendLogCopilotMessage()">Send</button>
             </div>
         </div>

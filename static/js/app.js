@@ -6365,11 +6365,45 @@ async function submitFindingFileAnalysisDecision(findingId, decision) {
 let logCopilotHistory = [];
 let logCopilotBusy = false;
 
+function _syncLogCopilotToggleBtn() {
+    const grid = document.getElementById("log-copilot-grid");
+    const btn = document.getElementById("btn-toggle-log-copilot");
+    if (!grid || !btn) return;
+    const collapsed = grid.classList.contains("copilot-collapsed");
+    btn.title = collapsed ? "Expand AI Copilot" : "Minimize AI Copilot";
+    btn.classList.toggle("btn-primary", collapsed);
+    btn.classList.toggle("btn-outline", !collapsed);
+}
+
 function toggleLogCopilot() {
     const grid = document.getElementById("log-copilot-grid");
     if (!grid) return;
     grid.classList.toggle("copilot-collapsed");
+    try {
+        localStorage.setItem("iai_log_copilot_minimized", grid.classList.contains("copilot-collapsed") ? "1" : "0");
+    } catch (e) {}
+    _syncLogCopilotToggleBtn();
 }
+
+function minimizeLogCopilot() {
+    const grid = document.getElementById("log-copilot-grid");
+    if (!grid) return;
+    grid.classList.add("copilot-collapsed");
+    try { localStorage.setItem("iai_log_copilot_minimized", "1"); } catch (e) {}
+    _syncLogCopilotToggleBtn();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    const grid = document.getElementById("log-copilot-grid");
+    if (grid) {
+        try {
+            if (localStorage.getItem("iai_log_copilot_minimized") === "1") {
+                grid.classList.add("copilot-collapsed");
+            }
+        } catch (e) {}
+        _syncLogCopilotToggleBtn();
+    }
+});
 
 function clearLogCopilot() {
     logCopilotHistory = [];

@@ -1391,33 +1391,68 @@ def register_routes(app):
     # LIVE INVESTIGATION LOG STREAM — AI COPILOT CHAT
     # ==========================================================================
 
-    _COPILOT_PROJECT_KNOWLEDGE = """You are the built-in AI Investigation Copilot for **IAI (Investigate with AI) v2.0.0-offline**, an air-gapped Multi-Agent DFIR platform.
-You know the entire IAI project architecture and have live read access to the current investigation's logs, agent topology states, findings, and case context:
+    _COPILOT_GUIDE_CACHE = {"text": None}
 
-IAI Platform Architecture (38 Swarm Agents across 4 branches):
-1. **Adaptive Intake & Generic Branch (Stage 0 + Stage 4):**
-   - `Generic_Evidence_Router_Agent`: Automatically inspects any non-standard uploaded folder/files, uses AI to route known artifacts to specialized agents (`Prefetch/raw`, `EVTX/raw`, `Registry/raw`, `Amcache/raw`, `MFT/raw`, `MemoryDumps/raw`, `ProgramDataList/raw`), and hands unknown evidence to `Generic_Cyber_Expert_Agent`.
-   - `Generic_Cyber_Expert_Agent`: Principal DFIR investigator for unknown/unstructured folders (Linux logs, firewall/proxy/web server logs, SIEM CSV/JSON, cloud audit trails).
-2. **Memory Analysis Father (`Memory_Analysis_Father_Agent` — Volatility 3 `--offline`):**
-   - `MalFind_Injected_Code_Analyzer` (RWX / injected PE VAD dumps), `Process_Tree_Mapper` (`PsTree`), `Network_Socket_Correlator` (`NetScan`).
-   - If Volatility 3 fails with `symbol_table_name` / `Unsatisfied requirement`, IAI auto-detects the missing PDB + GUID + Age and displays a 1-click Microsoft Symbol Server URL; the admin drags the `.pdb` (auto-converted offline to `.json.xz`), `.json.xz`, or `windows.zip` into **System Management -> Volatility 3 Symbols** (`/management/symbols`).
-3. **Windows Forensics Father (`Windows_Forensics_Father_Agent`):**
-   - Execution Artifacts (`PECmd` Prefetch, Amcache, Shimcache), EVTX/Sysmon Correlator (with 120 auto-loaded offline SigmaHQ rules + custom Sigma), Registry Persistence Miner (`SYSTEM`/`SOFTWARE`/`SAM`/`NTUSER.DAT`), Timeline / `$MFT` Anomaly Analyzer, Common Malware Paths (Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services, Drivers).
-4. **File & Malware Analysis Father (`File_Analysis_Father_Agent`):**
-   - `File_Intake_Classifier` (Stage 0 magic bytes + safe ZIP/ISO extraction), `Binary_Analysis_SubMaster` (PE/ELF Static Triage, `capa.exe`, `floss.exe`, Reverse Engineering), `Document_Script_SubMaster` (Office macros via `oletools`, PDF JS, Script deobfuscation, LNK/Container), `YARA_Signature_Scanner` (bundled 7.8 MB YARA-Forge Core + custom YARA), and `File_Verdict_Correlator`.
-   - Clicking **Add File** in Launch & Telemetry automatically stages the file and runs `File_Analysis_Father_Agent`.
-   - Suspicious file findings in `/findings` show an inline **Yes / No** prompt to send the file to File & Malware Analysis.
+    def _load_sop_guide_sections() -> str:
+        """Load and cache plain-text chapters of the built-in SOP / User Guide
+        so the All-Copilot literally knows the entire manual by heart."""
+        if _COPILOT_GUIDE_CACHE["text"] is not None:
+            return _COPILOT_GUIDE_CACHE["text"]
+        bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sop_candidates = [
+            os.path.join(bundle_root, "templates", "sop.html"),
+            os.path.join(repo_root, "templates", "sop.html"),
+        ]
+        raw_text = ""
+        for p in sop_candidates:
+            if os.path.isfile(p):
+                try:
+                    html = open(p, "r", encoding="utf-8", errors="replace").read()
+                    # Strip style/svg blocks and HTML tags cleanly
+                    html = re.sub(r"<style[\s\S]*?</style>", " ", html, flags=re.I)
+                    html = re.sub(r"<svg[\s\S]*?</svg>", " ", html, flags=re.I)
+                    html = re.sub(r"\{%[\s\S]*?%\}|\{\{[\s\S]*?\}\}", " ", html)
+                    txt = re.sub(r"<[^>]+>", " ", html)
+                    txt = re.sub(r"[ \t]+", " ", txt)
+                    txt = re.sub(r"\n\s*\n+", "\n", txt).strip()
+                    raw_text = txt[:7500]
+                    break
+                except OSError:
+                    pass
+        _COPILOT_GUIDE_CACHE["text"] = raw_text
+        return raw_text
 
-Key Operational Features:
-- **Execution Modes:** `SUPERVISED` (agents pause at `YELLOW` for HITL Approve/Revise in `/agents`) vs `AUTOMATIC`.
-- **3-Mode `IAI_Collector.exe`:** `[1] Machine Only`, `[2] Machine + Memory` (Order of Volatility live RAM via `winpmem`/`DumpIt`/`MagnetRAMCapture`), `[3] Memory Only` (auto-narrows scope to `MEMORY`).
-- **System Management (`/management`):** Server Status & **Upload & Archive Limits** (`0 = Unlimited`), Live Logs, User Approvals, Exclusions, YARA & Sigma Rules, IOC Feeds, Baselines, **Volatility 3 Symbols**, **LLM Provider Configuration** (Custom URL + API key + Fetch Models + self-signed HTTPS), Retention.
+    _COPILOT_PROJECT_KNOWLEDGE = r"""You are the **All-in-One AI Copilot** for **IAI (Investigate with AI) v2.0.0-offline**, an air-gapped Multi-Agent DFIR platform.
+You know the ENTIRE IAI User Guide / SOP, every Management page, every CLI flag, every keyboard shortcut, and you have LIVE read access to the current investigation's logs, agent states, full finding details, IOCs, and server settings.
+
+Complete IAI Platform Reference:
+- **Launch Hub (`/`):** Two tabs: *Remote Host ZIP* (upload `IAI_Collector.exe` `.zip`, live Upload% -> Extraction progress bar, Unlimited files/GB by default, auto-detects Memory-Only ZIPs & routes root `.raw`/`.dmp`/`.vmem`) and *Local Drive, Folder & Files* (drive picker, folder Browse + Clear, collapsible Evidence Attachments including `infected` password ZIPs). Sidebar: *Existing Staging Sessions* to resume any saved case.
+- **3-Mode `IAI_Collector.exe`:** Run as Local Administrator on target Windows host (ideally from external USB with `RAM + 3 GB` free): `[1] Machine Only` (`--mode machine`), `[2] Machine + Memory` (`--mode full`, captures live RAM FIRST per Order of Volatility via `winpmem_mini_x64_rc2.exe` / `DumpIt.exe` / `MagnetRAMCapture.exe` / `RamCapture64.exe` placed next to `.exe` or in `tools\`), `[3] Memory Only` (`--mode memory`), plus `--no-memory`, `--no-zip`, `--drive`, `--scope`, `--no-pause`. Uses ZIP64 + `ZIP_STORED` for RAM dumps >= 256 MB.
+- **38 Swarm Agents across 4 branches:**
+  1. *Adaptive Intake & Generic:* `Generic_Evidence_Router_Agent` (Stage 0 AI router for non-standard folders) + `Generic_Cyber_Expert_Agent` (Principal DFIR investigator for unknown folders like Linux/firewall/web/cloud logs).
+  2. *Memory Analysis (`Memory_Analysis_Father_Agent` — Volatility 3 `--offline`):* Malfind (RWX/injected PE), PsTree, NetScan. Missing offline symbols -> auto-extracted PDB+GUID+Age + 1-click Microsoft URL -> drag `.pdb` (auto-converted offline to `.json.xz`), `.json.xz`, or `windows.zip` into `/management/symbols`.
+  3. *Windows Forensics (`Windows_Forensics_Father_Agent`):* Prefetch (`PECmd`), Amcache, Shimcache, EVTX/Sysmon + 120 auto-loaded offline SigmaHQ rules, Registry Persistence, Timeline/`$MFT`, Common Malware Paths (Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services, Drivers).
+  4. *File & Malware Analysis (`File_Analysis_Father_Agent`):* File Intake, PE/ELF Static Triage, CAPA (`capa.exe`), Built-in Offline PE Reverse Engineering (RWX sections, TLS callbacks, exports, API clusters) + FLOSS (`floss.exe`) + XOR/Base64 + optional Ghidra MCP, Office/PDF/Script/LNK, YARA (7.8 MB YARA-Forge Core + custom YARA), File Verdict Correlator. Clicking **Add File** in Launch & Telemetry automatically runs `File_Analysis_Father_Agent`.
+- **Findings (`/findings`):** Smart Search bar (press `/` to focus, `Esc` to clear) supporting `sev:`, `agent:`, `mitre:`, `tag:`, `status:`, `path:`/`file:`, `ext:`, `conf>=`, `assigned:`, `has:file|mitre|tag|lock`, `-negation`, `OR`, `"exact phrase"`, typo-tolerant fuzzy search, and DFIR synonyms (`persistence`, `injection`, `c2`, `lateral`, `creds`, `ransomware`, `macro`, `privesc`, `bruteforce`). Inline **Yes / No** prompt on suspicious file findings to send to File & Malware Analysis. Detail Drawer: Confidence, Tags, MITRE ATT&CK, Assignee, Deep Analyze, Lock/Unlock, Comments, Audit Log, Save as IOC, Export (Markdown w/ PII Redaction, CSV, JSON). Keyboard triage: `j`/`k` move, `x` select, `a` acknowledge, `d` dismiss.
+- **IOCs (`/iocs`):** TLP tagging (`white`/`green`/`amber`/`red`), export to STIX 2.1, MISP JSON, CSV, JSON.
+- **System Management (`/management`, Admin only — 10 tabs):**
+  1. `/management/overview` (Server Status, Maintenance Mode, Force Reset Pipeline, Download DB Backup, Clear Temp Uploads, **Upload & Archive Limits** `0=Unlimited`, Download Collector)
+  2. `/management/logs` (Live Logs Viewer with level/source/search filter & `.log` download)
+  3. `/management/access` (Single-Admin policy, Pending Registration Approvals, Revoke/Reset Password/Delete, Global Audit Log)
+  4. `/management/exclusions` (Hash/Path/IP/CIDR/Regex/Glob exclusion rules)
+  5. `/management/yara-sigma` (On-disk YARA packs, custom DB YARA, Sigma YAML rules + live tester)
+  6. `/management/iocs` (Threat-Intel feed uploads & bundled abuse.ch pack)
+  7. `/management/baselines` (Golden-Image hash whitelisting)
+  8. `/management/symbols` (**Volatility 3 Offline Symbols** — missing symbol alerts w/ Microsoft URL + drag-and-drop `.pdb`/`.json.xz`/`.zip`)
+  9. `/management/llm` (**LLM Provider Configuration** — Custom preset with Base URL + optional API key + **Fetch Models** auto-discovering `/v1`/`/api`/`/api/v1` + **Allow self-signed / internal HTTPS certificate** + automatic LAN proxy bypass)
+  10. `/management/retention` (Evidence storage tracking & Sweep Preview)
 
 Guidelines:
-- Answer concisely, accurately, and directly based on the LIVE LOGS and CASE CONTEXT provided below.
-- Quote exact timestamps, agent names, filenames, or error messages from the logs when answering questions about what happened.
-- If an error or warning occurred, explain *why* it happened in IAI and give the exact actionable fix (including the exact UI page/button).
-- Reply in the same language the user asks in (English or Hebrew). Never invent log lines or findings not present in the context."""
+- Answer concisely, accurately, and directly using the LIVE DATA and SOP GUIDE below.
+- When asked about a specific finding, quote its exact `finding_id`, `filepath`, `severity`, `justification`, `recommended_action`, and MITRE IDs.
+- When asked how to do something in IAI or on the Management page, give exact step-by-step instructions with the exact tab path and button name.
+- Reply in the same language the user asks in (English or Hebrew). Never fabricate log lines or findings."""
 
     @app.route("/api/investigation/log-chat", methods=["POST"])
     def investigation_log_chat():
@@ -1496,7 +1531,7 @@ Guidelines:
         if len(logs_text) > 18000:
             logs_text = "...(older lines truncated)...\n" + logs_text[-18000:]
 
-        # Top findings summary
+        # Top findings summary + deep detail lookup for findings/agents matching the user's question
         findings_all = bridge.get_all_findings(include_deleted=False, include_excluded=False)
         sev_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
         top_findings = sorted(
@@ -1504,10 +1539,67 @@ Guidelines:
             key=lambda f: sev_order.get(str(f.get("severity") or "").upper(), 4),
         )[:20]
         findings_lines = [
-            f"- [{f.get('severity')}] ({f.get('agent_label') or f.get('agent_id')}) "
+            f"- [{f.get('severity')}] id={f.get('finding_id')} ({f.get('agent_label') or f.get('agent_id')}) "
             f"{f.get('anomaly_type')} | path: {f.get('filepath') or 'n/a'} | status: {f.get('status')}"
             for f in top_findings
         ]
+
+        # Deep finding lookup: if user mentions a finding ID, filename, anomaly, or agent,
+        # pull FULL details (justification, recommended_action, tags, MITRE, comments)
+        matched_finding_details = []
+        if q_tokens and findings_all:
+            for f in findings_all:
+                hay = " ".join(str(x or "") for x in (
+                    f.get("finding_id"), f.get("anomaly_type"), f.get("filepath"),
+                    f.get("agent_id"), f.get("agent_label"), f.get("justification"),
+                    " ".join(f.get("tags") or []), " ".join(f.get("mitre_techniques") or []),
+                )).lower()
+                if any(tok in hay for tok in q_tokens):
+                    matched_finding_details.append({
+                        "finding_id": f.get("finding_id"),
+                        "severity": f.get("severity"),
+                        "agent": f.get("agent_label") or f.get("agent_id"),
+                        "anomaly_type": f.get("anomaly_type"),
+                        "filepath": f.get("filepath"),
+                        "status": f.get("status"),
+                        "confidence": f.get("confidence"),
+                        "tags": f.get("tags") or [],
+                        "mitre_techniques": f.get("mitre_techniques") or [],
+                        "justification": str(f.get("justification") or "")[:600],
+                        "recommended_action": str(f.get("recommended_action") or "")[:400],
+                    })
+                    if len(matched_finding_details) >= 8:
+                        break
+
+        # Deep agent output lookup if user mentions an agent name
+        matched_agent_summaries = []
+        if q_tokens:
+            with bridge._lock:
+                agent_states_copy = dict(bridge.agent_states)
+            for aid, st_rec in agent_states_copy.items():
+                if any(tok in aid.lower() for tok in q_tokens):
+                    ai_a = st_rec.get("ai_analysis") or {}
+                    matched_agent_summaries.append(
+                        f"- {aid}: status={ai_a.get('status', 'n/a')} | summary={str(ai_a.get('summary') or '')[:350]}"
+                    )
+                    if len(matched_agent_summaries) >= 5:
+                        break
+
+        # Live Management & IOC counts (read-only, no secrets)
+        mgmt_summary = {}
+        try:
+            from core.utils import get_upload_limits
+            from db.models import YaraRule, SigmaRule, ExclusionRule
+            with get_session() as session:
+                mgmt_summary = {
+                    "iocs_count": session.query(LocalIOC).count(),
+                    "custom_yara_rules": session.query(YaraRule).count(),
+                    "custom_sigma_rules": session.query(SigmaRule).count(),
+                    "exclusion_rules": session.query(ExclusionRule).count(),
+                    "upload_limits": get_upload_limits(),
+                }
+        except Exception:
+            pass
 
         # Active case context & missing Volatility symbols
         case_ctx = ""
@@ -1527,6 +1619,13 @@ Guidelines:
         except Exception:
             missing_syms = []
 
+        sop_guide_excerpt = _load_sop_guide_sections()
+        deep_sections = ""
+        if matched_finding_details:
+            deep_sections += "\n\n=== MATCHED FINDING FULL DETAILS ===\n" + json.dumps(matched_finding_details, indent=2)
+        if matched_agent_summaries:
+            deep_sections += "\n\n=== MATCHED AGENT SUMMARIES ===\n" + "\n".join(matched_agent_summaries)
+
         live_snapshot = (
             f"=== LIVE INVESTIGATION TELEMETRY ===\n"
             f"Active Investigation: {active_inv or 'None (IDLE)'}\n"
@@ -1537,11 +1636,14 @@ Guidelines:
             f"Errored Agents (RED): {', '.join(state_buckets['RED']) or 'None'}\n"
             f"Completed Agents (BLUE): {len(state_buckets['BLUE'])} | Skipped: {len(state_buckets['SKIPPED'])}\n"
             f"Missing Volatility 3 Symbols: {json.dumps(missing_syms) if missing_syms else 'None'}\n"
+            f"Management State: {json.dumps(mgmt_summary)}\n"
             f"Case Context Brief: {case_ctx or 'None'}\n\n"
             f"=== TOP FINDINGS ({len(findings_all)} total, showing top {len(findings_lines)}) ===\n"
             + ("\n".join(findings_lines) if findings_lines else "(No findings yet.)")
+            + deep_sections
             + f"\n\n=== LIVE INVESTIGATION LOG STREAM ({len(ordered_logs)} of {len(logs_all)} lines) ===\n"
             + logs_text
+            + (f"\n\n=== OFFICIAL IAI SOP / USER GUIDE REFERENCE ===\n{sop_guide_excerpt}" if sop_guide_excerpt else "")
         )
 
         cfg = get_active_llm_config()
