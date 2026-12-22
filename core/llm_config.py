@@ -75,6 +75,20 @@ def parse_llm_json_response(raw_text: Optional[str]) -> Any:
     raise ValueError("LLM response did not contain a valid JSON object")
 
 
+def candidate_openai_base_urls(url: str) -> list:
+    """Return ordered candidate OpenAI-compatible base URLs to probe when
+    auto-discovering an offline server (e.g. user pastes http://10.0.0.5:11434
+    or http://10.0.0.5:3000 without /v1 or /api)."""
+    base = normalize_llm_base_url(url)
+    if not base:
+        return []
+    candidates = [base]
+    lower = base.lower()
+    if not lower.endswith(("/v1", "/api", "/api/v1", "/openai")):
+        candidates.extend([f"{base}/v1", f"{base}/api", f"{base}/api/v1"])
+    return candidates
+
+
 @asynccontextmanager
 async def create_offline_openai_client(
     base_url: str,
@@ -82,14 +96,15 @@ async def create_offline_openai_client(
     *,
     timeout: float = 120.0,
     follow_redirects: bool = False,
+    verify_ssl: Optional[bool] = None,
 ):
     """Create an AsyncOpenAI client hardened for offline / air-gapped LAN
     deployments:
     - Uses openai.DefaultAsyncHttpxClient (works with both httpx and httpx2).
     - Supplies 'not-required' when api_key is blank (Ollama/vLLM/LM Studio).
     - Disables corporate HTTP_PROXY env vars for localhost/LAN hosts.
-    - Honors IAI_LLM_CA_BUNDLE (internal CA .pem) and IAI_LLM_VERIFY_SSL=0
-      (self-signed offline HTTPS certificates)."""
+    - Honors per-config verify_ssl=False, IAI_LLM_VERIFY_SSL=0 (self-signed
+      offline HTTPS certificates), and IAI_LLM_CA_BUNDLE (internal CA .pem)."""
     from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
     clean_url = normalize_llm_base_url(base_url)
@@ -103,7 +118,7 @@ async def create_offline_openai_client(
     )
     verify: Any = True
     ca_bundle = (os.environ.get("IAI_LLM_CA_BUNDLE") or "").strip()
-    if os.environ.get("IAI_LLM_VERIFY_SSL", "1").strip().lower() in ("0", "false", "no"):
+    if verify_ssl is False or os.environ.get("IAI_LLM_VERIFY_SSL", "1").strip().lower() in ("0", "false", "no"):
         verify = False
     elif ca_bundle and os.path.isfile(ca_bundle):
         verify = ca_bundle
@@ -209,6 +224,7 @@ def get_active_llm_config() -> Dict[str, object]:
                     "api_key": row.api_key,
                     "model_name": row.model_name,
                     "context_limit": row.context_limit,
+                    "verify_ssl": bool(row.verify_ssl if row.verify_ssl is not None else True),
                 }
     except Exception as exc:
         print(
@@ -222,4 +238,5 @@ def get_active_llm_config() -> Dict[str, object]:
         "api_key": "replace-with-your-openwebui-api-key",
         "model_name": "llama3.1",
         "context_limit": 30000,
+        "verify_ssl": True,
     }

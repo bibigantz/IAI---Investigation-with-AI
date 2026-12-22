@@ -204,6 +204,7 @@ class LlmProviderConfig(Base):
     api_key = Column(String, default="replace-with-your-openwebui-api-key")
     model_name = Column(String, default="llama3.1")
     context_limit = Column(Integer, default=30000)
+    verify_ssl = Column(Boolean, default=True)
     updated_at = Column(String, nullable=True)
 
 

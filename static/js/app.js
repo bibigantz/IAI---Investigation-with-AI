@@ -4236,7 +4236,8 @@ async function fetchLlmModels() {
         showToast("Enter a Base URL first.", "error");
         return;
     }
-    const body = { base_url: baseUrl };
+    const allowSelfSigned = !!document.getElementById("llm-allow-self-signed")?.checked;
+    const body = { base_url: baseUrl, verify_ssl: !allowSelfSigned };
     if (apiKey) body.api_key = apiKey;
 
     if (btn) btn.disabled = true;
@@ -4252,6 +4253,10 @@ async function fetchLlmModels() {
             if (statusEl) statusEl.textContent = "✗ " + (data.error || "Could not fetch models.");
             showToast(data.error || "Could not fetch models.", "error");
             return;
+        }
+        if (data.resolved_base_url && data.resolved_base_url !== baseUrl) {
+            const urlInput = document.getElementById("llm-base-url");
+            if (urlInput) urlInput.value = data.resolved_base_url;
         }
         const models = Array.isArray(data.models) ? data.models : [];
         if (models.length === 0) {
@@ -4300,6 +4305,8 @@ async function fetchLlmConfig() {
         document.getElementById("llm-base-url").value = data.base_url || "";
         document.getElementById("llm-model-name").value = data.model_name || "";
         document.getElementById("llm-context-limit").value = data.context_limit || 30000;
+        const sslChk = document.getElementById("llm-allow-self-signed");
+        if (sslChk) sslChk.checked = data.verify_ssl === false;
         document.getElementById("llm-api-key").placeholder = data.api_key_set ? "Currently set (leave blank to keep)" : "Not set";
         document.getElementById("llm-updated-hint").textContent = data.updated_at ? `Last updated ${data.updated_at}` : "";
 
@@ -4315,11 +4322,13 @@ async function saveLlmConfig() {
     const preset = document.getElementById("llm-preset-select")?.value || "custom";
     const baseUrl = document.getElementById("llm-base-url").value.trim();
     const rawLabel = document.getElementById("llm-provider-label").value.trim();
+    const allowSelfSigned = !!document.getElementById("llm-allow-self-signed")?.checked;
     const body = {
         provider_label: preset === "custom" ? "" : rawLabel,
         base_url: baseUrl,
         model_name: document.getElementById("llm-model-name").value.trim(),
         context_limit: preset === "custom" ? 30000 : (parseInt(document.getElementById("llm-context-limit").value, 10) || 30000),
+        verify_ssl: !allowSelfSigned,
     };
     const apiKey = document.getElementById("llm-api-key").value.trim();
     if (apiKey) body.api_key = apiKey;
@@ -4343,9 +4352,11 @@ async function saveLlmConfig() {
 async function testLlmConfig() {
     const resultEl = document.getElementById("llm-test-result");
     resultEl.textContent = "Testing connection...";
+    const allowSelfSigned = !!document.getElementById("llm-allow-self-signed")?.checked;
     const body = {
         base_url: document.getElementById("llm-base-url").value.trim(),
         model_name: document.getElementById("llm-model-name").value.trim(),
+        verify_ssl: !allowSelfSigned,
     };
     const apiKey = document.getElementById("llm-api-key").value.trim();
     if (apiKey) body.api_key = apiKey; // test the not-yet-saved key if one was just typed
@@ -4355,6 +4366,12 @@ async function testLlmConfig() {
         });
         const data = await res.json();
         if (data.success) {
+            if (data.resolved_base_url) {
+                const urlInput = document.getElementById("llm-base-url");
+                if (urlInput && urlInput.value.trim() !== data.resolved_base_url) {
+                    urlInput.value = data.resolved_base_url;
+                }
+            }
             resultEl.textContent = `✓ Reachable -- responded in ${data.elapsed_seconds}s ("${data.reply}").`;
             showToast("LLM endpoint is reachable.", "success");
         } else {

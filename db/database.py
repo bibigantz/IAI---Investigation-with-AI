@@ -64,6 +64,13 @@ def _migrate_schema():
             if col_name not in cols:
                 conn.execute(text(ddl))
 
+        llm_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(llm_provider_config)")).fetchall()
+        }
+        if llm_cols and "verify_ssl" not in llm_cols:
+            conn.execute(text("ALTER TABLE llm_provider_config ADD COLUMN verify_ssl BOOLEAN NOT NULL DEFAULT 1"))
+
 
 def init_db():
     from . import models  # noqa: F401 -- register model classes on Base before create_all

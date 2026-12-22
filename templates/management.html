@@ -326,6 +326,12 @@
                 <label class="form-label" for="llm-context-limit">Context limit (characters)</label>
                 <input type="number" id="llm-context-limit" class="form-input">
             </div>
+            <div class="form-group">
+                <label style="display:inline-flex; align-items:center; gap:0.5rem; font-size:0.86rem; cursor:pointer;">
+                    <input type="checkbox" id="llm-allow-self-signed">
+                    Allow self-signed / internal HTTPS certificate (for offline LAN endpoints)
+                </label>
+            </div>
             <button class="btn btn-primary" onclick="saveLlmConfig()">Save Configuration</button>
             <button class="btn btn-outline" onclick="testLlmConfig()">Test Connection</button>
             <p class="form-hint" id="llm-updated-hint" style="margin-top:0.6rem;"></p>

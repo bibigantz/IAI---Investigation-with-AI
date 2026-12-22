@@ -423,6 +423,7 @@ async def run_deep_analysis(agent_label: str, raw_data_parsed: Any, prior_ai_ana
             llm_config["base_url"],
             llm_config["api_key"],
             timeout=180.0,
+            verify_ssl=llm_config.get("verify_ssl", True),
         ) as client:
             try:
                 response = await client.chat.completions.create(

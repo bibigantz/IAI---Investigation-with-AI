@@ -607,7 +607,9 @@ def register_management_routes(app):
             return jsonify({
                 "provider_label": row.provider_label, "base_url": row.base_url,
                 "api_key_set": _is_real_api_key(row.api_key), "model_name": row.model_name,
-                "context_limit": row.context_limit, "updated_at": row.updated_at,
+                "context_limit": row.context_limit,
+                "verify_ssl": bool(row.verify_ssl if row.verify_ssl is not None else True),
+                "updated_at": row.updated_at,
             })
 
     @app.route("/api/management/llm-config", methods=["POST"])
@@ -649,6 +651,8 @@ def register_management_routes(app):
             row.model_name = data.get("model_name", row.model_name)
             if context_limit is not None:
                 row.context_limit = context_limit
+            if "verify_ssl" in data and isinstance(data["verify_ssl"], bool):
+                row.verify_ssl = data["verify_ssl"]
             row.updated_at = datetime.now(timezone.utc).isoformat()
         bridge.log_event("MANAGEMENT", f"LLM provider config updated by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
@@ -661,17 +665,25 @@ def register_management_routes(app):
             saved_url = row.base_url if row else ""
             saved_key = row.api_key if row else ""
             saved_model = row.model_name if row else ""
+            saved_verify_ssl = bool(row.verify_ssl if (row and row.verify_ssl is not None) else True)
 
-        candidate_url = _str_strip(data.get("base_url")) or (saved_url or "").strip()
+        from core.llm_config import candidate_openai_base_urls, create_offline_openai_client, normalize_llm_base_url, _is_local_or_private_host
+
+        candidate_url = normalize_llm_base_url(_str_strip(data.get("base_url")) or (saved_url or "").strip())
         url_err = _validate_llm_url(candidate_url)
         if url_err:
             return jsonify({"success": False, "error": url_err}), 400
 
+        verify_ssl = data["verify_ssl"] if isinstance(data.get("verify_ssl"), bool) else saved_verify_ssl
+
         # Never forward the stored API key to a different (unsaved) base_url.
+        # Local/LAN endpoints (Ollama/vLLM/LM Studio) may run with no API key at all.
         if data.get("api_key") and isinstance(data["api_key"], str):
-            api_key = data["api_key"]
-        elif candidate_url == (saved_url or "").strip():
+            api_key = data["api_key"].strip()
+        elif candidate_url == normalize_llm_base_url(saved_url or ""):
             api_key = saved_key
+        elif _is_local_or_private_host(urlparse(candidate_url).hostname or ""):
+            api_key = "not-required"
         else:
             return jsonify({
                 "success": False,
@@ -681,25 +693,40 @@ def register_management_routes(app):
         model_name = data.get("model_name") or saved_model
 
         async def _probe():
-            from core.llm_config import create_offline_openai_client
-            async with create_offline_openai_client(
-                candidate_url, api_key, timeout=45.0, follow_redirects=False
-            ) as client:
-                response = await asyncio.wait_for(
-                    client.chat.completions.create(
-                        model=model_name,
-                        messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
-                        max_tokens=16,
-                    ),
-                    timeout=45,
-                )
-                msg = response.choices[0].message
-                return msg.content or getattr(msg, "reasoning_content", None) or "OK"
+            last_err = None
+            for probe_url in candidate_openai_base_urls(candidate_url):
+                try:
+                    async with create_offline_openai_client(
+                        probe_url, api_key, timeout=45.0, follow_redirects=False, verify_ssl=verify_ssl
+                    ) as client:
+                        response = await asyncio.wait_for(
+                            client.chat.completions.create(
+                                model=model_name,
+                                messages=[{"role": "user", "content": "Reply with exactly one word: OK"}],
+                                max_tokens=16,
+                            ),
+                            timeout=45,
+                        )
+                        msg = response.choices[0].message
+                        return (msg.content or getattr(msg, "reasoning_content", None) or "OK"), probe_url
+                except Exception as exc:
+                    last_err = exc
+                    if getattr(exc, "status_code", None) in (404, 405):
+                        continue
+                    raise
+            if last_err is not None:
+                raise last_err
+            raise RuntimeError("No candidate URL available")
 
         start = time.time()
         try:
-            reply = asyncio.run(_probe())
-            return jsonify({"success": True, "reply": reply, "elapsed_seconds": round(time.time() - start, 2)})
+            reply, resolved_url = asyncio.run(_probe())
+            return jsonify({
+                "success": True,
+                "reply": reply,
+                "resolved_base_url": resolved_url,
+                "elapsed_seconds": round(time.time() - start, 2),
+            })
         except asyncio.TimeoutError:
             return jsonify({"success": False, "error": "Timed out after 45s -- endpoint unreachable or model still loading."}), 502
         except Exception as e:
@@ -710,22 +737,30 @@ def register_management_routes(app):
     @app.route("/api/management/llm-config/models", methods=["POST"])
     def fetch_llm_models():
         """Fetch available model IDs from an OpenAI-compatible endpoint using
-        only Base URL and API key so the admin can pick a model from a dropdown."""
+        only Base URL and (optional for LAN) API key, auto-probing /v1, /api,
+        and /api/v1 if the user pasted a bare host:port URL."""
         data = _json_dict()
         with get_session() as session:
             row = session.get(LlmProviderConfig, 1)
             saved_url = row.base_url if row else ""
             saved_key = row.api_key if row else ""
+            saved_verify_ssl = bool(row.verify_ssl if (row and row.verify_ssl is not None) else True)
 
-        candidate_url = _str_strip(data.get("base_url")) or (saved_url or "").strip()
+        from core.llm_config import candidate_openai_base_urls, create_offline_openai_client, normalize_llm_base_url, _is_local_or_private_host
+
+        candidate_url = normalize_llm_base_url(_str_strip(data.get("base_url")) or (saved_url or "").strip())
         url_err = _validate_llm_url(candidate_url)
         if url_err:
             return jsonify({"success": False, "error": url_err}), 400
 
+        verify_ssl = data["verify_ssl"] if isinstance(data.get("verify_ssl"), bool) else saved_verify_ssl
+
         if data.get("api_key") and isinstance(data["api_key"], str):
             api_key = data["api_key"].strip()
-        elif candidate_url == (saved_url or "").strip():
+        elif candidate_url == normalize_llm_base_url(saved_url or ""):
             api_key = saved_key
+        elif _is_local_or_private_host(urlparse(candidate_url).hostname or ""):
+            api_key = "not-required"
         else:
             return jsonify({
                 "success": False,
@@ -733,21 +768,41 @@ def register_management_routes(app):
             }), 400
 
         async def _list_models():
-            from core.llm_config import create_offline_openai_client
-            async with create_offline_openai_client(
-                candidate_url, api_key, timeout=20.0, follow_redirects=False
-            ) as client:
-                page = await asyncio.wait_for(client.models.list(), timeout=20)
-                ids = []
-                for item in getattr(page, "data", None) or []:
-                    mid = getattr(item, "id", None)
-                    if isinstance(mid, str) and mid.strip():
-                        ids.append(mid.strip())
-                return sorted(set(ids))
+            last_err = None
+            for probe_url in candidate_openai_base_urls(candidate_url):
+                try:
+                    async with create_offline_openai_client(
+                        probe_url, api_key, timeout=20.0, follow_redirects=False, verify_ssl=verify_ssl
+                    ) as client:
+                        page = await asyncio.wait_for(client.models.list(), timeout=20)
+                        ids = []
+                        for item in getattr(page, "data", None) or []:
+                            mid = getattr(item, "id", None)
+                            if isinstance(mid, str) and mid.strip():
+                                ids.append(mid.strip())
+                        if ids or probe_url == candidate_url:
+                            if ids:
+                                return sorted(set(ids)), probe_url
+                            # If bare URL returned empty list, still try /v1 /api before giving up
+                            last_err = None
+                            continue
+                except Exception as exc:
+                    last_err = exc
+                    if getattr(exc, "status_code", None) in (404, 405):
+                        continue
+                    raise
+            if last_err is not None:
+                raise last_err
+            return [], candidate_url
 
         try:
-            models = asyncio.run(_list_models())
-            return jsonify({"success": True, "models": models, "count": len(models)})
+            models, resolved_url = asyncio.run(_list_models())
+            return jsonify({
+                "success": True,
+                "models": models,
+                "count": len(models),
+                "resolved_base_url": resolved_url,
+            })
         except asyncio.TimeoutError:
             return jsonify({"success": False, "error": "Timed out after 20s while fetching models."}), 502
         except Exception as e:

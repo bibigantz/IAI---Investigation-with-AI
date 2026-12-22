@@ -71,6 +71,7 @@ class BaseHITLAgent:
         llm_config = get_active_llm_config()
         self._llm_api_key = llm_config["api_key"]
         self._llm_base_url = llm_config["base_url"]
+        self._llm_verify_ssl = bool(llm_config.get("verify_ssl", True))
         self._llm_client: Optional[AsyncOpenAI] = None
         self.model_name = llm_config["model_name"]
         self.MAX_PAYLOAD_CHARS = llm_config["context_limit"]
@@ -691,6 +692,7 @@ class BaseHITLAgent:
                     self._llm_base_url,
                     self._llm_api_key,
                     timeout=180.0,
+                    verify_ssl=self._llm_verify_ssl,
                 ) as client:
                     response = await _call_chat(client)
             msg = response.choices[0].message
