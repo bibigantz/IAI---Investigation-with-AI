@@ -440,6 +440,7 @@ async function fetchStatus() {
         if (btnDownload) btnDownload.style.display = data.has_master_report ? "inline-flex" : "none";
 
         updateCollectionPhaseUI(data);
+        updatePipelineProgressUI(data);
 
     } catch (e) {
         console.error("Status fetch error:", e);
@@ -452,6 +453,39 @@ async function fetchStatus() {
 // panel based on pipeline_status: collecting evidence, stopped mid-
 // collection, or the normal agent-phase controls (Pause/Resume/Stop Swarm) --
 // these are mutually exclusive views of the same panel, not stacked.
+function updatePipelineProgressUI(data) {
+    const panel = document.getElementById("pipeline-progress-panel");
+    if (!panel) return;
+    const prog = data.progress;
+    if (!prog || data.pipeline_status === "IDLE") {
+        panel.style.display = "none";
+        return;
+    }
+    panel.style.display = "block";
+    const phaseEl = document.getElementById("pipeline-progress-phase");
+    const countEl = document.getElementById("pipeline-progress-count");
+    const pctEl = document.getElementById("pipeline-progress-pct");
+    const fillEl = document.getElementById("pipeline-progress-fill");
+    const stepEl = document.getElementById("pipeline-progress-step");
+
+    const pct = Math.max(0, Math.min(100, Number(prog.percent || 0)));
+    if (phaseEl) phaseEl.textContent = prog.phase_label || data.pipeline_status;
+    if (countEl) {
+        const unit = (data.pipeline_status === "COLLECTING" || data.pipeline_status === "COLLECTION_STOPPED") ? "steps" : "agents";
+        countEl.textContent = prog.total > 0 ? `${prog.completed} / ${prog.total} ${unit}` : "";
+    }
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (stepEl) stepEl.textContent = prog.current_step || "";
+    if (fillEl) {
+        fillEl.style.width = `${pct}%`;
+        fillEl.classList.remove("active", "completed", "paused", "error");
+        if (data.pipeline_status === "COMPLETED") fillEl.classList.add("completed");
+        else if (data.pipeline_status === "ERROR") fillEl.classList.add("error");
+        else if (data.pipeline_status === "PAUSED" || data.pipeline_status === "COLLECTION_STOPPED") fillEl.classList.add("paused");
+        else fillEl.classList.add("active");
+    }
+}
+
 function updateCollectionPhaseUI(data) {
     const collectingControls = document.getElementById("collecting-controls");
     const stoppedControls = document.getElementById("collection-stopped-controls");
@@ -1165,10 +1199,13 @@ async function fetchLogs() {
 
         lastFetchedLogs = data.logs || [];
         const visibleLogs = filterClearedLogs(lastFetchedLogs);
-        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 40;
+        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 60;
         const prevCount = parseInt(terminalStream.dataset.renderedCount || "0", 10);
-        if (visibleLogs.length === prevCount && prevCount > 0) return;
+        const lastKey = visibleLogs.length > 0 ? logEntryKey(visibleLogs[visibleLogs.length - 1]) : "";
+        const prevLastKey = terminalStream.dataset.lastKey || "";
+        if (visibleLogs.length === prevCount && lastKey === prevLastKey && prevCount > 0) return;
         terminalStream.dataset.renderedCount = String(visibleLogs.length);
+        terminalStream.dataset.lastKey = lastKey;
 
         terminalStream.innerHTML = "";
 
@@ -1180,7 +1217,9 @@ async function fetchLogs() {
             return;
         }
 
-        visibleLogs.forEach(log => {
+        const frag = document.createDocumentFragment();
+        const slice = visibleLogs.length > 800 ? visibleLogs.slice(-800) : visibleLogs;
+        slice.forEach(log => {
             const div = document.createElement("div");
             div.className = `log-line ${log.level || ""}`;
 
@@ -1199,8 +1238,9 @@ async function fetchLogs() {
             div.appendChild(time);
             div.appendChild(source);
             div.appendChild(msg);
-            terminalStream.appendChild(div);
+            frag.appendChild(div);
         });
+        terminalStream.appendChild(frag);
 
         if (wasNearBottom || prevCount === 0) {
             terminalStream.scrollTop = terminalStream.scrollHeight;
@@ -3448,7 +3488,45 @@ async function refreshPendingUsersBadge() {
     } catch (e) {}
 }
 
+async function loadUploadLimits() {
+    const fEl = document.getElementById("mgmt-max-zip-files");
+    const gEl = document.getElementById("mgmt-max-zip-gb");
+    if (!fEl || !gEl) return;
+    try {
+        const res = await fetch("/api/management/upload-limits");
+        if (!res.ok) return;
+        const d = await res.json();
+        fEl.value = String(d.max_host_zip_files ?? 0);
+        gEl.value = String(d.max_host_zip_gb ?? 0);
+    } catch (e) {}
+}
+
+async function saveUploadLimits() {
+    const fEl = document.getElementById("mgmt-max-zip-files");
+    const gEl = document.getElementById("mgmt-max-zip-gb");
+    if (!fEl || !gEl) return;
+    try {
+        const res = await fetch("/api/management/upload-limits", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                max_host_zip_files: parseInt(fEl.value, 10) || 0,
+                max_host_zip_gb: parseFloat(gEl.value) || 0,
+            }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            showToast("Upload & archive limits saved.", "success");
+        } else {
+            showToast(data.error || "Failed to save limits.", "error");
+        }
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
 async function loadServerOverview() {
+    loadUploadLimits();
     const cardsEl = document.getElementById("server-status-cards");
     const detailsEl = document.getElementById("server-status-details");
     if (!cardsEl) return;
@@ -5090,21 +5168,57 @@ async function uploadHostInvestigationZip() {
     fd.append("context_text", contextEl ? contextEl.value.trim() : "");
     fd.append("auto_start", autoEl && autoEl.checked ? "true" : "false");
 
+    const progWrap = document.getElementById("host-zip-progress-wrap");
+    const progLabel = document.getElementById("host-zip-progress-label");
+    const progPct = document.getElementById("host-zip-progress-pct");
+    const progFill = document.getElementById("host-zip-progress-fill");
+
     if (btn) btn.disabled = true;
-    if (statusEl) statusEl.textContent = `Uploading and safely extracting ${file.name} (${humanBytes(file.size)})...`;
+    if (statusEl) statusEl.textContent = `Uploading ${file.name} (${humanBytes(file.size)})...`;
+    if (progWrap) progWrap.style.display = "block";
+    if (progLabel) progLabel.textContent = `Uploading ${file.name}...`;
+    if (progPct) progPct.textContent = "0%";
+    if (progFill) { progFill.style.width = "0%"; progFill.className = "iai-progress-fill active"; }
 
     try {
-        const res = await fetch("/api/investigation/upload-host-zip", {
-            method: "POST",
-            body: fd,
+        const { status, data } = await new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", "/api/investigation/upload-host-zip", true);
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+            if (csrf) xhr.setRequestHeader("X-CSRFToken", csrf);
+            xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && ev.total > 0) {
+                    const p = Math.min(95, Math.round((ev.loaded / ev.total) * 95));
+                    if (progFill) progFill.style.width = `${p}%`;
+                    if (progPct) progPct.textContent = `${p}%`;
+                    if (p >= 95 && progLabel) progLabel.textContent = "Extracting & validating archive on server...";
+                }
+            };
+            xhr.upload.onload = () => {
+                if (progFill) progFill.style.width = "96%";
+                if (progPct) progPct.textContent = "96%";
+                if (progLabel) progLabel.textContent = "Extracting & validating archive on server...";
+            };
+            xhr.onload = () => {
+                let parsed = {};
+                try { parsed = JSON.parse(xhr.responseText || "{}"); } catch (_) {}
+                resolve({ status: xhr.status, data: parsed });
+            };
+            xhr.onerror = () => reject(new Error("Network error during upload"));
+            xhr.send(fd);
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+
+        if (status < 200 || status >= 300 || !data.success) {
             const msg = data.error || "Failed to upload and extract host ZIP archive.";
             if (statusEl) statusEl.textContent = `Error: ${msg}`;
+            if (progFill) progFill.className = "iai-progress-fill error";
             showToast(msg, "error");
             return;
         }
+
+        if (progFill) { progFill.style.width = "100%"; progFill.className = "iai-progress-fill completed"; }
+        if (progPct) progPct.textContent = "100%";
+        if (progLabel) progLabel.textContent = `Extracted ${data.extracted_count} file(s)!`;
 
         const msg = `Created investigation ${data.staging_dir} (${data.extracted_count} files extracted).`
             + (data.auto_started ? " AI Swarm analysis started!" : " Ready in Existing Staging Sessions.");
@@ -5116,6 +5230,7 @@ async function uploadHostInvestigationZip() {
     } catch (e) {
         console.error("Host ZIP upload error:", e);
         if (statusEl) statusEl.textContent = "Upload request failed.";
+        if (progFill) progFill.className = "iai-progress-fill error";
         showToast("Host ZIP upload request failed.", "error");
     } finally {
         if (btn) btn.disabled = false;

@@ -200,6 +200,43 @@ def get_tools_dir(subdir: str = "") -> Path:
     return data_root / rel
 
 
+def get_upload_limits() -> dict:
+    """Return admin-configured ZIP archive extraction limits from SystemSetting.
+    A value of 0 means unlimited (no cap enforced). Zip-Slip path traversal and
+    symlink protections are always enforced regardless of these limits."""
+    max_files = 0
+    max_gb = 0.0
+    try:
+        env_files = os.environ.get("IAI_MAX_HOST_ZIP_FILES")
+        if env_files is not None and env_files.strip() != "":
+            max_files = max(0, int(env_files))
+    except ValueError:
+        pass
+    try:
+        env_gb = os.environ.get("IAI_MAX_HOST_ZIP_GB")
+        if env_gb is not None and env_gb.strip() != "":
+            max_gb = max(0.0, float(env_gb))
+    except ValueError:
+        pass
+    try:
+        from db.database import get_session
+        from db.models import SystemSetting
+        with get_session() as session:
+            rf = session.get(SystemSetting, "max_host_zip_files")
+            if rf is not None:
+                max_files = max(0, int(rf.value))
+            rg = session.get(SystemSetting, "max_host_zip_gb")
+            if rg is not None:
+                max_gb = max(0.0, float(rg.value))
+    except Exception:
+        pass
+    return {
+        "max_host_zip_files": max_files,
+        "max_host_zip_gb": max_gb,
+        "max_host_zip_bytes": int(max_gb * 1024 * 1024 * 1024) if max_gb > 0 else 0,
+    }
+
+
 def _resolve_within_script_dir(filename: str) -> Optional[Path]:
     if not filename:
         return None

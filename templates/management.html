@@ -77,6 +77,21 @@
                     <a href="/api/collector/download" class="btn btn-primary btn-sm">Download IAI_Collector.exe</a>
                     <a href="/sop" class="btn btn-outline btn-sm" style="margin-left:0.35rem;">Hebrew SOP</a>
                 </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Upload &amp; Archive Limits</div>
+                    <p class="form-hint" style="margin-bottom:0.55rem;">Configure ZIP extraction caps (<code>0</code> = Unlimited). Zip-Slip and symlink guards always stay active.</p>
+                    <div class="flex gap-2" style="margin-bottom:0.55rem; flex-wrap:wrap;">
+                        <div style="flex:1; min-width:110px;">
+                            <label class="form-label" for="mgmt-max-zip-files" style="font-size:0.76rem;">Max files (0=∞)</label>
+                            <input type="number" min="0" id="mgmt-max-zip-files" class="form-input" value="0">
+                        </div>
+                        <div style="flex:1; min-width:110px;">
+                            <label class="form-label" for="mgmt-max-zip-gb" style="font-size:0.76rem;">Max size GB (0=∞)</label>
+                            <input type="number" min="0" step="0.5" id="mgmt-max-zip-gb" class="form-input" value="0">
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveUploadLimits()">Save Limits</button>
+                </div>
             </div>
         </div>
 

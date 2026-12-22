@@ -256,3 +256,13 @@ class RetentionPolicy(Base):
     max_total_gb = Column(Float, nullable=True)
     auto_archive_enabled = Column(Boolean, default=False)
     updated_at = Column(String, nullable=True)
+
+
+class SystemSetting(Base):
+    """Generic admin-configurable key/value settings managed from the System
+    Management console (e.g. max_host_zip_files, max_host_zip_gb where 0 = unlimited)."""
+    __tablename__ = "system_settings"
+
+    key = Column(String, primary_key=True)
+    value = Column(String, nullable=False)
+    updated_at = Column(String, nullable=True)

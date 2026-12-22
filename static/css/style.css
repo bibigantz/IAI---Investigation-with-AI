@@ -1428,6 +1428,52 @@ html[data-theme="light"] .drawer.open {
     .agent-layout { grid-template-columns: 240px 1fr; }
 }
 
+/* Live process progress bars (Collecting, Investigation, Host ZIP Upload) */
+.iai-progress-panel { padding: var(--sp-4); margin-bottom: var(--sp-4); }
+.iai-progress-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--sp-3); margin-bottom: 0.55rem; font-size: 0.86rem;
+}
+.iai-progress-badge {
+    font-weight: 600; color: var(--teal); letter-spacing: 0.01em;
+}
+.iai-progress-pct {
+    font-family: var(--font-mono); font-size: 0.92rem; color: var(--text-primary);
+}
+.iai-progress-count { font-family: var(--font-mono); font-size: 0.8rem; }
+.iai-progress-track {
+    width: 100%; height: 10px; border-radius: 999px; overflow: hidden;
+    background: var(--surface-2); border: 1px solid var(--border);
+}
+.iai-progress-fill {
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--teal), #38bdf8);
+    transition: width 0.35s ease;
+}
+.iai-progress-fill.active {
+    background-image: linear-gradient(
+        110deg,
+        var(--teal) 0%,
+        #38bdf8 45%,
+        #5eead4 55%,
+        var(--teal) 100%
+    );
+    background-size: 220% 100%;
+    animation: iaiProgressShimmer 1.6s linear infinite;
+}
+.iai-progress-fill.completed { background: var(--state-green); animation: none; }
+.iai-progress-fill.paused { background: var(--state-yellow); animation: none; }
+.iai-progress-fill.error { background: var(--danger); animation: none; }
+.iai-progress-step {
+    margin-top: 0.5rem; font-family: var(--font-mono); font-size: 0.78rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@keyframes iaiProgressShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+.log-line.SUCCESS .log-msg { color: var(--state-green); }
+
 @media (max-width: 980px) {
     .two-col { grid-template-columns: 1fr; }
     .metrics-grid { grid-template-columns: repeat(2, 1fr); }
@@ -1443,6 +1489,52 @@ html[data-theme="light"] .drawer.open {
     gap: var(--sp-5);
     align-items: start;
 }
+
+/* Live process progress bars (Collecting, Investigation, Host ZIP Upload) */
+.iai-progress-panel { padding: var(--sp-4); margin-bottom: var(--sp-4); }
+.iai-progress-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--sp-3); margin-bottom: 0.55rem; font-size: 0.86rem;
+}
+.iai-progress-badge {
+    font-weight: 600; color: var(--teal); letter-spacing: 0.01em;
+}
+.iai-progress-pct {
+    font-family: var(--font-mono); font-size: 0.92rem; color: var(--text-primary);
+}
+.iai-progress-count { font-family: var(--font-mono); font-size: 0.8rem; }
+.iai-progress-track {
+    width: 100%; height: 10px; border-radius: 999px; overflow: hidden;
+    background: var(--surface-2); border: 1px solid var(--border);
+}
+.iai-progress-fill {
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--teal), #38bdf8);
+    transition: width 0.35s ease;
+}
+.iai-progress-fill.active {
+    background-image: linear-gradient(
+        110deg,
+        var(--teal) 0%,
+        #38bdf8 45%,
+        #5eead4 55%,
+        var(--teal) 100%
+    );
+    background-size: 220% 100%;
+    animation: iaiProgressShimmer 1.6s linear infinite;
+}
+.iai-progress-fill.completed { background: var(--state-green); animation: none; }
+.iai-progress-fill.paused { background: var(--state-yellow); animation: none; }
+.iai-progress-fill.error { background: var(--danger); animation: none; }
+.iai-progress-step {
+    margin-top: 0.5rem; font-family: var(--font-mono); font-size: 0.78rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@keyframes iaiProgressShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+.log-line.SUCCESS .log-msg { color: var(--state-green); }
 
 @media (max-width: 980px) {
     .launch-hub-layout { grid-template-columns: 1fr; }

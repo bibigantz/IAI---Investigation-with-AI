@@ -77,6 +77,15 @@
                     </label>
                 </div>
 
+                <div id="host-zip-progress-wrap" class="iai-progress-wrap" style="display:none; margin-bottom: var(--sp-3);">
+                    <div class="iai-progress-head">
+                        <span id="host-zip-progress-label">Uploading archive...</span>
+                        <strong id="host-zip-progress-pct">0%</strong>
+                    </div>
+                    <div class="iai-progress-track">
+                        <div id="host-zip-progress-fill" class="iai-progress-fill active" style="width: 0%;"></div>
+                    </div>
+                </div>
                 <div id="host-zip-status" class="form-hint" style="margin-bottom: var(--sp-3);"></div>
 
                 <button type="button" class="btn btn-primary btn-block btn-lg" id="btn-upload-host-zip" onclick="uploadHostInvestigationZip()">
@@ -230,6 +239,21 @@
             <div class="metric-value" style="color: var(--state-green);" id="kpi-nodes">27</div>
             <div class="metric-sub">Registered swarm agents</div>
         </div>
+    </div>
+
+    <!-- LIVE PROCESS PROGRESS BAR (Collecting / AI Swarm Investigation / Completed) -->
+    <div class="panel iai-progress-panel" id="pipeline-progress-panel">
+        <div class="iai-progress-head">
+            <div class="flex gap-2" style="align-items: center;">
+                <span class="iai-progress-badge" id="pipeline-progress-phase">Running</span>
+                <span class="iai-progress-count text-dim" id="pipeline-progress-count">0 / 0</span>
+            </div>
+            <strong class="iai-progress-pct" id="pipeline-progress-pct">0%</strong>
+        </div>
+        <div class="iai-progress-track">
+            <div class="iai-progress-fill active" id="pipeline-progress-fill" style="width: 0%;"></div>
+        </div>
+        <div class="form-hint iai-progress-step" id="pipeline-progress-step">Initializing pipeline...</div>
     </div>
 
     <!-- COLLECTION-PHASE BANNER (shown while COLLECTING or COLLECTION_STOPPED) -->

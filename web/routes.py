@@ -159,16 +159,20 @@ def register_routes(app):
         """Stream-extract a ZIP archive enforcing a real decompressed byte cap
         (never trusting spoofable central-directory file_size headers),
         blocking Zip-Slip traversal and symlink entries."""
-        cap = _max_upload_extract_bytes()
+        from core.utils import get_upload_limits
+        limits = get_upload_limits()
+        max_files = limits["max_host_zip_files"]
+        cap = limits["max_host_zip_bytes"]
         real_dest = os.path.realpath(dest_dir)
         norm_dest = os.path.normcase(real_dest)
         extracted = []
         total_written = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
             infos = zf.infolist()
-            if len(infos) > MAX_EXTRACT_FILES:
+            if max_files > 0 and len(infos) > max_files:
                 raise ValueError(
-                    f"ZIP archive contains {len(infos):,} entries, exceeding the maximum allowed {MAX_EXTRACT_FILES:,} files."
+                    f"ZIP archive contains {len(infos):,} entries (exceeds configured limit of {max_files:,}). "
+                    "Adjust or set to 0 (Unlimited) in System Management -> Upload & Archive Limits."
                 )
             for info in infos:
                 if info.is_dir():
@@ -195,14 +199,15 @@ def register_routes(app):
                         if not chunk:
                             break
                         total_written += len(chunk)
-                        if total_written > cap:
+                        if cap > 0 and total_written > cap:
                             dst_fh.close()
                             try:
                                 os.remove(out_path)
                             except OSError:
                                 pass
                             raise ValueError(
-                                f"ZIP extraction exceeded the {cap:,}-byte decompression limit -- refusing to extract"
+                                f"ZIP extraction exceeded the configured decompression limit ({cap:,} bytes). "
+                                "Adjust or set to 0 (Unlimited) in System Management -> Upload & Archive Limits."
                             )
                         dst_fh.write(chunk)
                 extracted.append(rel_out)
@@ -252,10 +257,73 @@ def register_routes(app):
                         collection_progress = {
                             "completed_categories": len(p.get("completed_categories", [])),
                             "completed_steps": len(p.get("completed_steps", [])),
+                            "scope": p.get("scope", "ALL"),
                             "stopped": bool(p.get("stopped")),
                         }
                     except Exception:
                         pass
+
+        # Unified real-time progress object for Collecting & Investigation phases
+        progress_info = {
+            "phase": pipeline_status,
+            "phase_label": "Idle",
+            "percent": 0,
+            "completed": 0,
+            "total": 0,
+            "current_step": "",
+            "active_agents": [],
+        }
+        if pipeline_status in ("COLLECTING", "COLLECTION_STOPPED"):
+            cp = collection_progress or {}
+            scope_expected = {"ALL": 18, "WINDOWS": 16, "FILE": 8, "MEMORY": 2}
+            c_scope = str(cp.get("scope", "ALL")).upper()
+            total_steps = scope_expected.get(c_scope, 16)
+            done_steps = int(cp.get("completed_categories", 0)) + int(cp.get("completed_steps", 0))
+            if done_steps > total_steps:
+                total_steps = done_steps + 1
+            pct = min(98, max(4, int(round((done_steps / max(1, total_steps)) * 100)))) if done_steps > 0 else 5
+            step_label = getattr(bridge, "current_collection_step", "") or "Initializing forensic collector..."
+            if pipeline_status == "COLLECTION_STOPPED":
+                step_label = f"Paused after {done_steps} step(s) -- click Continue Collecting to resume."
+            progress_info = {
+                "phase": pipeline_status,
+                "phase_label": "Collecting Forensic Evidence" if pipeline_status == "COLLECTING" else "Collection Paused",
+                "percent": pct,
+                "completed": done_steps,
+                "total": total_steps,
+                "current_step": step_label,
+                "active_agents": [],
+            }
+        elif pipeline_status in ("RUNNING", "PAUSED", "COMPLETED", "ERROR"):
+            total_n = len(nodes_values)
+            finished_n = sum(1 for n in nodes_values if n.get("state") in ("BLUE", "SKIPPED", "RED"))
+            active_names = [n.get("label") or n.get("id", "") for n in nodes_values if n.get("state") == "GREEN"]
+            waiting_names = [n.get("label") or n.get("id", "") for n in nodes_values if n.get("state") == "YELLOW"]
+            if pipeline_status == "COMPLETED":
+                pct = 100
+                cur_step = "Investigation complete -- Executive Report ready."
+            elif pipeline_status == "ERROR":
+                pct = int(round((finished_n / max(1, total_n)) * 100))
+                cur_step = "Pipeline stopped with an error -- inspect Live Logs below."
+            else:
+                pct = min(99, int(round((finished_n / max(1, total_n)) * 100)))
+                if pipeline_status == "PAUSED":
+                    cur_step = "Swarm paused -- click Resume to continue."
+                elif waiting_names:
+                    cur_step = f"Waiting for HITL approval: {', '.join(waiting_names[:3])}"
+                elif active_names:
+                    cur_step = f"Running: {', '.join(active_names[:3])}" + (f" (+{len(active_names)-3} more)" if len(active_names) > 3 else "")
+                else:
+                    cur_step = "Orchestrating AI Swarm agents..."
+            progress_info = {
+                "phase": pipeline_status,
+                "phase_label": "AI Swarm Investigation" if pipeline_status != "COMPLETED" else "Investigation Complete",
+                "percent": pct,
+                "completed": finished_n,
+                "total": total_n,
+                "current_step": cur_step,
+                "active_agents": active_names,
+            }
 
         return jsonify({
             "execution_mode": execution_mode,
@@ -268,6 +336,7 @@ def register_routes(app):
             "is_paused": is_paused,
             "has_master_report": has_master_report,
             "collection_progress": collection_progress,
+            "progress": progress_info,
         })
 
     @app.route("/api/mode", methods=["POST"])
@@ -1381,11 +1450,24 @@ def register_routes(app):
 
         wd = threading.Thread(target=_watchdog, daemon=True)
         wd.start()
+        _ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+        bridge.current_collection_step = "Starting forensic collector..."
         try:
             for line in iter(proc.stdout.readline, ''):
-                clean = line.strip()
+                clean = _ansi_re.sub("", line).strip()
                 if clean:
-                    bridge.log_event("COLLECTOR", clean, level="INFO")
+                    low = clean.lower()
+                    if any(tok in low for tok in ("[error]", "[-]", "fatal", "traceback")):
+                        lvl = "ERROR"
+                    elif any(tok in low for tok in ("[warn]", "[!]")):
+                        lvl = "WARN"
+                    elif clean.startswith("[+]") or "[success]" in low:
+                        lvl = "SUCCESS"
+                    else:
+                        lvl = "INFO"
+                    bridge.log_event("COLLECTOR", clean, level=lvl)
+                    if not clean.startswith("===="):
+                        bridge.current_collection_step = clean[:140]
                     tail_lines.append(clean)
                     if len(tail_lines) > 20:
                         tail_lines.pop(0)
@@ -1833,12 +1915,19 @@ def register_routes(app):
         real_dest = os.path.realpath(staging_abs)
         norm_dest = os.path.normcase(real_dest)
 
+        from core.utils import get_upload_limits
+        limits = get_upload_limits()
+        max_host_files = limits["max_host_zip_files"]
+        max_host_bytes = limits["max_host_zip_bytes"]
         with zipfile.ZipFile(zip_path, "r") as zf:
             members = [i for i in zf.infolist() if not i.is_dir()]
             if not members:
                 raise ValueError("Uploaded ZIP archive contains no files.")
-            if len(members) > _MAX_HOST_ZIP_FILES:
-                raise ValueError(f"ZIP archive exceeds the maximum allowed {_MAX_HOST_ZIP_FILES:,} files.")
+            if max_host_files > 0 and len(members) > max_host_files:
+                raise ValueError(
+                    f"ZIP archive exceeds the configured limit of {max_host_files:,} files. "
+                    "Change or set to 0 (Unlimited) in System Management -> Upload & Archive Limits."
+                )
 
             # First pass: validate every member name for path traversal / Zip-Slip
             # and detect whether all files share a single wrapper root directory.
@@ -1896,9 +1985,12 @@ def register_routes(app):
                         if not chunk:
                             break
                         total_written += len(chunk)
-                        if total_written > _MAX_HOST_ZIP_BYTES:
+                        if max_host_bytes > 0 and total_written > max_host_bytes:
                             dst_fh.close()
-                            raise ValueError("ZIP extraction exceeded the 2 GB decompressed size limit.")
+                            raise ValueError(
+                                f"ZIP extraction exceeded the configured {limits['max_host_zip_gb']} GB decompressed limit. "
+                                "Change or set to 0 (Unlimited) in System Management -> Upload & Archive Limits."
+                            )
                         dst_fh.write(chunk)
                 extracted_files.append(rel_out)
                 if len(safe_parts) >= 2:

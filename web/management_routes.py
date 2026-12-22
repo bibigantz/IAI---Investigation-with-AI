@@ -243,6 +243,45 @@ def register_management_routes(app):
             "memory": mem,
         })
 
+    @app.route("/api/management/upload-limits", methods=["GET"])
+    def get_management_upload_limits():
+        from core.utils import get_upload_limits
+        return jsonify({"success": True, **get_upload_limits()})
+
+    @app.route("/api/management/upload-limits", methods=["POST"])
+    def update_management_upload_limits():
+        from db.models import SystemSetting
+        data = _json_dict()
+        try:
+            max_files = int(data.get("max_host_zip_files", 0))
+            if max_files < 0:
+                return jsonify({"success": False, "error": "max_host_zip_files must be 0 (unlimited) or a positive integer."}), 400
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "max_host_zip_files must be an integer."}), 400
+        try:
+            max_gb = float(data.get("max_host_zip_gb", 0))
+            if not math.isfinite(max_gb) or max_gb < 0:
+                return jsonify({"success": False, "error": "max_host_zip_gb must be 0 (unlimited) or a positive number."}), 400
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "max_host_zip_gb must be a number."}), 400
+
+        now = datetime.now(timezone.utc).isoformat()
+        with get_session() as session:
+            for k, v in (("max_host_zip_files", str(max_files)), ("max_host_zip_gb", str(max_gb))):
+                row = session.get(SystemSetting, k)
+                if row is None:
+                    session.add(SystemSetting(key=k, value=v, updated_at=now))
+                else:
+                    row.value = v
+                    row.updated_at = now
+        actor = current_user()["username"]
+        bridge.log_event(
+            "MANAGEMENT",
+            f"Upload limits updated by {actor}: max_files={max_files or 'Unlimited'}, max_gb={max_gb or 'Unlimited'}",
+            level="WARN",
+        )
+        return jsonify({"success": True, "max_host_zip_files": max_files, "max_host_zip_gb": max_gb})
+
     @app.route("/api/management/operations/maintenance", methods=["POST"])
     def toggle_maintenance_mode():
         data = _json_dict()

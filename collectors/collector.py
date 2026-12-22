@@ -1297,6 +1297,14 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
 
 def main(argv=None):
     global STAGING_ROOT
+    # Force line-buffered UTF-8 stdout/stderr so live logs stream line-by-line
+    # immediately when invoked from IAI_Server.exe --run-collector over a pipe.
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="IAI Forensic Collection Engine")
     parser.add_argument("--drive", help="Target drive letter (e.g. D:). Omit for interactive selection.")
     parser.add_argument("--folder", help="Ingest a single arbitrary folder (any depth, any drive) instead of a whole drive. Takes precedence over --drive.")
