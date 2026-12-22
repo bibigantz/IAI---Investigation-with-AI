@@ -357,6 +357,29 @@
             <p class="form-hint" id="llm-test-result" style="margin-top:0.4rem;"></p>
         </div>
 
+        <div class="panel" id="mgmt-ghidra-panel">
+            <div class="panel-header">
+                <div>
+                    <div class="panel-title">Ghidra MCP Reverse Engineering Server (Optional)</div>
+                    <p class="panel-meta" style="margin-bottom:0;">IAI includes <strong>Built-in Offline PE Reverse Engineering</strong> (<code>pefile</code> + <code>FLOSS</code> + <code>CAPA</code> + XOR/Base64 + AI) out-of-the-box. If you also run an external Ghidra MCP server on your LAN or workstation for full C decompilation, configure it below.</p>
+                </div>
+                <span class="role-badge" id="ghidra-status-badge">Built-in Offline PE RE</span>
+            </div>
+            <div class="form-group" style="margin-top: var(--sp-3);">
+                <label class="form-label" for="ghidra-mcp-url">Ghidra MCP SSE URL (optional)</label>
+                <input type="text" id="ghidra-mcp-url" class="form-input" placeholder="e.g. http://192.168.1.50:8080/sse (leave blank to use Built-in Offline PE RE)">
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="ghidra-mcp-command">Or Local Stdio Command (optional)</label>
+                <input type="text" id="ghidra-mcp-command" class="form-input" placeholder="e.g. ghidra-mcp --headless">
+            </div>
+            <div class="flex gap-2">
+                <button type="button" class="btn btn-primary" onclick="saveGhidraConfig()">Save Ghidra Config</button>
+                <button type="button" class="btn btn-outline" onclick="testGhidraConfig()">Test Ghidra Connection</button>
+            </div>
+            <div id="ghidra-test-result" class="form-hint" style="margin-top:0.5rem;"></div>
+        </div>
+
         {% elif active_tab == 'retention' %}
         <div class="panel" id="mgmt-retention-panel">
             <div class="panel-title">Evidence Storage</div>

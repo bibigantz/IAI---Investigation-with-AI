@@ -3827,6 +3827,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("mgmt-iocs-table-body")) fetchMgmtIocs();
     if (document.getElementById("baselines-table-body")) fetchBaselineHashes();
     if (document.getElementById("llm-provider-label")) fetchLlmConfig();
+    if (document.getElementById("mgmt-ghidra-panel")) fetchGhidraConfig();
     if (document.getElementById("retention-summary-cards")) { fetchRetentionSummary(); fetchRetentionPolicies(); }
     if (document.getElementById("users-table-body")) { fetchUsers(); fetchGlobalAuditLog(); }
 });
@@ -6498,5 +6499,70 @@ async function sendLogCopilotMessage() {
         logCopilotBusy = false;
         if (btn) { btn.disabled = false; btn.textContent = "Send"; }
         input.focus();
+    }
+}
+
+// ==========================================
+// GHIDRA MCP CONFIG (MANAGEMENT -> LLM TAB)
+// ==========================================
+
+async function fetchGhidraConfig() {
+    try {
+        const res = await fetch("/api/management/ghidra-config");
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) return;
+        const urlEl = document.getElementById("ghidra-mcp-url");
+        const cmdEl = document.getElementById("ghidra-mcp-command");
+        const badge = document.getElementById("ghidra-status-badge");
+        if (urlEl) urlEl.value = data.ghidra_mcp_url || "";
+        if (cmdEl) cmdEl.value = data.ghidra_mcp_command || "";
+        if (badge) {
+            badge.textContent = data.configured ? `Ghidra MCP (${data.active_transport})` : "Built-in Offline PE RE";
+            badge.style.color = data.configured ? "var(--state-green)" : "var(--brand)";
+        }
+    } catch (e) {}
+}
+
+async function saveGhidraConfig() {
+    const url = document.getElementById("ghidra-mcp-url")?.value.trim() || "";
+    const cmd = document.getElementById("ghidra-mcp-command")?.value.trim() || "";
+    const out = document.getElementById("ghidra-test-result");
+    try {
+        const res = await fetch("/api/management/ghidra-config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ghidra_mcp_url: url, ghidra_mcp_command: cmd }),
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            if (out) out.textContent = data.error || "Save failed.";
+            showToast(data.error || "Save failed.", "error");
+            return;
+        }
+        showToast("Ghidra configuration saved.", "success");
+        if (out) out.textContent = data.configured ? "Ghidra MCP configured. Click Test Ghidra Connection to verify." : "Cleared -- using Built-in Offline PE Reverse Engineering.";
+        fetchGhidraConfig();
+    } catch (e) {
+        showToast("Save request failed.", "error");
+    }
+}
+
+async function testGhidraConfig() {
+    const out = document.getElementById("ghidra-test-result");
+    if (out) out.textContent = "Testing Ghidra MCP handshake...";
+    try {
+        const res = await fetch("/api/management/ghidra-config/test", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            if (out) out.textContent = data.error || "Connection failed.";
+            showToast(data.error || "Ghidra test failed.", "warning");
+            return;
+        }
+        const tools = Array.isArray(data.tools) ? data.tools.join(", ") : "connected";
+        const msg = `Connected to Ghidra MCP (${data.transport})! Available tools: ${tools || "none listed"}`;
+        if (out) out.textContent = msg;
+        showToast("Ghidra MCP connected!", "success");
+    } catch (e) {
+        if (out) out.textContent = "Ghidra test request failed.";
     }
 }

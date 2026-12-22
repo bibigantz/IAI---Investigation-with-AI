@@ -1833,6 +1833,72 @@ def register_management_routes(app):
         dismiss_missing_symbol(key)
         return jsonify({"success": True, **list_installed_symbols()})
 
+    # ==========================================================================
+    # GHIDRA MCP REVERSE ENGINEERING CONFIG (OPTIONAL EXTERNAL DECOMPILER)
+    # ==========================================================================
+
+    @app.route("/api/management/ghidra-config", methods=["GET"])
+    def get_ghidra_config():
+        from db.models import SystemSetting
+        from agents.file_analysis import mcp_client
+        with get_session() as session:
+            ru = session.get(SystemSetting, "ghidra_mcp_url")
+            rc = session.get(SystemSetting, "ghidra_mcp_command")
+            db_url = (ru.value or "").strip() if ru else ""
+            db_cmd = (rc.value or "").strip() if rc else ""
+        spec = mcp_client.get_ghidra_spec()
+        return jsonify({
+            "success": True,
+            "ghidra_mcp_url": db_url,
+            "ghidra_mcp_command": db_cmd,
+            "configured": mcp_client.is_configured(spec),
+            "active_transport": spec.transport if mcp_client.is_configured(spec) else "builtin_pe_re",
+        })
+
+    @app.route("/api/management/ghidra-config", methods=["POST"])
+    def save_ghidra_config():
+        from db.models import SystemSetting
+        from agents.file_analysis import mcp_client
+        data = _json_dict()
+        url = _str_strip(data.get("ghidra_mcp_url"))
+        cmd = _str_strip(data.get("ghidra_mcp_command"))
+        if url:
+            err = _validate_llm_url(url)
+            if err:
+                return jsonify({"success": False, "error": f"Invalid Ghidra MCP URL: {err}"}), 400
+        now = datetime.now(timezone.utc).isoformat()
+        actor = current_user()["username"]
+        with get_session() as session:
+            for k, v in (("ghidra_mcp_url", url), ("ghidra_mcp_command", cmd)):
+                row = session.get(SystemSetting, k)
+                if row is None:
+                    session.add(SystemSetting(key=k, value=v, updated_at=now))
+                else:
+                    row.value = v
+                    row.updated_at = now
+        spec = mcp_client.get_ghidra_spec()
+        bridge.log_event("SYSTEM", f"Ghidra MCP configuration updated by {actor} (configured={mcp_client.is_configured(spec)})", level="INFO")
+        return jsonify({
+            "success": True,
+            "ghidra_mcp_url": url,
+            "ghidra_mcp_command": cmd,
+            "configured": mcp_client.is_configured(spec),
+        })
+
+    @app.route("/api/management/ghidra-config/test", methods=["POST"])
+    def test_ghidra_config():
+        from agents.file_analysis import mcp_client
+        spec = mcp_client.get_ghidra_spec()
+        if not mcp_client.is_configured(spec):
+            return jsonify({
+                "success": False,
+                "error": "No external Ghidra MCP URL or command is saved. IAI is currently using Built-in Offline PE Reverse Engineering (pefile + FLOSS + CAPA + XOR/Base64 + AI).",
+            }), 400
+        res = asyncio.run(mcp_client.test_mcp_connection(spec, timeout=15.0))
+        if not res.get("ok"):
+            return jsonify({"success": False, "error": res.get("error", "Ghidra MCP connection failed.")}), 502
+        return jsonify({"success": True, **res})
+
 
 def _exclusion_rule_dict(r):
     return {

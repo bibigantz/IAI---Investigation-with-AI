@@ -94,8 +94,47 @@ def get_ghidra_spec() -> MCPServerSpec:
     if db_url:
         return MCPServerSpec(name="Ghidra", transport="sse", url=db_url, timeout=120.0, explicitly_configured=True)
     if db_cmd:
-        return MCPServerSpec(name="Ghidra", transport="stdio", command=db_cmd, timeout=120.0, explicitly_configured=True)
+        try:
+            parts = shlex.split(db_cmd, posix=False)
+            parts = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a for a in parts]
+        except ValueError:
+            parts = db_cmd.split()
+        cmd = parts[0] if parts else db_cmd
+        args = parts[1:] if len(parts) > 1 else []
+        return MCPServerSpec(name="Ghidra", transport="stdio", command=cmd, args=args, timeout=120.0, explicitly_configured=True)
     return MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghidra-mcp")
+
+
+async def test_mcp_connection(server: MCPServerSpec, timeout: float = 15.0) -> Dict[str, Any]:
+    """Perform a real MCP handshake (initialize + list_tools) to verify
+    the Ghidra MCP server is reachable and responding."""
+    from mcp import ClientSession, StdioServerParameters
+    if server.transport == "sse":
+        if not server.url:
+            return {"ok": False, "error": "Ghidra MCP URL is empty."}
+        from mcp.client.sse import sse_client
+        client_ctx = sse_client(server.url)
+    else:
+        if not server.command:
+            return {"ok": False, "error": "Ghidra MCP command is empty."}
+        params = StdioServerParameters(command=server.command, args=server.args, env=server.env or None)
+        from mcp.client.stdio import stdio_client
+        client_ctx = stdio_client(params)
+
+    async def _probe():
+        async with client_ctx as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                tools_resp = await session.list_tools()
+                names = [t.name for t in (getattr(tools_resp, "tools", None) or [])]
+                return {"ok": True, "transport": server.transport, "tools": names}
+
+    try:
+        return await asyncio.wait_for(_probe(), timeout=timeout)
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": f"Connection timed out after {int(timeout)}s."}
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:260]}"}
 
 
 def is_configured(server: MCPServerSpec) -> bool:
@@ -166,13 +205,18 @@ class SDKMCPBackend(MCPBackend):
         except asyncio.TimeoutError:
             raise MCPError(f"{server.name} MCP call '{tool_name}' timed out after {server.timeout}s")
 
-        if result.isError:
+        is_err = getattr(result, "is_error", None)
+        if is_err is None:
+            is_err = getattr(result, "isError", False)
+        if is_err:
             raise MCPError(f"{server.name} MCP tool '{tool_name}' returned an error: {_extract_text(result)}")
 
         # Prefer the SDK's structured result field when the server sets it --
         # most MCP tool servers designed for automation (rather than pure
         # chat-tool use) return their real payload here, not as text.
-        structured = getattr(result, "structuredContent", None)  # absent on older mcp SDKs
+        structured = getattr(result, "structured_content", None)
+        if structured is None:
+            structured = getattr(result, "structuredContent", None)  # older mcp SDKs
         if structured is not None:
             return structured
 
@@ -203,6 +247,8 @@ async def call_tool(
     timeout, malformed response) -- logs a warning through the bridge if one
     is running, and returns {} so the calling agent can submit a partial/
     degraded report instead of taking the whole investigation down."""
+    if server is GHIDRA_MCP:
+        server = get_ghidra_spec()
     try:
         return await _backend.call_tool(server, tool_name, arguments or {})
     except Exception as e:

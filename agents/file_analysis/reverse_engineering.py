@@ -565,6 +565,12 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
                 continue
             key = str(anomaly.get("filepath", ""))
             indexed = function_index.get(key)
+            if not indexed and key:
+                norm_key = key.replace("\\", "/").lower()
+                for fk, fval in function_index.items():
+                    if fk.replace("\\", "/").lower() == norm_key:
+                        indexed = fval
+                        break
             if not indexed and "::" not in key:
                 # LLM dropped the file prefix -- accept only if unambiguous.
                 matches = [k for k in function_index if k.endswith("::" + key)]
@@ -621,7 +627,7 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
         for f, indexed in rename_targets:
             if not f.suggested_rename:
                 continue
-            result = await mcp_client.call_tool(mcp_client.GHIDRA_MCP, "rename_function", {
+            result = await mcp_client.call_tool(mcp_client.get_ghidra_spec(), "rename_function", {
                 "path": indexed["staged_path"], "address": f.address,
                 "old_name": f.function_name, "new_name": f.suggested_rename,
             })
