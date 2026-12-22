@@ -162,11 +162,11 @@ def _build_html() -> str:
     <div>6. טופולוגיה דינמית ובקרת סוכנים (HITL)</div>
     <div>2. התחברות, הרשמה, אישור Admin ותפקידים</div>
     <div>7. שלושת מנועי החקירה וכיסוי פורנזי</div>
-    <div>3. איסוף מרוחק עם IAI_Collector.exe ואריזת ZIP</div>
+    <div>3. איסוף מרוחק וצילום RAM (3 מצבים)</div>
     <div>8. תחקור ממצאים (Findings) וספריית IOCs</div>
-    <div>4. פתיחת חקירה ב-Launch Hub (4 דרכי הזנה)</div>
-    <div>9. ממשק ניהול השרת (Admin GUI)</div>
-    <div>5. שליטה בזמן אמת (SUPERVISED מול AUTOMATIC)</div>
+    <div>4. פתיחת חקירה ב-Launch Hub המשודרג</div>
+    <div>9. ממשק ניהול השרת, מגבלות ZIP ו-LLM אופליין</div>
+    <div>5. שליטה בזמן אמת, סרגלי התקדמות ו-HITL</div>
     <div>10. אבטחת מידע, שרשרת ראיות ופתרון תקלות</div>
   </div>
 </div>
@@ -229,45 +229,55 @@ def _build_html() -> str:
 
 <!-- CH 3 -->
 <div class="chapter chapter-break">
-  <div class="ch-title"><span class="ch-num">פרק 3</span> איסוף פורנזי מרוחק עם IAI_Collector.exe ואריזת ZIP אוטומטית</div>
+  <div class="ch-title"><span class="ch-num">פרק 3</span> איסוף פורנזי מרוחק וצילום זיכרון RAM עם IAI_Collector.exe</div>
+  <p>את <code>IAI_Collector.exe</code> מריצים <strong>ישירות על עמדת היעד</strong> כ-<strong>Local Administrator</strong>, ורצוי מתוך <strong>כונן USB חיצוני</strong> עם נפח פנוי של לפחות <code dir="ltr">Target RAM + 3 GB</code> כדי לא לדרוס ראיות על דיסק העמדה.</p>
   <ol>
-    <li>התחבר לעמדת היעד המרוחקת (RDP / WinRM / PSExec) עם הרשאות <strong>Local Administrator</strong> וצור תיקייה <code dir="ltr">C:\IAI_Triage\</code>.</li>
-    <li>הורד את <code>IAI_Collector.exe</code> ישירות מהשרת (מה-Launch Hub או ממסך הניהול), העתק אותו לעמדת היעד ואמת SHA-256 במידת הצורך.</li>
-    <li>לחץ לחיצה ימנית &larr; <strong>Run as administrator</strong> (או הרץ: <code dir="ltr">IAI_Collector.exe --drive C: --scope ALL --no-pause</code>).</li>
-    <li>הכלי אוסף את כל הראיות לתיקייה <code dir="ltr">IAI_Collection_&lt;HOST&gt;_&lt;TIMESTAMP&gt;\</code> ודוחס אותה אוטומטית לקובץ <code>.zip</code> יחיד.</li>
-    <li>בצע <strong>Copy-Paste</strong> של קובץ ה-<code>.zip</code> היחיד אל תחנת האנליסט &mdash; <strong>אין צורך לחלץ מקומית!</strong></li>
+    <li>הורד את <code>IAI_Collector.exe</code> ישירות מהשרת והעתק אותו לכונן ה-USB (או ל-<code dir="ltr">C:\\IAI_Triage\\</code>). ניתן לאמת SHA-256 עם <code>certutil</code>.</li>
+    <li><strong>צילום RAM חי (Order of Volatility):</strong> הנח כלי צילום זיכרון חתום (<code>winpmem_mini_x64_rc2.exe</code>, <code>DumpIt.exe</code>, <code>MagnetRAMCapture.exe</code> או <code>RamCapture64.exe</code>) ליד <code>IAI_Collector.exe</code> או בתיקיית משנה <code dir="ltr">tools\\</code>. הכלי מבצע את צילום ה-RAM <strong>ראשון</strong> ל-<code dir="ltr">MemoryDumps\\raw\\</code> וכן אוסף קבצי <code>MEMORY.DMP</code> ו-<code>Minidump</code> קיימים.</li>
+    <li><strong>הרצה ובחירת מצב (3 מצבים):</strong> לחיצה ימנית &larr; <strong>Run as administrator</strong> (או <code dir="ltr">--mode</code> בשורת הפקודה):
+      <ul>
+        <li><strong>[1] Machine Only</strong> (<code dir="ltr">--mode machine</code>) &mdash; איסוף ראיות Windows ודיסק בלבד ללא RAM.</li>
+        <li><strong>[2] Machine + Memory</strong> (<code dir="ltr">--mode full</code>) &mdash; צילום RAM חי תחילה + כלל ראיות העמדה.</li>
+        <li><strong>[3] Memory Only</strong> (<code dir="ltr">--mode memory</code>) &mdash; צילום RAM חי וקבצי Crash Dump בלבד לניתוח Volatility3 מהיר.</li>
+      </ul>
+    </li>
+    <li>הכלי אורז אוטומטית לקובץ <code>.zip</code> יחיד בתקן <strong>ZIP64</strong> (עם <code>ZIP_STORED</code> ללא דחיסה איטית לקבצי זיכרון <code>&gt;= 256 MB</code>) ומציג SHA-256. העתק את ה-<code>.zip</code> לתחנת האנליסט &mdash; <strong>אין צורך לחלץ מקומית!</strong></li>
   </ol>
   <div class="terminal">========================================================================
-  COLLECTION COMPLETE
+  IAI FORENSIC COLLECTOR -- SELECT MODE
+  [1] Machine Only       (--mode machine)
+  [2] Machine + Memory   (--mode full)
+  [3] Memory Only        (--mode memory)
 ========================================================================
-  Output folder       : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022
-  <span class="hl">READY-TO-UPLOAD ZIP : C:\IAI_Triage\IAI_Collection_WS-FINANCE01_20261217_141022.zip</span>
-  Files archived      : 418  |  Archive size : 42.65 MB
+  COLLECTION COMPLETE
+  Output folder       : E:\\IAI_Triage\\IAI_Collection_WS-FINANCE01_20261222_141022
+  <span class="hl">READY-TO-UPLOAD ZIP : E:\\IAI_Triage\\IAI_Collection_WS-FINANCE01_20261222_141022.zip</span>
+  Files archived      : 419 (incl. MemoryDumps\\raw\\WS-FINANCE01.raw)  |  ZIP64
   Archive SHA-256     : 8f9c2a...e41b
 ========================================================================</div>
 </div>
 
 <!-- CH 4 -->
 <div class="chapter">
-  <div class="ch-title"><span class="ch-num">פרק 4</span> פתיחת חקירה ב-Launch Hub (4 דרכי הזנה)</div>
+  <div class="ch-title"><span class="ch-num">פרק 4</span> פתיחת חקירה ב-Launch Hub המשודרג</div>
   <ol>
-    <li><strong>Host Investigation (חקירת עמדה) &mdash; העלאת ZIP:</strong> בחר את קובץ ה-<code>.zip</code> מ-<code>IAI_Collector.exe</code>, בחר Scope (<code>ALL</code>/<code>WINDOWS</code>/<code>FILE</code>/<code>MEMORY</code>), הוסף הקשר אירוע ולחץ <strong>Upload ZIP &amp; Create Investigation</strong>. השרת מאמת ZIP, מפעיל הגנת Zip-Slip/Zip-Bomb, פותח חקירה חדשה ומתחיל ניתוח.</li>
-    <li><strong>כונן מחובר או תיקייה מקומית:</strong> בחר כונן או לחץ <strong>Browse&hellip;</strong> לסריקת תיקייה נקודתית.</li>
-    <li><strong>קבצים חשודים, Deep File Extraction ו-Memory Dumps:</strong> צרף קבצים (כולל ZIP מוגן בסיסמה <code>infected</code>) ודאמפים של זיכרון (<code>.raw</code>/<code>.dmp</code>/<code>.vmem</code>).</li>
-    <li><strong>המשך חקירה קיימת:</strong> בחר חקירה מ-<strong>Existing Staging Sessions</strong> ולחץ <strong>Resume Selected Session</strong>.</li>
+    <li><strong>טאב Remote Host ZIP (מומלץ):</strong> העלאת קובץ ה-<code>.zip</code> מ-<code>IAI_Collector.exe</code> עם <strong>סרגל התקדמות חי</strong> (אחוזי העלאה &larr; חילוץ) והגנת Zip-Slip. ברירת המחדל היא <strong>ללא מגבלת קבצים או נפח (Unlimited)</strong> (ניתנת לשינוי בממשק ה-Admin). ארכיוני <code>Memory Only</code> מזוהים אוטומטית ל-Scope של <code>MEMORY</code>, וקבצי <code>.raw</code>/<code>.dmp</code>/<code>.vmem</code> בשורש מנותבים אוטומטית ל-<code>MemoryDumps/raw/</code>.</li>
+    <li><strong>טאב Local Drive, Folder &amp; Files:</strong> בחירת כונן מחובר או תיקייה (<strong>Browse&hellip;</strong> + <strong>Clear</strong>), ואזור <strong>Evidence Attachments</strong> מתקפל לצירוף קבצים חשודים (כולל ZIP בסיסמת <code>infected</code>) ודאמפים של זיכרון.</li>
+    <li><strong>המשך חקירה קיימת:</strong> בחירה מ-<strong>Existing Staging Sessions</strong> ולחיצה על <strong>Resume Selected Session</strong>.</li>
   </ol>
   <div class="figure">
     <img src="{imgs['img2']}" alt="מסך Launch Hub">
-    <div class="figcaption">איור 2: מסך ה-Launch Hub &mdash; כרטיס הורדת Collector והעלאת Host ZIP, יצירת חקירה חדשה והמשך חקירות קיימות.</div>
+    <div class="figcaption">איור 2: מסך ה-Launch Hub המשודרג &mdash; טאב העלאת Remote Host ZIP, טאב כונן/תיקייה/קבצים מקומיים והמשך חקירות קיימות.</div>
   </div>
 </div>
 
 <!-- CH 5 & 6 -->
 <div class="chapter chapter-break">
-  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת &mdash; SUPERVISED (HITL) מול AUTOMATIC</div>
+  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת, סרגלי התקדמות ו-HITL</div>
   <ul>
     <li><strong>SUPERVISED (ברירת מחדל):</strong> כל סוכן עוצר במצב <strong>YELLOW</strong> וממתין לאישור האנליסט (<code>Approve</code> / <code>Revise</code>).</li>
     <li><strong>AUTOMATIC:</strong> ריצה רציפה ללא עצירות עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>).</li>
+    <li><strong>סרגלי התקדמות חיים ולוגים משודרגים:</strong> סרגל התקדמות מונפש לכל תהליך (העלאת ZIP, איסוף פורנזי וריצת AI Swarm) + הזרמת לוגים חיה שורה-אחר-שורה בצבעי חומרה (<code>INFO</code>/<code>WARN</code>/<code>ERROR</code>) ללא קפיאת מסך.</li>
     <li><strong>בקרי ריצה:</strong> Pause / Resume, Stop / Continue Collecting (עם שמירת התקדמות), Stop Swarm, Quick Context Injection, Add File ו-Download Report.</li>
   </ul>
 </div>
@@ -283,7 +293,7 @@ def _build_html() -> str:
   </div>
   <div class="figure">
     <img src="{imgs['img3']}" alt="טופולוגיה דינמית">
-    <div class="figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית של היררכיית 27 סוכני החקירה.</div>
+    <div class="figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית (כולל מסך מלא ו-<code>Esc</code>) של היררכיית 36 סוכני החקירה.</div>
   </div>
   <div class="figure" style="margin-top:8px;">
     <img src="{imgs['img4']}" alt="מרכז בקרת סוכנים">
@@ -322,7 +332,7 @@ def _build_html() -> str:
 <!-- CH 9 -->
 <div class="chapter chapter-break">
   <div class="ch-title"><span class="ch-num">פרק 9</span> ממשק ניהול השרת (System Management &mdash; Admin GUI)</div>
-  <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד ב-<code dir="ltr">/management</code> ומרכז את כלל כלי התפעול והאבטחה: סטטוס שרת (Uptime, RAM, דיסק, DB), Maintenance Mode, Force Reset Pipeline, גיבוי SQLite מקוון, ניקוי העלאות זמניות, Live Logs Viewer, אישור/ביטול משתמשים, חוקי Exclusion/Baselines/YARA/Sigma, הגדרת ספק LLM ומדיניות Retention.</p>
+  <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד ב-<code dir="ltr">/management</code> ומרכז את כלל כלי התפעול והאבטחה: סטטוס שרת (Uptime, RAM, דיסק, DB), Maintenance Mode, Force Reset Pipeline, גיבוי SQLite מקוון, ניקוי העלאות זמניות, <strong>Upload &amp; Archive Limits</strong> (<code>0</code> = ללא הגבלת קבצים או נפח ל-ZIP), Live Logs Viewer, אישור/ביטול משתמשים, חוקי Exclusion/Baselines/YARA/Sigma, הגדרת ספק LLM אופליין ומדיניות Retention.</p>
   <div class="figure">
     <img src="{imgs['img7']}" alt="סטטוס שרת">
     <div class="figcaption">איור 7: לשונית Server Status &amp; Controls &mdash; מדדי שרת חיים, מצב תחזוקה, גיבוי DB והורדת Collector.</div>
@@ -341,7 +351,7 @@ def _build_html() -> str:
   </div>
   <div class="figure" style="margin-top:8px;">
     <img src="{imgs['img10']}" alt="הגדרת LLM">
-    <div class="figcaption">איור 10: לשונית LLM Provider Configuration &mdash; הגדרת Open WebUI אופליין או API חיצוני ובדיקת חיבור.</div>
+    <div class="figcaption">איור 10: לשונית LLM Provider Configuration &mdash; מצב Custom (Base URL + API Key אופציונלי + כפתור <strong>Fetch Models</strong> + תעודת HTTPS פנימית/Self-Signed ועקיפת Proxy ל-LAN).</div>
   </div>
 </div>
 
@@ -352,8 +362,11 @@ def _build_html() -> str:
     <thead><tr><th style="width:28%;">נושא / תקלה</th><th>פתרון והנחיה מבצעית</th></tr></thead>
     <tbody>
       <tr><td><strong>שגיאת CSRF (403)</strong></td><td>כל הטפסים והבקשות מוגנים ב-CSRF Token. אם הסשן פג או השרת אותחל, רענן את הדף (<code>F5</code>).</td></tr>
-      <tr><td><strong>אזהרת Admin ב-Collector</strong></td><td>הפעל מחדש דרך לחיצה ימנית &larr; <strong>Run as administrator</strong> לאיסוף <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td></tr>
-      <tr><td><strong>דחיית קובץ ZIP (Zip-Slip)</strong></td><td>העלה אך ורק את ה-<code>.zip</code> שנוצר ע"י <code>IAI_Collector.exe</code>; השרת חוסם <code>..</code>, Symlinks ו-Zip-Bombs.</td></tr>
+      <tr><td><strong>אזהרת Admin ב-Collector</strong></td><td>הפעל מחדש דרך לחיצה ימנית &larr; <strong>Run as administrator</strong> על עמדת היעד לאיסוף RAM, <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td></tr>
+      <tr><td><strong>צילום RAM לא התבצע</strong></td><td>הנח כלי חתום (<code>winpmem_mini_x64_rc2.exe</code> / <code>DumpIt.exe</code> / <code>MagnetRAMCapture.exe</code> / <code>RamCapture64.exe</code>) ליד <code>IAI_Collector.exe</code> או ב-<code>tools\\</code>, והרץ מ-USB עם <code>RAM + 3 GB</code> פנויים.</td></tr>
+      <tr><td><strong>שליטה במגבלות העלאת ZIP</strong></td><td>ברירת המחדל היא <strong>Unlimited</strong> (<code>0</code>). לשינוי המגבלות: <strong>System Management &rarr; Server Status &rarr; Upload &amp; Archive Limits</strong> (ללא צורך בבנייה מחדש).</td></tr>
+      <tr><td><strong>חיבור LLM אופליין / שגיאת SSL</strong></td><td>ב-<code>/management/llm</code> בחר <strong>Custom</strong>, הזן Base URL ו-API Key, סמן <strong>Allow self-signed / internal HTTPS certificate</strong> ולחץ <strong>Fetch Models</strong> (עקיפת Proxy ל-LAN וגילוי <code>/v1</code> אוטומטי).</td></tr>
+      <tr><td><strong>דחיית קובץ ZIP (Zip-Slip)</strong></td><td>העלה אך ורק את ה-<code>.zip</code> שנוצר ע"י <code>IAI_Collector.exe</code>; השרת חוסם <code>..</code> ו-Symlinks מסוכנים.</td></tr>
       <tr><td><strong>שרשרת ראיות (Chain of Custody)</strong></td><td>תעד את ה-SHA-256 של ה-<code>.zip</code> ואת <code>hash_manifest.csv</code>. המערכת רושמת את זהות המשתמש המאומתת בכל Audit Log.</td></tr>
       <tr><td><strong>הפעלה בסביבה מנותקת</strong></td><td>חלץ את <code>IAI_Offline_Server.zip</code> והרץ <code>start_server.bat</code> &mdash; 100% אופליין ללא Python/pip/CDN.</td></tr>
       <tr><td><strong>Pipeline תקוע</strong></td><td>בממשק ה-Admin &larr; <strong>Server Status</strong> לחץ על <strong>Force Reset Pipeline</strong>.</td></tr>
