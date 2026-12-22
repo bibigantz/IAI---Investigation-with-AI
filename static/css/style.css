@@ -178,13 +178,25 @@ body {
 }
 
 ::selection {
-    background: rgba(45, 212, 191, 0.28);
-    color: #fff;
+    background: rgba(45, 212, 191, 0.32);
+    color: #ffffff;
 }
 
-html[data-theme="light"] ::selection {
-    background: rgba(13, 148, 136, 0.22);
-    color: #111827;
+html[data-theme="light"] ::selection,
+html[data-theme="light"] input::selection,
+html[data-theme="light"] textarea::selection {
+    background: #0f766e;
+    color: #ffffff;
+    text-shadow: none;
+}
+
+html[data-theme="light"] .terminal-stream ::selection,
+html[data-theme="light"] .code-viewer ::selection,
+html[data-theme="light"] .help-content pre ::selection,
+html[data-theme="light"] #mgmt-logs-viewer ::selection {
+    background: #2dd4bf;
+    color: #042f2e;
+    text-shadow: none;
 }
 
 a { color: inherit; }
