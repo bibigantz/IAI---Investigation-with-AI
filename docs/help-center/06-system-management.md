@@ -79,36 +79,46 @@ The **exclusion impact** count shown next to each rule (e.g. "Suppressing
 findings — use it to sanity-check that a new rule isn't suppressing far
 more than you expected.
 
-### Baseline / Golden-Image Whitelisting {#baseline-whitelisting}
+### Baseline / Golden-Image Whitelisting (Color-Coded Domain Sections) {#baseline-whitelisting}
 
 A dedicated sub-tab for bulk-importing known-good file hashes (e.g. from a
 clean reference image's hash manifest) as exclusion rules in one action,
-rather than one at a time.
+organized visually into **color-coded Domain sections** (for example:
+`Corp-Prod`, `DMZ-Web`, `Lab-Win11`). Every active baseline hash still
+protects **all** investigations platform-wide; Domain sections and colors
+keep large golden-image libraries clean and scannable for analysts.
 
 ### Step-by-step {#baseline-import-steps}
 
 1. Go to **Baseline / Golden-Image Whitelisting**.
-2. Click **+ Import Hash List**.
-3. Paste one hash per line (MD5/SHA1/SHA256 — mixed lengths are fine, each
-   becomes its own rule).
-4. Give a shared reason (defaults to "Golden-image baseline import").
-5. Submit — each hash becomes its own "Mark as excluded" file-hash rule, all
-   visible and individually toggleable/deletable on this same tab.
+2. Click **+ Import Hash List** (or upload a `.txt`/`.csv` hash manifest).
+3. Enter or select a **Domain / Environment** name and pick a **section
+   color** using the preset swatches or custom color picker.
+4. Paste one hash per line (MD5/SHA1/SHA256 — mixed lengths are fine, each
+   becomes its own rule) and give a shared reason (defaults to
+   "Golden-image baseline import").
+5. Submit — each hash becomes its own "Mark as excluded" file-hash rule,
+   grouped under its collapsible, color-accented **Domain section**.
+6. Use the **Domain filter pills** at the top to focus on one environment,
+   or click the **inline color swatch** on any Domain section header to
+   re-color it at any time.
 
 ![Baseline Import modal with a pasted list of golden-image hashes](placeholder-baseline-import.png)
-*Figure 3: The baseline import textarea with a dozen pasted SHA-256 hashes and the reason field set to "Windows 11 23H2 golden image, build 2026-06."*
+*Figure 3: The baseline import textarea with a dozen pasted SHA-256 hashes, a Domain tag, custom color swatch, and reason set to "Windows 11 23H2 golden image, build 2026-06."*
 
 ---
 
 ## YARA & Sigma Rules `#AgentConfiguration #MalwareTriage` {#yara-rules}
 
-### YARA — fully wired into the pipeline {#yara-rules-detail}
+### YARA — fully wired into the pipeline (with YARA-Forge Core bundled) {#yara-rules-detail}
 
-Rules you add here are **actually executed**, not just catalogued: every
-active rule runs against every raw evidence file during the File Analysis
+Out of the box, IAI bundles and auto-loads the **YARA-Forge Core** offline
+rule pack (`tools/yara_rules/yara-forge-core.yar`, 7.8 MB) across all
+`tools/yara_rules/` directories. Custom rules you add here are **also
+executed** against every raw evidence file during the File Analysis
 pipeline's Static Triage pass (see
-[File & Malware Analysis](04-file-malware-analysis.md#static-triage-yara)), and a
-match becomes a real finding.
+[File & Malware Analysis](04-file-malware-analysis.md#static-triage-yara)),
+and any match becomes a real finding.
 
 ### Step-by-step {#yara-rule-steps}
 
@@ -143,11 +153,13 @@ rule known_ransomware_note_dropper {
 > instead of silently dropping out. One broken rule never takes down
 > scanning for every other active rule.
 
-### Sigma — executed against every EVTX/Sysmon event {#sigma-rules}
+### Sigma — executed against every EVTX/Sysmon event (120 SigmaHQ rules bundled) {#sigma-rules}
 
-Rules you add here **are actually evaluated** against every event the
-EVTX/Sysmon Correlator extracts, and a match becomes a real finding titled
-"Sigma Match: <rule name>" — same pattern as YARA above.
+Fresh installations automatically load **120 bundled SigmaHQ Windows Core
+rules** offline from `tools/sigma_rules/`. Both those bundled rules and
+any custom rules you add here **are actually evaluated** against every
+event the EVTX/Sysmon Correlator extracts, and a match becomes a real
+finding titled "Sigma Match: <rule name>" — same pattern as YARA above.
 
 > ⚠️ **Warning — this is a real but scoped subset of the Sigma spec, not
 > the full language.** Supported: named `selection`/`filter` blocks (dict =
@@ -186,6 +198,26 @@ immediately, not stored broken.
 
 ---
 
+## Volatility 3 Offline Symbols `#MemoryAnalysis #AgentConfiguration` {#volatility-symbols-management}
+
+`/management/symbols` lets admins manage offline Windows kernel symbol
+tables for Volatility 3 without touching the command line:
+
+- **Missing-symbol alerts**: if a recent memory dump failed due to a
+  missing Windows kernel symbol table, this tab shows the exact
+  `ntkrnlmp.pdb` filename, **GUID**, and **Age** extracted from the dump's
+  RSDS header plus a **1-click Microsoft Symbol Server URL**.
+- **Drag-and-drop uploader**: upload a raw **`.pdb`** file (automatically
+  converted offline into a `.json.xz` ISF symbol table), a pre-built
+  **`.json.xz`** / **`.json`** ISF file, or a full **`windows.zip`**
+  symbol pack.
+- **Automatic cache invalidation**: every upload refreshes Volatility 3's
+  `identifier.cache` immediately. See
+  [Memory Analysis](02-memory-analysis.md#volatility-offline-symbols) for
+  the full walkthrough.
+
+---
+
 ## LLM Provider Configuration `#AgentConfiguration` {#llm-provider-configuration}
 
 Every agent's analysis step, and the Findings page's "Deep Analyze"
@@ -209,9 +241,14 @@ save anything by itself — you still click Save Configuration.
   behavior against a known-good cloud model while you have connectivity —
   switch back to Open WebUI before running anything on an actual
   air-gapped engagement. Get a free key at `aistudio.google.com/apikey`.
-- **Custom / other OpenAI-compatible endpoint** — leaves whatever you've
-  already typed alone; for any other provider (a different local model
-  server, a different cloud provider) not covered by the two presets above.
+- **Custom / other OpenAI-compatible endpoint** — ideal for any local or
+  air-gapped OpenAI-compatible server (DeepSeek, vLLM, Ollama, LM Studio,
+  LiteLLM, local reverse proxy). You only need **Base URL** and **API
+  Key** — click **Fetch Models** to query `/v1/models` and pick the model
+  from a dropdown automatically. Includes automatic DeepSeek `<think>`
+  reasoning-tag stripping, optional self-signed HTTPS support, and
+  automatic proxy bypass for LAN/private IPs so air-gapped endpoints work
+  reliably.
 
 ### Step-by-step: pointing this at your offline Open WebUI instance {#llm-config-steps}
 
@@ -263,11 +300,23 @@ Findings-page "Deep Analyze" enrichment call.
 > error against a URL you're sure is otherwise correct, double check that
 > suffix against your specific Open WebUI version's docs.
 
-> ⚠️ **Warning — this only configures the LLM.** The Ghidra and CAPA MCP servers
-> and the optional capa/FLOSS binaries and YARA rule pack have their own environment-variable
-> configuration (`GHIDRA_MCP_*`, `CAPA_MCP_*`, `CAPA_PATH`, `FLOSS_PATH`, `YARA_RULES_DIR`) — there is no
-> Management-page UI for those yet. See
-> [File & Malware Analysis](04-file-malware-analysis.md#malware-optional-tooling).
+### Ghidra MCP Configuration (Auto-Launched & Optional Override) {#ghidra-mcp-config}
+
+Directly below the LLM form on `/management/llm` is the **Ghidra MCP**
+section:
+
+- **Zero-config default**: leave the override fields blank and IAI
+  automatically launches its built-in MCP server (`--run-ghidra-mcp`) on
+  demand, auto-discovering any local Ghidra Headless installation or
+  seamlessly running the Built-in Offline PE Reverse Engineering engine.
+- **Optional external MCP override**: if you run a dedicated external
+  Ghidra MCP server, enter its command or URL here and click **Test
+  Ghidra Connection** to verify the live MCP handshake and available tools
+  before running an investigation.
+
+Optional environment overrides (`CAPA_MCP_*`, `CAPA_PATH`, `FLOSS_PATH`,
+`YARA_RULES_DIR`) remain supported for advanced deployments — see
+[File & Malware Analysis](04-file-malware-analysis.md#malware-optional-tooling).
 
 ### Individual agent system-prompt overrides {#agent-prompt-overrides}
 
@@ -283,7 +332,15 @@ box per agent, with a Save button.
 
 ---
 
-## Data Lifecycle & Retention {#data-lifecycle-and-retention}
+## Data Lifecycle, Retention & Upload Limits {#data-lifecycle-and-retention}
+
+### Upload & Archive Limits {#upload-archive-limits}
+
+In **Server Status & Controls**, admins can configure the maximum number
+of files allowed inside an uploaded ZIP archive and archive size limits
+without editing code or rebuilding. The default is **`0` (Unlimited)** so
+large host collections from `IAI_Collector.exe` never fail with a
+hardcoded file-count error.
 
 ### Step-by-step: checking storage usage {#retention-storage-steps}
 

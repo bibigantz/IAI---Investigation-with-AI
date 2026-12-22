@@ -8,6 +8,8 @@ automatically based on pipeline status.
 
 ### Step-by-step: starting a new investigation {#new-investigation-steps}
 
+The Setup Hub uses a clean two-tab layout — **New Investigation** and **Existing Cases** — so launching a fresh run and resuming a prior staging folder stay uncluttered.
+
 1. Pick a **scope**: Full System Analysis (all agents), Windows Forensics
    only, File/Malware Analysis only, or Volatility Memory Analysis only.
 2. Pick a **target drive** to collect from, "Skip drive collection" if
@@ -18,15 +20,22 @@ automatically based on pipeline status.
    click down into subfolders (however deeply nested — a folder named
    `test` three levels into a drive works fine); **Use This Folder** fills
    in the path for you, so you never have to type an absolute path by hand.
-   This only ingests that one folder's contents for File/Malware analysis —
-   it doesn't sweep the rest of the drive the way a full drive collection
-   does.
-3. Depending on scope, one or more upload areas appear:
-   - **File upload** (Full/File scope): `.exe`, `.dll`, `.sys`, `.zip`,
-     `.rar`, `.7z`. Password-protected ZIPs are auto-extracted using the
-     common malware analysis password `infected` automatically.
+   Non-standard or unfamiliar folder layouts are automatically inspected by
+   the **Adaptive AI Evidence Router** (`Generic_Evidence_Router_Agent`),
+   which routes recognized Windows, Memory, or File artifacts to the right
+   specialized agents and hands unknown log formats off to the **Generic
+   Cyber Expert** (`Generic_Cyber_Expert_Agent`).
+3. Depending on scope, one or more upload areas appear (with live upload
+   progress bars and **no hardcoded 20,000-file ZIP limit** — archive limits
+   default to `0 = Unlimited` and are configurable in System Management):
+   - **File / Collector ZIP upload** (Full/File scope): `.exe`, `.dll`,
+     `.sys`, `.zip`, `.rar`, `.7z`, including full ZIP64 archives produced
+     by `IAI_Collector.exe`. Password-protected ZIPs are auto-extracted
+     using the common malware analysis password `infected` automatically.
    - **Memory dump upload** (Full/Memory scope): `.raw`, `.dmp`, `.vmem`,
-     `.mem`, `.lime`.
+     `.mem`, `.lime` — or a Memory-Only collector ZIP (automatically routed
+     to `MemoryDumps/raw/` and auto-switched to `MEMORY` scope when no disk
+     artifacts are present).
    - **Deep file extraction** (Full/File scope): a separate "extract and
      stage for analysis" uploader for archives you want unpacked and fed
      straight into the File Analysis pipeline.
@@ -96,21 +105,45 @@ aborted.
 ### The Active Dashboard {#active-dashboard}
 
 Once running: four KPI tiles (pipeline status, execution mode, pending
-HITL approvals, total swarm nodes), Pause/Resume, Stop Swarm (confirms
-before terminating), Download Report (appears once the master report
-exists), a live log terminal (polls every 2 seconds), a quick
+HITL approvals, total swarm nodes), live **progress bars** for every active
+phase (Evidence Collection, AI Swarm Investigation, and File Uploads),
+Pause/Resume, Stop Swarm (confirms before terminating), Download Report
+(appears once the master report exists), a live log terminal (polls every
+2 seconds) paired with the **All-in-One System AI Copilot**, a quick
 case-context injection box that updates the *currently active*
 investigation's context on the fly, and an **Add File** button right next
 to it.
 
-> ℹ️ **Info:** Add File lets you feed a new suspect file into a *running*
-> investigation without stopping it — click it, pick a file, and it's
-> immediately staged into `ProgramDataList/raw/` for the File Analysis
-> pipeline (the same intake path the Setup Hub's Deep File Extraction
-> uploader uses, including automatic ZIP extraction). It joins the pool for
-> whatever analysis pass comes next; it won't retroactively get swept into
-> a File Analysis stage that already finished scanning that category for
-> this run.
+> ℹ️ **Info:** **Add File** lets you feed a new suspect file into a
+> *running* or *completed* investigation without restarting it — click it,
+> pick a file (or ZIP), and IAI immediately stages it into
+> `ProgramDataList/raw/` and **automatically triggers the File & Malware
+> Analysis agent** (`FileAnalysisMaster`) on the newly added file(s). New
+> findings appear on the Findings page as soon as the pass finishes.
+
+### All-in-One System AI Copilot {#ai-copilot}
+
+Sitting right next to the Live Investigation Log Stream is the built-in
+**AI Copilot** — an interactive assistant that has live, secret-free
+visibility into the entire platform:
+
+- **Live investigation awareness**: reads the active log stream, agent
+  states, generated reports, and individual findings (ask it to explain a
+  warning in the logs, summarize a specific agent's output, or dig into a
+  finding).
+- **Full system & tooling awareness**: knows your current server runtime,
+  all 12 bundled forensic binaries, loaded YARA/Sigma rules (including the
+  120 bundled SigmaHQ rules), installed Volatility 3 symbols, staged cases,
+  and user/approval status — with API keys and password hashes strictly
+  redacted.
+- **Built-in documentation expertise**: knows the User Guide, SOP, and
+  Help Center by heart, so you can ask how-to questions about any
+  Management Console setting or triage workflow without leaving the
+  dashboard.
+- **Collapsible (`− Minimize`)**: click **−** in the Copilot header to
+  collapse it into a compact bar when you want a full-width log terminal;
+  your preference is saved in `localStorage`. Available to `viewer`
+  accounts as well (read-only).
 
 When something needs your decision, the **Pending HITL** badge in the
 navbar turns into a flickering red pill so it's hard to miss even if
@@ -150,8 +183,9 @@ page's node-click drawer).
 ![Agent Control Center with an agent selected, showing raw data and AI analysis side by side](placeholder-agent-control-center.png)
 *Figure 4: The Agent Control Center — `MalFind_Injected_Code_Analyzer` selected, raw Volatility output on the left, AI analysis JSON on the right, Approve/Revise controls visible below.*
 
-> ⚠️ **Warning:** the "System Prompt Override" box on this page does not
-> currently affect agent behavior — see
+> ℹ️ **Info:** Saving a **System Prompt Override** on this page takes
+> effect on the *next* run of that agent (it doesn't retroactively rewrite
+> a prompt for an agent already mid-analysis) — see
 > [System Management](06-system-management.md#agent-prompt-overrides).
 
 ---
@@ -176,11 +210,18 @@ Useful for understanding *why* a run behaves the way it does, especially
 under SUPERVISED mode where every approval click is a synchronization
 point:
 
-- **Father Agent execution order is always Memory → Windows → File** —
+- **38-node topology with Adaptive AI Routing**: before the main Father
+  Agents run, Stage 0 (`Generic_Evidence_Router_Agent`) inspects any
+  non-standard or unknown uploaded folders, maps recognized artifacts to
+  the appropriate Windows, Memory, or File staging paths, and dispatches
+  unrecognized evidence formats (such as Linux logs, firewall/web/SIEM
+  exports, or custom cloud dumps) to Stage 4's **Generic Cyber Expert
+  Agent** (`Generic_Cyber_Expert_Agent`) so nothing is silently ignored.
+- **Father Agent execution order is always Memory → Windows → File → Generic Cyber Expert** —
   deliberately, not alphabetical. File Analysis is the terminal handoff
   destination (from Memory Analysis's Injected Code Analyzer), so running
-  it last means a same-run handoff has already landed by the time File
-  Analysis starts.
+  it after Memory & Windows means same-run handoffs have already landed by
+  the time File Analysis starts.
 - **A failed Father Agent doesn't stop the others.** Each runs in its own
   try/except; a failure is recorded and logged, the master report still
   compiles at the end with whatever did complete, and the pipeline status
@@ -199,22 +240,34 @@ point:
 
 ---
 
-## Field Collection Kit {#field-collection-kit}
+## Field Collection Kit (`IAI_Collector.exe`) {#field-collection-kit}
 
-For acquiring evidence on an air-gapped or otherwise Python-less target
-machine: `python build_field_kit.py` (requires `pyinstaller`) produces a
-standalone `dist/IAI_Collection_Kit/run_kit.exe` that needs no Python
-installed on the target. Running it produces an
-`investigation_staging_<timestamp>_<hostname>/` folder in the exact same
-format the built-in collector produces — copy that folder into this
-project's root directory and it shows up in "Existing Staging Sessions"
-like any other investigation. See `field_kit/README.txt` for the full
-walkthrough and `field_kit/rebuild_kit.bat` to rebuild after any collector
-changes.
+For acquiring evidence on an air-gapped or Python-less Windows target
+machine, use the standalone **`IAI_Collector.exe`** (included in the
+release assets or built locally via `python build_collector_exe.py`). Run
+it as Administrator on the target host in any of **three collection
+modes**:
 
-> ℹ️ **Info:** This is for *acquisition* only — analysis still happens back
-> on the main platform after you copy the folder over. The kit doesn't run
-> any agents itself.
+- **`--mode machine`** — collects host forensic artifacts only (Registry
+  hives, EVTX/Sysmon logs, Prefetch, Amcache/Shimcache, MFT, Sysinternals
+  Autoruns, Downloads, Temp, Startup, etc.).
+- **`--mode full`** — collects **both** live physical RAM and host
+  forensic artifacts, following strict **Order of Volatility** (captures
+  RAM first via bundled WinPmem / DumpIt fallback before touching disk
+  artifacts).
+- **`--mode memory`** — captures a live physical RAM dump only, skipping
+  disk artifact collection entirely.
+
+`IAI_Collector.exe` packages its output into a **ZIP64** archive (no 4 GB
+limit) with a live progress display and SHA-256 hash manifest. Upload that
+ZIP directly on the Launch Hub (or copy the extracted
+`investigation_staging_<timestamp>_<hostname>/` folder into the server's
+data directory so it appears under **Existing Cases**).
+
+> ℹ️ **Info:** `IAI_Collector.exe` is for *acquisition* only — analysis
+> happens back on the main IAI server after you transfer the ZIP or
+> staging folder. It never requires Python or internet access on the
+> target machine.
 
 ---
 

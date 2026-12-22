@@ -8,7 +8,27 @@ persisted "overlay" (status, tags, assignment, confidence, comments) layered
 on top so your triage work survives.
 
 ![Findings page with the bulk action bar visible after selecting three findings](placeholder-findings-overview.png)
-*Figure 1: The Findings page with severity filter chips, the "Show dismissed"/"Show excluded" toggles, and the bulk action bar that appears once you select one or more findings.*
+*Figure 1: The Findings page with Smart Search, Quick Hunts, severity filter chips, the "Show dismissed"/"Show excluded" toggles, and the bulk action bar that appears once you select one or more findings.*
+
+---
+
+## Smart Findings Search {#smart-search}
+
+The Findings search bar is a fast, 100% offline DFIR query engine — press **`/`** anywhere on the page to jump into it, and **`Esc`** to clear.
+
+- **Structured operators**: combine any of `sev:` (`critical`, `high`, `medium`, `low`), `agent:`, `mitre:` (e.g. `mitre:T1059`), `tag:`, `status:`, `file:` / `path:`, `ext:` (e.g. `ext:exe`), `conf>=` / `conf<=`, `assigned:`, and `has:file|mitre|tag|lock`.
+- **Boolean & exact matching**: use `-term` to exclude matches (e.g. `-sev:low`), `OR` between alternatives, and `"exact phrases"` in quotes.
+- **Fuzzy typo tolerance & DFIR synonyms**: minor typos (like `powershel`) still match, and common DFIR terms expand automatically (`c2`, `ransom`, `persist`, `cred`, `inject`, `lateral`, `exfil`).
+- **Hit highlighting & Quick Hunts**: matching terms are highlighted inline with `<mark>` tags, and **8 one-click Quick Hunt pills** below the search bar let you jump straight to high-priority patterns (Critical/High, Persistence, Injection, Suspicious Scripts, Credentials, Network/C2, etc.).
+
+---
+
+## Send Suspicious File to File & Malware Analysis (Yes / No) {#send-to-file-analysis}
+
+Whenever Windows Forensics, Memory Analysis, or the Generic Cyber Expert flags a suspicious file (executable, DLL, script, archive, or Office/PDF lure), both the finding card and its Detail Drawer display an inline prompt: **"Send this file to File & Malware Analysis? [Yes] [No]"**.
+
+- Clicking **Yes** immediately runs `FileAnalysisMaster` against that staged file (Static Triage, CAPA, YARA, FLOSS/Ghidra RE, and Verdict Correlator) without restarting the investigation. If the finding came from a remote metadata log and the binary wasn't staged locally, IAI displays a 1-click upload picker so you can drop the file in on the spot.
+- Clicking **No** records your decision and clears the prompt.
 
 ---
 

@@ -80,19 +80,23 @@ infrastructure this codebase can't manufacture on its own.
   those consoles their own fixed `--console-*` color variables in
   `static/css/style.css` that don't change with the theme.
 
-- **Memory Analysis could silently reach out to the internet on an air-gapped machine.** The `vol` CLI defaults to fetching a missing ISF symbol table from `downloads.volatilityfoundation.org` the moment it meets a Windows build it doesn't have cached locally -- exactly the kind of thing that hangs/retries pointlessly with no network. `agents/memory_analysis/volatility_runner.py` now always passes `--offline`, so it only ever uses whatever symbols are already cached locally, same as every other external tool in this codebase degrading gracefully instead of calling out.
+- **Memory Analysis could silently reach out to the internet on an air-gapped machine.** The `vol` CLI defaults to fetching a missing ISF symbol table from `downloads.volatilityfoundation.org` the moment it meets a Windows build it doesn't have cached locally -- exactly the kind of thing that hangs/retries pointlessly with no network. `agents/memory_analysis/volatility_runner.py` now always passes `--offline`, and the new **Volatility 3 Offline Symbols Manager** (`/management/symbols`) automatically extracts the missing `ntkrnlmp.pdb` GUID/Age from the dump's RSDS header, gives you a 1-click Microsoft Symbol Server URL, and converts uploaded `.pdb` files offline into `.json.xz` ISF symbol tables.
+- **Bundled YARA-Forge Core & 120 SigmaHQ Windows Core rules could be shadowed or missing on fresh setups.** `core/utils.py` and `agents/file_analysis/yara_scanner.py` now scan all `tools/yara_rules/` directories (so an empty `IAI_DATA_DIR/tools/yara_rules/` never shadows the bundled 7.8 MB `yara-forge-core.yar`), and `core/sigma_engine.py` auto-loads all 120 bundled SigmaHQ Windows Core rules on fresh databases.
+- **Ghidra MCP required manual server setup.** IAI now bundles and auto-launches its own MCP JSON-RPC 2.0 server (`--run-ghidra-mcp`) with zero configuration — auto-discovering local Ghidra Headless when installed or seamlessly running the Built-in Offline PE Reverse Engineering engine — plus an optional override and **Test Ghidra Connection** button in `/management/llm`.
+- **Hardcoded 20,000-file ZIP upload cap.** Replaced with a Management Console setting defaulting to `0 = Unlimited`, alongside ZIP64 support in `IAI_Collector.exe` for large host + RAM collections.
+- **Light-mode text selection contrast.** Fixed `::selection` styling in `static/css/style.css` across both light surfaces and dark terminal/code panels.
 
 ## Things that depend on infrastructure this platform doesn't bundle {#things-that-need-external-infra}
 
 These aren't bugs to fix in this codebase — they need something outside it
 that this platform deliberately doesn't try to stand up itself.
 
-- **Ghidra decompilation, CAPA, FLOSS and Ghidra rename write-back** are
-  optional. An unconfigured Ghidra/CAPA MCP server is simply not called. A
-  missing capa/FLOSS binary falls back to built-in import heuristics and
-  string decoding, and each agent's summary says which engine it used.
-  Coarse heuristic capabilities (labelled `Heuristic capability:`, Low
-  confidence) are not the same as full capa rule coverage. See
+- **Full Ghidra C decompilation** requires a local Ghidra Headless
+  installation (`analyzeHeadless.bat`) or an external Ghidra MCP server
+  configured in `/management/llm`. Without a full Ghidra install, IAI's
+  auto-launched Ghidra MCP server still runs automatically using its
+  Built-in Offline PE Reverse Engineering engine alongside bundled
+  `tools/capa.exe` and `tools/floss.exe`. See
   [File & Malware Analysis](04-file-malware-analysis.md#malware-optional-tooling).
 - **No dynamic (sandbox) analysis.** File Analysis is static-only by
   design. A packed binary whose real behaviour only appears at runtime

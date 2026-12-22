@@ -7,25 +7,66 @@ image per investigation and hands its four leaf agents' findings up to the
 main Findings dashboard. It only activates when the investigation scope is
 `ALL` or `MEMORY`.
 
-> ⚠️ **Warning — where to put the memory image.** Volatility only ever looks
-> in `<staging_folder>/MemoryDumps/raw/`. If you're supplying an image that
-> wasn't collected by the field kit, upload it through the Launch Hub's
-> "Memory Analysis" scope uploader (accepts `.raw`, `.dmp`, `.vmem`, `.mem`,
-> `.lime`) — as of this documentation pass that uploader correctly lands
-> files there. If more than one file lands in that folder, the largest one
-> is used; don't leave stray small files (checksums, notes) alongside a real
-> image.
+> ℹ️ **Info — where the memory image goes.** Volatility looks in
+> `<staging_folder>/MemoryDumps/raw/`. You can supply a memory image in
+> three ways:
+> - Upload a standalone image (`.raw`, `.dmp`, `.vmem`, `.mem`, `.lime`)
+>   through the Launch Hub's Memory Analysis uploader;
+> - Upload a **Memory-Only ZIP** (for example from `IAI_Collector.exe --mode memory`
+>   or `--mode full`) — IAI automatically extracts the dump into
+>   `MemoryDumps/raw/` and selects `MEMORY` scope when no disk artifacts
+>   are present;
+> - Place it manually in `<staging_folder>/MemoryDumps/raw/`.
+>
+> If more than one file lands in that folder, the largest one is used;
+> avoid leaving stray files alongside a real image.
 
 ![Launch Hub with MEMORY scope selected and a .raw file staged in the memory-dump uploader](placeholder-memory-launch.png)
 *Figure 1: The Launch Hub's scope selector set to "Volatility memory analysis only," with the memory-dump uploader showing one staged `.raw` file before clicking "Launch AI Swarm Pipeline."*
 
-Under the hood, `run_plugin()` shells out to whichever of `vol`, `vol.py`, or
-`python -m volatility3.cli` is on PATH, requesting `-r json` output. Any
-failure — missing binary, corrupt image, plugin timeout, non-JSON output —
-is caught, logged to the live console as a `WARN`, and degrades to an empty
-result rather than crashing the run. If every memory-analysis finding comes
-back empty, check the live log terminal for `Volatility` warnings before
-assuming the image is clean.
+Under the hood, `run_plugin()` runs Volatility 3 in strict **`--offline`**
+mode (via the bundled `--run-vol3` engine or `vol`/`python -m volatility3.cli`
+on PATH), requesting `-r json` output so it never attempts to reach the
+internet on an air-gapped network. Any failure — corrupt image, missing
+Windows symbol table, plugin timeout, or non-JSON output — is caught,
+logged to the live console as a `WARN`, and degrades gracefully rather
+than crashing the run.
+
+---
+
+## Offline Windows Symbols Manager `#MemoryAnalysis #AgentConfiguration` {#volatility-offline-symbols}
+
+Because Volatility 3 runs strictly `--offline`, analyzing a memory dump
+from a Windows build whose kernel ISF symbol table isn't cached locally
+produces an `Unsatisfied requirement plugins.*.kernel.symbol_table_name`
+warning. IAI includes a built-in **Volatility 3 Offline Symbols Manager**
+so you can resolve this in seconds without command-line tools:
+
+1. **Automatic RSDS detection**: whenever a missing symbol error occurs,
+   IAI scans the memory dump's RSDS debug header automatically to extract
+   the exact kernel PDB name (e.g. `ntkrnlmp.pdb`), **GUID**, and **Age**.
+2. **Dashboard alert & 1-click URL**: an amber alert banner appears on the
+   Active Dashboard showing the exact missing symbol details and a
+   **1-click Microsoft Symbol Server URL** you can copy to an
+   internet-connected workstation to download the `.pdb` file.
+3. **Drag-and-drop install & offline `.pdb` conversion**: open **System
+   Management → Volatility 3 Symbols** (`/management/symbols`) and drag
+   and drop any of the following:
+   - The raw **`.pdb`** file from Microsoft — IAI **automatically converts
+     it offline** into a Volatility 3 **`.json.xz`** ISF symbol table
+     using `volatility3.framework.symbols.windows.pdbconv.PdbReader`;
+   - A pre-built **`.json.xz`** or **`.json`** ISF file;
+   - A full **`windows.zip`** Volatility 3 symbol pack.
+4. **Automatic cache refresh**: IAI saves the symbol table into the local
+   Volatility symbols directory and automatically invalidates
+   `identifier.cache` so your next Memory Analysis run picks it up
+   immediately.
+
+> ✅ **Best Practice:** Keep a copy of the official `windows.zip` symbol
+> pack on your air-gapped transfer media and upload it once in
+> `/management/symbols` — it covers hundreds of common Windows 10/11 and
+> Server builds, and you'll only ever need single `.pdb` uploads for brand-
+> new Patch Tuesday kernels.
 
 ---
 

@@ -4,6 +4,13 @@ Not called out explicitly in the original feature brief, but this is the
 largest single Father Agent in the platform — 6 execution-artifact/timeline
 agents plus 8 malware-path agents. Runs when scope is `ALL` or `WINDOWS`.
 
+> ℹ️ **Info — non-standard folder layouts work too.** If you upload a
+> folder or archive that doesn't follow the collector's exact category
+> naming (e.g. loose `.evtx`, `.pf`, `.hve`, or `$MFT` files), Stage 0's
+> **Adaptive AI Evidence Router** (`Generic_Evidence_Router_Agent`)
+> automatically classifies and routes those artifacts to the matching
+> Windows Forensics agents before this Father Agent starts.
+
 ## Execution Artifacts: Amcache, Shimcache, Prefetch `#WindowsForensics` {#execution-artifacts}
 
 These three agents are documented together because they're designed to be
@@ -57,9 +64,13 @@ Everything outside this list is dropped before it ever reaches the LLM
 but also means an event type not on this list will never surface here, no
 matter how relevant it might be to your specific case.
 
-> ℹ️ **Info:** If you need an event type not on this list (e.g. Sysmon
-> Event ID 7 — Image Loaded), it won't be picked up by this agent today.
-> Review the raw `.evtx` directly for anything outside the allow-list.
+> ℹ️ **Info — 120 bundled SigmaHQ Windows Core rules run automatically.**
+> Every extracted event is also evaluated offline against the **120
+> bundled SigmaHQ Windows Core rules** (auto-loaded out of the box from
+> `tools/sigma_rules/`) plus any custom active Sigma rules you add in
+> [System Management](06-system-management.md#sigma-rules). If you need an
+> event type outside the allow-list above (e.g. Sysmon Event ID 7 — Image
+> Loaded), review the raw `.evtx` directly.
 
 ---
 
