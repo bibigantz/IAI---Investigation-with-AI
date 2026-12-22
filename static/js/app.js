@@ -3825,7 +3825,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("yara-table-body")) fetchYaraRules();
     if (document.getElementById("sigma-table-body")) fetchSigmaRules();
     if (document.getElementById("mgmt-iocs-table-body")) fetchMgmtIocs();
-    if (document.getElementById("baselines-table-body")) fetchBaselineHashes();
+    if (document.getElementById("baselines-sections-container")) fetchBaselineHashes();
     if (document.getElementById("llm-provider-label")) fetchLlmConfig();
     if (document.getElementById("mgmt-ghidra-panel")) fetchGhidraConfig();
     if (document.getElementById("retention-summary-cards")) { fetchRetentionSummary(); fetchRetentionPolicies(); }
@@ -4529,83 +4529,237 @@ async function submitSigmaRule() {
     }
 }
 
-// ---- Baseline / Golden-Image Whitelisting ----
+// ---- Baseline / Golden-Image Whitelisting (Domain Sections + Colors) ----
+
+let _baselineRulesCache = [];
+let _baselineDomainColors = {};
+let _baselineSelectedDomain = "ALL";
+const _baselineCollapsedDomains = new Set();
+const _DEFAULT_DOMAIN_PALETTE = ["#0d9488", "#6366f1", "#f59e0b", "#ec4899", "#10b981", "#0ea5e9", "#8b5cf6", "#64748b"];
+
+function _parseBaselineDomain(reasonStr) {
+    const raw = String(reasonStr || "").trim();
+    const m = raw.match(/^\[Domain:\s*([^\]]+)\]\s*(.*)$/i);
+    if (m) {
+        return { domain: m[1].trim(), reason: (m[2] || "").trim() || "Golden-image baseline" };
+    }
+    return { domain: "General / Unassigned", reason: raw || "Golden-image baseline" };
+}
+
+function _colorForBaselineDomain(domain, idx = 0) {
+    if (_baselineDomainColors[domain]) return _baselineDomainColors[domain];
+    if (domain === "General / Unassigned") return "#64748b";
+    let h = 0;
+    for (let i = 0; i < domain.length; i++) h = (h * 31 + domain.charCodeAt(i)) >>> 0;
+    return _DEFAULT_DOMAIN_PALETTE[(h + idx) % _DEFAULT_DOMAIN_PALETTE.length];
+}
+
+function pickBaselineColor(inputId, hex) {
+    const el = document.getElementById(inputId);
+    if (el) el.value = hex;
+}
 
 async function fetchBaselineHashes() {
     try {
-        const res = await fetch("/api/management/exclusions");
-        const data = await res.json();
-        renderBaselinesTable((data.rules || []).filter(r => r.rule_type === "file_hash"));
+        const [exRes, domRes] = await Promise.all([
+            fetch("/api/management/exclusions"),
+            fetch("/api/management/baseline-domains"),
+        ]);
+        const exData = await exRes.json();
+        const domData = domRes.ok ? await domRes.json() : { colors: {} };
+        _baselineDomainColors = domData.colors || {};
+        _baselineRulesCache = (exData.rules || []).filter(r => r.rule_type === "file_hash");
+        renderBaselinesSections();
     } catch (e) {
         console.error("Fetch baseline hashes error:", e);
     }
 }
 
-function renderBaselinesTable(rules) {
-    const body = document.getElementById("baselines-table-body");
+async function changeBaselineDomainColor(domain, newColor) {
+    _baselineDomainColors[domain] = newColor;
+    renderBaselinesSections();
+    try {
+        await fetch("/api/management/baseline-domains/color", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ domain, color: newColor }),
+        });
+    } catch (e) {}
+}
+
+function renderBaselinesSections() {
+    const container = document.getElementById("baselines-sections-container");
+    const pillsBox = document.getElementById("baselines-domain-pills");
     const empty = document.getElementById("baselines-empty");
-    if (!body) return;
-    body.innerHTML = "";
-    empty.style.display = rules.length === 0 ? "block" : "none";
-    rules.forEach(r => {
-        const tr = document.createElement("tr");
-        const hashTd = document.createElement("td");
-        const code = document.createElement("code");
-        code.textContent = r.pattern_value;
-        hashTd.appendChild(code);
-        tr.appendChild(hashTd);
-        const reasonTd = document.createElement("td"); reasonTd.textContent = r.description_reason; tr.appendChild(reasonTd);
-        const byTd = document.createElement("td"); byTd.textContent = r.created_by; tr.appendChild(byTd);
+    const datalist = document.getElementById("baseline-domains-datalist");
+    if (!container) return;
 
-        const activeTd = document.createElement("td");
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = r.is_active;
-        cb.addEventListener("change", async () => {
-            try {
-                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, {
-                    method: "PATCH", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ is_active: cb.checked }),
-                });
-                const data = await readJsonSafe(res);
-                if (!responseSucceeded(res, data)) {
-                    showToast(data.error || "Could not update baseline hash.", "error");
-                }
-                fetchBaselineHashes();
-            } catch (e) {
-                showToast("Could not update baseline hash.", "error");
-                fetchBaselineHashes();
-            }
+    const query = (document.getElementById("baselines-search-input")?.value || "").trim().toLowerCase();
+    const groups = new Map();
+    const allDomains = new Set();
+
+    _baselineRulesCache.forEach(r => {
+        const parsed = _parseBaselineDomain(r.description_reason);
+        if (parsed.domain !== "General / Unassigned") allDomains.add(parsed.domain);
+        if (query) {
+            const hay = `${r.pattern_value} ${parsed.domain} ${parsed.reason} ${r.created_by || ""}`.toLowerCase();
+            if (!hay.includes(query)) return;
+        }
+        if (!groups.has(parsed.domain)) groups.set(parsed.domain, []);
+        groups.get(parsed.domain).push({ ...r, _domain: parsed.domain, _clean_reason: parsed.reason });
+    });
+
+    if (datalist) {
+        datalist.innerHTML = [...allDomains].sort().map(d => `<option value="${escapeHtml(d)}"></option>`).join("");
+    }
+
+    const orderedDomains = [...groups.keys()].sort((a, b) => {
+        if (a === "General / Unassigned") return 1;
+        if (b === "General / Unassigned") return -1;
+        return a.localeCompare(b);
+    });
+
+    if (pillsBox) {
+        pillsBox.innerHTML = "";
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = `baseline-domain-pill ${_baselineSelectedDomain === "ALL" ? "active" : ""}`;
+        allBtn.textContent = `All Domains (${_baselineRulesCache.length})`;
+        allBtn.onclick = () => { _baselineSelectedDomain = "ALL"; renderBaselinesSections(); };
+        pillsBox.appendChild(allBtn);
+
+        orderedDomains.forEach((dom, idx) => {
+            const col = _colorForBaselineDomain(dom, idx);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `baseline-domain-pill ${_baselineSelectedDomain === dom ? "active" : ""}`;
+            btn.style.setProperty("--pill-color", col);
+            btn.innerHTML = `<span class="baseline-domain-dot" style="background:${escapeHtml(col)};"></span>${escapeHtml(dom)} (${groups.get(dom).length})`;
+            btn.onclick = () => { _baselineSelectedDomain = (_baselineSelectedDomain === dom ? "ALL" : dom); renderBaselinesSections(); };
+            pillsBox.appendChild(btn);
         });
-        activeTd.appendChild(cb);
-        tr.appendChild(activeTd);
+    }
 
-        const actionsTd = document.createElement("td");
-        const delBtn = document.createElement("button");
-        delBtn.className = "btn btn-ghost btn-sm";
-        delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", async () => {
-            try {
-                const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
-                const data = await readJsonSafe(res);
-                if (!responseSucceeded(res, data)) {
-                    showToast(data.error || "Could not delete baseline hash.", "error");
-                    return;
-                }
-                fetchBaselineHashes();
-            } catch (e) {
-                showToast("Could not delete baseline hash.", "error");
-            }
+    container.innerHTML = "";
+    const visibleDomains = _baselineSelectedDomain === "ALL"
+        ? orderedDomains
+        : orderedDomains.filter(d => d === _baselineSelectedDomain);
+
+    if (empty) empty.style.display = visibleDomains.length === 0 ? "block" : "none";
+
+    visibleDomains.forEach((dom, idx) => {
+        const rules = groups.get(dom) || [];
+        const col = _colorForBaselineDomain(dom, idx);
+        const sec = document.createElement("div");
+        sec.className = `baseline-domain-section ${_baselineCollapsedDomains.has(dom) ? "collapsed" : ""}`;
+        sec.dataset.domain = dom;
+        sec.style.setProperty("--domain-color", col);
+
+        const head = document.createElement("div");
+        head.className = "baseline-domain-head";
+        head.onclick = () => {
+            if (_baselineCollapsedDomains.has(dom)) _baselineCollapsedDomains.delete(dom);
+            else _baselineCollapsedDomains.add(dom);
+            sec.classList.toggle("collapsed");
+        };
+
+        const left = document.createElement("div");
+        left.className = "flex gap-2";
+        left.style.alignItems = "center";
+        left.innerHTML = `<span class="baseline-domain-badge">${escapeHtml(dom)}</span><span class="baseline-domain-count">${rules.length} ${rules.length === 1 ? "hash" : "hashes"}</span>`;
+        head.appendChild(left);
+
+        const right = document.createElement("div");
+        right.className = "flex gap-2";
+        right.style.alignItems = "center";
+        const colorInp = document.createElement("input");
+        colorInp.type = "color";
+        colorInp.className = "baseline-domain-color-picker";
+        colorInp.value = col;
+        colorInp.title = `Change color for ${dom}`;
+        colorInp.addEventListener("click", (e) => e.stopPropagation());
+        colorInp.addEventListener("change", (e) => {
+            e.stopPropagation();
+            changeBaselineDomainColor(dom, colorInp.value);
         });
-        actionsTd.appendChild(delBtn);
-        tr.appendChild(actionsTd);
+        right.appendChild(colorInp);
+        head.appendChild(right);
+        sec.appendChild(head);
 
-        body.appendChild(tr);
+        const bodyWrap = document.createElement("div");
+        bodyWrap.className = "baseline-domain-body";
+        const tbl = document.createElement("table");
+        tbl.className = "mgmt-table";
+        tbl.innerHTML = `<thead><tr><th>Hash</th><th>Reason</th><th>Created by</th><th>Active</th><th></th></tr></thead>`;
+        const tbody = document.createElement("tbody");
+
+        rules.forEach(r => {
+            const tr = document.createElement("tr");
+            const hashTd = document.createElement("td");
+            const code = document.createElement("code");
+            code.textContent = r.pattern_value;
+            hashTd.appendChild(code);
+            tr.appendChild(hashTd);
+
+            const reasonTd = document.createElement("td");
+            reasonTd.textContent = r._clean_reason;
+            tr.appendChild(reasonTd);
+
+            const byTd = document.createElement("td");
+            byTd.textContent = r.created_by;
+            tr.appendChild(byTd);
+
+            const activeTd = document.createElement("td");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = r.is_active;
+            cb.addEventListener("change", async () => {
+                try {
+                    const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, {
+                        method: "PATCH", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ is_active: cb.checked }),
+                    });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) showToast(data.error || "Could not update baseline hash.", "error");
+                    fetchBaselineHashes();
+                } catch (e) {
+                    showToast("Could not update baseline hash.", "error");
+                    fetchBaselineHashes();
+                }
+            });
+            activeTd.appendChild(cb);
+            tr.appendChild(activeTd);
+
+            const actionsTd = document.createElement("td");
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn btn-ghost btn-sm";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", async () => {
+                try {
+                    const res = await fetch(`/api/management/exclusions/${encodeURIComponent(r.rule_id)}`, { method: "DELETE" });
+                    const data = await readJsonSafe(res);
+                    if (!responseSucceeded(res, data)) { showToast(data.error || "Could not delete baseline hash.", "error"); return; }
+                    fetchBaselineHashes();
+                } catch (e) {
+                    showToast("Could not delete baseline hash.", "error");
+                }
+            });
+            actionsTd.appendChild(delBtn);
+            tr.appendChild(actionsTd);
+            tbody.appendChild(tr);
+        });
+
+        tbl.appendChild(tbody);
+        bodyWrap.appendChild(tbl);
+        sec.appendChild(bodyWrap);
+        container.appendChild(sec);
     });
 }
 
 function openBaselineImportModal() {
     document.getElementById("baseline-hashes-input").value = "";
+    const domEl = document.getElementById("baseline-domain-input");
+    if (domEl) domEl.value = "";
     document.getElementById("baseline-import-modal-overlay").classList.add("open");
 }
 function closeBaselineImportModal() {
@@ -4614,14 +4768,21 @@ function closeBaselineImportModal() {
 async function submitBaselineImport() {
     const hashes = document.getElementById("baseline-hashes-input").value.split("\n").map(h => h.trim()).filter(Boolean);
     if (hashes.length === 0) { showToast("Paste at least one hash.", "warning"); return; }
+    const domain = (document.getElementById("baseline-domain-input")?.value || "").trim();
+    const domainColor = document.getElementById("baseline-domain-color")?.value || "#0d9488";
     try {
         const res = await fetch("/api/management/exclusions/import-baseline", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ hashes, description_reason: document.getElementById("baseline-reason-input").value.trim() }),
+            body: JSON.stringify({
+                hashes,
+                domain,
+                domain_color: domainColor,
+                description_reason: document.getElementById("baseline-reason-input").value.trim(),
+            }),
         });
         const data = await res.json();
         if (data.success) {
-            showToast(`Imported ${data.created_count} baseline hash rule(s).`, "success");
+            showToast(`Imported ${data.created_count} baseline hash rule(s)${domain ? ` under ${domain}` : ""}.`, "success");
             closeBaselineImportModal();
             fetchBaselineHashes();
         } else {
@@ -5755,10 +5916,14 @@ function closeBaselineUploadModal() {
 async function submitBaselineFileUpload() {
     const inp = document.getElementById("baseline-upload-file");
     const reason = (document.getElementById("baseline-upload-reason") || {}).value || "Golden-image baseline upload";
+    const domain = (document.getElementById("baseline-upload-domain")?.value || "").trim();
+    const domainColor = document.getElementById("baseline-upload-color")?.value || "#0d9488";
     if (!inp || !inp.files || !inp.files.length) { showToast("Select a .txt or .csv hash file.", "warning"); return; }
     const fd = new FormData();
     fd.append("file", inp.files[0]);
     fd.append("description_reason", reason);
+    if (domain) fd.append("domain", domain);
+    if (domainColor) fd.append("domain_color", domainColor);
     try {
         const res = await fetch("/api/management/exclusions/upload-baseline", { method: "POST", body: fd });
         const data = await res.json();

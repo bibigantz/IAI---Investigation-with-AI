@@ -284,12 +284,14 @@
                     <button class="btn btn-primary" onclick="openBaselineImportModal()">+ Paste Hash List</button>
                 </div>
             </div>
-            <p class="panel-meta">Bulk-imports a known-good file hash list (e.g. from a clean golden image) as "mark as excluded" file-hash exclusion rules, so known-good binaries stop cluttering triage.</p>
-            <table class="mgmt-table" id="baselines-table">
-                <thead><tr><th>Hash</th><th>Reason</th><th>Created by</th><th>Active</th><th></th></tr></thead>
-                <tbody id="baselines-table-body"></tbody>
-            </table>
+            <p class="panel-meta">Known-good file hashes apply globally across <strong>every</strong> investigation. Organize them into color-coded <strong>Domain Sections</strong> below for quick visual reference (click any section's color dot to change its color anytime).</p>
+            <div class="baseline-toolbar">
+                <div class="baseline-domain-pills" id="baselines-domain-pills"></div>
+                <input type="text" id="baselines-search-input" class="form-input" style="max-width: 260px;" placeholder="Filter by hash, domain, or reason..." oninput="renderBaselinesSections()">
+            </div>
+            <div id="baselines-sections-container"></div>
             <div class="empty-state" id="baselines-empty" style="display:none;">No baseline hashes imported yet.</div>
+            <datalist id="baseline-domains-datalist"></datalist>
         </div>
 
         {% elif active_tab == 'llm' %}
@@ -676,7 +678,27 @@
         <div class="modal-title">Import Baseline Hash List</div>
         <p class="modal-copy">Paste one hash per line (MD5/SHA1/SHA256). Each becomes a "mark as excluded" file-hash rule.</p>
         <div class="form-group">
-            <textarea id="baseline-hashes-input" class="form-textarea mono" rows="10" placeholder="3f2b1a...&#10;9c8d7e...&#10;..."></textarea>
+            <textarea id="baseline-hashes-input" class="form-textarea mono" rows="8" placeholder="3f2b1a...&#10;9c8d7e...&#10;..."></textarea>
+        </div>
+        <div class="flex gap-2" style="flex-wrap:wrap;">
+            <div class="form-group" style="flex:1; min-width:180px;">
+                <label class="form-label" for="baseline-domain-input">Domain (optional, for visual grouping)</label>
+                <input type="text" id="baseline-domain-input" class="form-input" list="baseline-domains-datalist" placeholder="e.g. CORP.LOCAL, DMZ, PROD.AD">
+            </div>
+            <div class="form-group" style="min-width:150px;">
+                <label class="form-label" for="baseline-domain-color">Section Color</label>
+                <div class="baseline-color-row">
+                    <input type="color" id="baseline-domain-color" class="baseline-color-input" value="#0d9488">
+                    <div class="baseline-color-swatches" data-target="baseline-domain-color">
+                        <button type="button" class="baseline-swatch" style="background:#0d9488;" onclick="pickBaselineColor('baseline-domain-color','#0d9488')" title="Teal"></button>
+                        <button type="button" class="baseline-swatch" style="background:#6366f1;" onclick="pickBaselineColor('baseline-domain-color','#6366f1')" title="Indigo"></button>
+                        <button type="button" class="baseline-swatch" style="background:#f59e0b;" onclick="pickBaselineColor('baseline-domain-color','#f59e0b')" title="Amber"></button>
+                        <button type="button" class="baseline-swatch" style="background:#ec4899;" onclick="pickBaselineColor('baseline-domain-color','#ec4899')" title="Rose"></button>
+                        <button type="button" class="baseline-swatch" style="background:#10b981;" onclick="pickBaselineColor('baseline-domain-color','#10b981')" title="Emerald"></button>
+                        <button type="button" class="baseline-swatch" style="background:#0ea5e9;" onclick="pickBaselineColor('baseline-domain-color','#0ea5e9')" title="Sky"></button>
+                    </div>
+                </div>
+            </div>
         </div>
         <div class="form-group">
             <label class="form-label" for="baseline-reason-input">Reason</label>
@@ -801,6 +823,26 @@
         <div class="form-group">
             <label class="form-label" for="baseline-upload-file">Hash file (.txt or .csv)</label>
             <input type="file" id="baseline-upload-file" class="form-input" accept=".txt,.csv">
+        </div>
+        <div class="flex gap-2" style="flex-wrap:wrap;">
+            <div class="form-group" style="flex:1; min-width:180px;">
+                <label class="form-label" for="baseline-upload-domain">Domain (optional, for visual grouping)</label>
+                <input type="text" id="baseline-upload-domain" class="form-input" list="baseline-domains-datalist" placeholder="e.g. CORP.LOCAL, DMZ, PROD.AD">
+            </div>
+            <div class="form-group" style="min-width:150px;">
+                <label class="form-label" for="baseline-upload-color">Section Color</label>
+                <div class="baseline-color-row">
+                    <input type="color" id="baseline-upload-color" class="baseline-color-input" value="#0d9488">
+                    <div class="baseline-color-swatches" data-target="baseline-upload-color">
+                        <button type="button" class="baseline-swatch" style="background:#0d9488;" onclick="pickBaselineColor('baseline-upload-color','#0d9488')" title="Teal"></button>
+                        <button type="button" class="baseline-swatch" style="background:#6366f1;" onclick="pickBaselineColor('baseline-upload-color','#6366f1')" title="Indigo"></button>
+                        <button type="button" class="baseline-swatch" style="background:#f59e0b;" onclick="pickBaselineColor('baseline-upload-color','#f59e0b')" title="Amber"></button>
+                        <button type="button" class="baseline-swatch" style="background:#ec4899;" onclick="pickBaselineColor('baseline-upload-color','#ec4899')" title="Rose"></button>
+                        <button type="button" class="baseline-swatch" style="background:#10b981;" onclick="pickBaselineColor('baseline-upload-color','#10b981')" title="Emerald"></button>
+                        <button type="button" class="baseline-swatch" style="background:#0ea5e9;" onclick="pickBaselineColor('baseline-upload-color','#0ea5e9')" title="Sky"></button>
+                    </div>
+                </div>
+            </div>
         </div>
         <div class="form-group">
             <label class="form-label" for="baseline-upload-reason">Reason / Baseline label</label>

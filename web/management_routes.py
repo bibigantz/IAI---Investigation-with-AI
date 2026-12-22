@@ -547,13 +547,73 @@ def register_management_routes(app):
                 counts[f["excluded_by_rule_id"]] = counts.get(f["excluded_by_rule_id"], 0) + 1
         return jsonify({"impact": counts, "total_suppressed": sum(counts.values())})
 
+    _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+    def _get_baseline_domain_colors() -> dict:
+        from db.models import SystemSetting
+        try:
+            with get_session() as session:
+                row = session.get(SystemSetting, "baseline_domain_colors")
+                if row and row.value:
+                    parsed = json.loads(row.value)
+                    if isinstance(parsed, dict):
+                        return {str(k): str(v) for k, v in parsed.items() if _HEX_COLOR_RE.fullmatch(str(v))}
+        except Exception:
+            pass
+        return {}
+
+    def _save_baseline_domain_color(domain: str, color: str) -> dict:
+        from db.models import SystemSetting
+        d = (domain or "").strip()
+        c = (color or "").strip()
+        colors = _get_baseline_domain_colors()
+        if d and _HEX_COLOR_RE.fullmatch(c):
+            colors[d] = c
+            now = datetime.now(timezone.utc).isoformat()
+            with get_session() as session:
+                row = session.get(SystemSetting, "baseline_domain_colors")
+                if row is None:
+                    session.add(SystemSetting(key="baseline_domain_colors", value=json.dumps(colors), updated_at=now))
+                else:
+                    row.value = json.dumps(colors)
+                    row.updated_at = now
+        return colors
+
+    def _format_baseline_reason(domain: str, reason: str) -> str:
+        d = (domain or "").strip().replace("]", "")
+        r = (reason or "Golden-image baseline").strip()
+        if d:
+            return f"[Domain: {d}] {r}"
+        return r
+
+    @app.route("/api/management/baseline-domains", methods=["GET"])
+    def get_baseline_domains():
+        return jsonify({"success": True, "colors": _get_baseline_domain_colors()})
+
+    @app.route("/api/management/baseline-domains/color", methods=["POST"])
+    def update_baseline_domain_color():
+        data = _json_dict()
+        domain = _str_strip(data.get("domain"))
+        color = _str_strip(data.get("color"))
+        if not domain:
+            return jsonify({"success": False, "error": "domain is required"}), 400
+        if not _HEX_COLOR_RE.fullmatch(color):
+            return jsonify({"success": False, "error": "color must be a #RRGGBB hex value"}), 400
+        colors = _save_baseline_domain_color(domain, color)
+        return jsonify({"success": True, "colors": colors})
+
     @app.route("/api/management/exclusions/import-baseline", methods=["POST"])
     def import_baseline_hashes():
         data = _json_dict()
         hashes = data.get("hashes")
         if not isinstance(hashes, list):
             return jsonify({"success": False, "error": "hashes must be a list"}), 400
-        reason = _str_strip(data.get("description_reason"), "Golden-image baseline import") or "Golden-image baseline import"
+        domain = _str_strip(data.get("domain"))
+        domain_color = _str_strip(data.get("domain_color"))
+        raw_reason = _str_strip(data.get("description_reason"), "Golden-image baseline import") or "Golden-image baseline import"
+        reason = _format_baseline_reason(domain, raw_reason)
+        if domain and domain_color:
+            _save_baseline_domain_color(domain, domain_color)
         clean_hashes = sorted({h.strip() for h in hashes if isinstance(h, str) and h.strip()})
         if not clean_hashes:
             return jsonify({"success": False, "error": "No valid hashes provided"}), 400
@@ -570,8 +630,8 @@ def register_management_routes(app):
                 ))
                 created.append(rule_id)
         exclusion_engine.invalidate()
-        bridge.log_event("MANAGEMENT", f"Baseline import: {len(created)} hash exclusion rules created by {current_user()['username']}", level="WARN")
-        return jsonify({"success": True, "created_count": len(created)})
+        bridge.log_event("MANAGEMENT", f"Baseline import: {len(created)} hash exclusion rules created by {current_user()['username']}" + (f" (domain: {domain})" if domain else ""), level="WARN")
+        return jsonify({"success": True, "created_count": len(created), "domain": domain})
 
     @app.route("/api/management/exclusions/upload-baseline", methods=["POST"])
     def upload_baseline_hashes_file():
@@ -588,7 +648,12 @@ def register_management_routes(app):
         if len(raw) > limit:
             return jsonify({"success": False, "error": "Baseline file exceeds the 20 MB upload limit"}), 413
         text = raw.decode("utf-8", errors="replace")
-        reason = (request.form.get("description_reason") or f"Baseline upload ({secure_filename(up.filename or 'hashes')})").strip()
+        domain = (request.form.get("domain") or "").strip()
+        domain_color = (request.form.get("domain_color") or "").strip()
+        raw_reason = (request.form.get("description_reason") or f"Baseline upload ({secure_filename(up.filename or 'hashes')})").strip()
+        reason = _format_baseline_reason(domain, raw_reason)
+        if domain and domain_color:
+            _save_baseline_domain_color(domain, domain_color)
 
         hash_re = re.compile(r"\b(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32})\b")
         found = set()
