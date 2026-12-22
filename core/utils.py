@@ -182,22 +182,66 @@ def _get_data_root() -> Path:
         return _SCRIPT_DIR
 
 
-def get_tools_dir(subdir: str = "") -> Path:
-    """Resolve the forensic tools/ directory (or a subdirectory inside it)
-    across custom IAI_DATA_DIR, frozen PyInstaller bundles, and dev checkouts."""
+def _candidate_tools_dirs(subdir: str = "") -> List[Path]:
     rel = Path("tools") / subdir if subdir else Path("tools")
     data_root = _get_data_root()
-    candidates: List[Path] = [data_root / rel]
+    raw: List[Path] = [data_root / rel]
     if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).resolve().parent / rel)
+        raw.append(Path(sys.executable).resolve().parent / rel)
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidates.append(Path(meipass) / rel)
-    candidates.append(_SCRIPT_DIR / rel)
+        raw.append(Path(meipass) / rel)
+    raw.append(_SCRIPT_DIR / rel)
+    seen: Set[str] = set()
+    out: List[Path] = []
+    for c in raw:
+        try:
+            key = os.path.normcase(str(c.resolve()))
+        except OSError:
+            key = os.path.normcase(str(c))
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def get_all_tools_dirs(subdir: str = "") -> List[Path]:
+    """Return every existing tools/ (or tools/<subdir>/) directory across
+    IAI_DATA_DIR, frozen executable dir, _MEIPASS, and repo root, deduplicated."""
+    return [c for c in _candidate_tools_dirs(subdir) if c.is_dir()]
+
+
+def get_tools_dir(subdir: str = "") -> Path:
+    """Resolve the forensic tools/ directory (or a subdirectory inside it)
+    across custom IAI_DATA_DIR, frozen PyInstaller bundles, and dev checkouts.
+    Prefers a directory that actually contains at least one file so an empty
+    user-writable folder never shadows bundled offline rules or binaries."""
+    candidates = _candidate_tools_dirs(subdir)
+    first_existing: Optional[Path] = None
     for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return data_root / rel
+        if not candidate.is_dir():
+            continue
+        if first_existing is None:
+            first_existing = candidate
+        try:
+            if any(p.is_file() for p in candidate.iterdir()):
+                return candidate
+        except OSError:
+            pass
+    if first_existing is not None:
+        return first_existing
+    return candidates[0]
+
+
+def find_tool_binary(*names: str) -> Optional[Path]:
+    """Locate a bundled forensic binary (e.g. capa.exe, floss.exe) across all
+    candidate tools/ directories."""
+    for d in get_all_tools_dirs():
+        for name in names:
+            cand = d / name
+            if cand.is_file():
+                return cand
+    return None
 
 
 def get_upload_limits() -> dict:

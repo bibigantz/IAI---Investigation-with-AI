@@ -29,16 +29,37 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.base_agent import BaseHITLAgent
 from core.models import FileIntakeRecord
-from core.utils import get_tools_dir, locate_staging_directory
+from core.utils import get_all_tools_dirs, get_tools_dir, locate_staging_directory
 from . import file_common as fc
 
 AGENT_NAME = "YARA_Signature_Scanner"
 MAX_YARA_FILES = 400
-DEFAULT_RULES_DIR = get_tools_dir("yara_rules")  # used when YARA_RULES_DIR is unset
+DEFAULT_RULES_DIR = get_tools_dir("yara_rules")  # kept for backwards compatibility
 _DIR_RULES_LOCK = threading.Lock()
 _DIR_RULES_CACHE: Dict[str, Tuple[Any, List[str]]] = {}
 _DIR_RULES_GENERATION = 0
 _EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": ""}
+
+
+def _resolve_rules_dirs() -> List[str]:
+    """Return every active YARA rules directory (YARA_RULES_DIR if explicitly set,
+    plus all user-writable and bundled tools/yara_rules directories) so an empty
+    IAI_DATA_DIR/tools/yara_rules never shadows the bundled YARA-Forge pack."""
+    explicit = (os.getenv("YARA_RULES_DIR") or "").strip()
+    if explicit:
+        # Honor explicit override (used by tests and custom air-gapped mounts).
+        return [explicit] if Path(explicit).is_dir() else []
+    dirs: List[str] = []
+    seen = set()
+    for p in get_all_tools_dirs("yara_rules"):
+        try:
+            key = os.path.normcase(str(p.resolve()))
+        except OSError:
+            key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            dirs.append(str(p))
+    return dirs
 
 
 def invalidate_dir_cache() -> None:
@@ -57,24 +78,36 @@ def _yara_module():
         return None
 
 
-def _compile_rules_dir(rules_dir: str) -> Tuple[Any, List[str]]:
+def _compile_rules_dirs(rules_dirs: List[str]) -> Tuple[Any, List[str]]:
+    cache_key = "||".join(rules_dirs)
     with _DIR_RULES_LOCK:
-        if rules_dir in _DIR_RULES_CACHE:
-            return _DIR_RULES_CACHE[rules_dir]
+        if cache_key in _DIR_RULES_CACHE:
+            return _DIR_RULES_CACHE[cache_key]
         gen = _DIR_RULES_GENERATION
     yara = _yara_module()
     errors: List[str] = []
     compiled = None
-    if yara is not None and Path(rules_dir).is_dir():
+    if yara is not None and rules_dirs:
         good: Dict[str, str] = {}
-        for path in sorted(Path(rules_dir).rglob("*")):
-            if path.suffix.lower() not in (".yar", ".yara") or not path.is_file():
+        seen_files = set()
+        for rdir in rules_dirs:
+            if not Path(rdir).is_dir():
                 continue
-            try:
-                yara.compile(filepath=str(path), externals=_EXTERNALS, includes=False)
-                good[f"dir_{len(good)}_{path.stem}"] = str(path)
-            except Exception as e:
-                errors.append(f"{path.name}: {e}")
+            for path in sorted(Path(rdir).rglob("*")):
+                if path.suffix.lower() not in (".yar", ".yara") or not path.is_file():
+                    continue
+                try:
+                    fkey = os.path.normcase(str(path.resolve()))
+                except OSError:
+                    fkey = os.path.normcase(str(path))
+                if fkey in seen_files:
+                    continue
+                seen_files.add(fkey)
+                try:
+                    yara.compile(filepath=str(path), externals=_EXTERNALS, includes=False)
+                    good[f"dir_{len(good)}_{path.stem}"] = str(path)
+                except Exception as e:
+                    errors.append(f"{path.name}: {e}")
         if good:
             try:
                 compiled = yara.compile(filepaths=good, externals=_EXTERNALS, includes=False)
@@ -82,10 +115,14 @@ def _compile_rules_dir(rules_dir: str) -> Tuple[Any, List[str]]:
                 errors.append(f"combined compile failed: {e}")
     with _DIR_RULES_LOCK:
         if _DIR_RULES_GENERATION == gen:
-            if rules_dir not in _DIR_RULES_CACHE:
-                _DIR_RULES_CACHE[rules_dir] = (compiled, errors)
-            return _DIR_RULES_CACHE[rules_dir]
+            if cache_key not in _DIR_RULES_CACHE:
+                _DIR_RULES_CACHE[cache_key] = (compiled, errors)
+            return _DIR_RULES_CACHE[cache_key]
     return compiled, errors
+
+
+def _compile_rules_dir(rules_dir: str) -> Tuple[Any, List[str]]:
+    return _compile_rules_dirs([rules_dir] if rules_dir else [])
 
 
 def _db_rules():
@@ -167,8 +204,9 @@ class YaraSignatureScannerAgent(BaseHITLAgent):
 
         if _yara_module() is None:
             return await self.submit_skipped("yara-python is not installed -- YARA scanning unavailable.")
-        rules_dir = os.getenv("YARA_RULES_DIR") or (str(DEFAULT_RULES_DIR) if DEFAULT_RULES_DIR.is_dir() else None)
-        dir_rules, dir_errors = await asyncio.to_thread(_compile_rules_dir, rules_dir) if rules_dir else (None, [])
+        rules_dirs = _resolve_rules_dirs()
+        rules_dir = ";".join(rules_dirs) if rules_dirs else None
+        dir_rules, dir_errors = await asyncio.to_thread(_compile_rules_dirs, rules_dirs) if rules_dirs else (None, [])
         engine = _db_rules()
         db_rules_present = False
         if engine is not None:

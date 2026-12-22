@@ -43,7 +43,7 @@ from core.models import (
     DecodedStringArtifact, DecompiledFunctionFinding, FileIntakeRecord, MitreMapping,
     ReverseEngineeringModel, StaticAnalysisReport,
 )
-from core.utils import get_tools_dir, locate_staging_directory
+from core.utils import find_tool_binary, get_tools_dir, locate_staging_directory
 from . import file_common as fc
 from . import mcp_client
 
@@ -289,10 +289,9 @@ def find_floss_cli() -> Optional[str]:
     found = shutil.which("floss")
     if found:
         return found
-    tools_dir = get_tools_dir()
-    for candidate in (tools_dir / "floss.exe", tools_dir / "floss"):
-        if candidate.is_file():
-            return str(candidate)
+    found_bin = find_tool_binary("floss.exe", "floss")
+    if found_bin:
+        return str(found_bin)
     return None
 
 

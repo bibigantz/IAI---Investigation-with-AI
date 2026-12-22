@@ -122,7 +122,7 @@ def build_offline_bundle(create_zip: bool = True) -> Path:
         "--hidden-import", "sqlalchemy.dialects.sqlite",
         "--hidden-import", "werkzeug.security",
         "--collect-submodules", "markdown.extensions",
-        "--hidden-import", "yara",
+        "--collect-all", "yara",
         "--hidden-import", "yaml",
         "--hidden-import", "openai",
         "--hidden-import", "pydantic",

@@ -218,10 +218,12 @@ class CompiledSigmaRule:
 
 def _load_active_rules() -> List[CompiledSigmaRule]:
     import yaml
+    from core.utils import get_all_tools_dirs
     from db.database import get_session
     from db.models import SigmaRule
 
     compiled: List[CompiledSigmaRule] = []
+    seen_titles = set()
     with get_session() as session:
         rows = session.query(SigmaRule).filter(SigmaRule.is_active == True).all()  # noqa: E712
         for row in rows:
@@ -231,8 +233,35 @@ def _load_active_rules() -> List[CompiledSigmaRule]:
                 if not isinstance(detection, dict):
                     continue
                 compiled.append(CompiledSigmaRule(row.rule_id, row.name, detection))
+                seen_titles.add((row.name or "").strip().lower())
             except Exception:
                 continue
+
+    # Also auto-load bundled offline Sigma rule packs from tools/sigma_rules/
+    # (e.g. sigmahq_windows_core.yml) so Sigma detection works out-of-the-box
+    # even before an admin manually imports them into the DB.
+    for sdir in get_all_tools_dirs("sigma_rules"):
+        for yml_path in sorted(sdir.rglob("*")):
+            if yml_path.suffix.lower() not in (".yml", ".yaml") or not yml_path.is_file():
+                continue
+            try:
+                text = yml_path.read_text(encoding="utf-8", errors="replace")
+                for idx, doc in enumerate(yaml.safe_load_all(text)):
+                    if not isinstance(doc, dict):
+                        continue
+                    detection = doc.get("detection")
+                    if not isinstance(detection, dict):
+                        continue
+                    title = str(doc.get("title") or f"{yml_path.stem}_{idx}").strip()
+                    tkey = title.lower()
+                    if tkey in seen_titles:
+                        continue
+                    seen_titles.add(tkey)
+                    rid = str(doc.get("id") or f"pack:{yml_path.stem}:{idx}")
+                    compiled.append(CompiledSigmaRule(rid, title, detection))
+            except Exception:
+                continue
+
     return compiled
 
 

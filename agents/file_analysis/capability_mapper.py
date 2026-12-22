@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.base_agent import BaseHITLAgent
 from core.models import FileIntakeRecord, MitreMapping, StaticAnalysisReport
-from core.utils import get_tools_dir, locate_staging_directory
+from core.utils import find_tool_binary, get_tools_dir, locate_staging_directory
 from . import file_common as fc
 from . import mcp_client
 
@@ -82,10 +82,9 @@ def find_capa_cli() -> Optional[str]:
     found = shutil.which("capa")
     if found:
         return found
-    tools_dir = get_tools_dir()
-    for candidate in (tools_dir / "capa.exe", tools_dir / "capa"):
-        if candidate.is_file():
-            return str(candidate)
+    found_bin = find_tool_binary("capa.exe", "capa")
+    if found_bin:
+        return str(found_bin)
     return None
 
 
