@@ -9,11 +9,15 @@ from core.handoff import iter_anomalies, scan_and_handoff_suspicious_files
 from .windows_forensics_master import WindowsForensicsMaster
 from .file_analysis_master import FileAnalysisMaster
 from .memory_analysis_master import MemoryAnalysisMaster
+from ..generic.evidence_router import GenericEvidenceRouterAgent
+from ..generic.cyber_expert import GenericCyberExpertAgent
 
 
 class MasterAnalystAgent:
     def __init__(self):
         self.master_name = "Master_Analyst_Agent"
+        self.generic_router = GenericEvidenceRouterAgent()
+        self.generic_cyber_expert = GenericCyberExpertAgent()
         self.windows_forensics_father = WindowsForensicsMaster()
         self.file_analysis_father = FileAnalysisMaster()
         self.memory_analysis_father = MemoryAnalysisMaster()
@@ -58,6 +62,19 @@ class MasterAnalystAgent:
             except ImportError:
                 pass
 
+        # Stage 0: Adaptive Evidence Router -- inspects any uploaded files/folders
+        # that do NOT match the standard IAI layout, uses AI to route known
+        # artifacts to existing specialized agents, and queues unknown folders
+        # for Generic_Cyber_Expert_Agent.
+        _check_cancelled()
+        try:
+            router_resp = await self.generic_router.process_task(staging_root)
+            investigation_summary["father_agent_reports"]["generic_evidence_router"] = (
+                router_resp.model_dump() if hasattr(router_resp, "model_dump") else router_resp
+            )
+        except Exception as e:
+            investigation_summary["father_agent_errors"]["generic_evidence_router"] = str(e)
+
         _check_cancelled()
         if scope in ("ALL", "MEMORY"):
             await self._run_father(
@@ -77,6 +94,13 @@ class MasterAnalystAgent:
             await self._run_father(
                 "file_analysis", self.file_analysis_father, staging_root, investigation_summary
             )
+
+        # Stage 4: Generic Cyber Expert -- investigates any unknown / non-standard
+        # evidence folder that no specialized agent handled.
+        _check_cancelled()
+        await self._run_father(
+            "generic_cyber_expert", self.generic_cyber_expert, staging_root, investigation_summary
+        )
 
         _check_cancelled()
         return self._compile_executive_intelligence_report(investigation_summary, staging_root)

@@ -63,6 +63,16 @@ class WebHITLBridge:
                 "type": "father", "state": "GRAY", "parent": "Master_Analyst_Agent",
                 "role": "Volatile Memory Triage Orchestrator"
             },
+            "Generic_Evidence_Router_Agent": {
+                "id": "Generic_Evidence_Router_Agent", "label": "Adaptive Evidence Router",
+                "type": "father", "state": "GRAY", "parent": "Master_Analyst_Agent",
+                "role": "AI Classifier & Router for Non-Standard Folders"
+            },
+            "Generic_Cyber_Expert_Agent": {
+                "id": "Generic_Cyber_Expert_Agent", "label": "Generic Cyber Expert Agent",
+                "type": "child", "state": "GRAY", "parent": "Generic_Evidence_Router_Agent",
+                "role": "Principal DFIR Investigator for Unknown Evidence"
+            },
             "Master_Execution_Artifacts_Analyzer": {
                 "id": "Master_Execution_Artifacts_Analyzer", "label": "Artifacts Sub-Master",
                 "type": "submaster", "state": "GRAY", "parent": "Windows_Forensics_Father_Agent",

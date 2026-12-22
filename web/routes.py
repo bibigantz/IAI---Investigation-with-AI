@@ -35,6 +35,8 @@ ALLOWED_REPORT_FILENAMES = {
     "Binary_Analysis_Report.json",
     "Document_Script_Analysis_Report.json",
     "File_Intake_Manifest.json",
+    "Generic_Router_Manifest.json",
+    "Generic_Cyber_Expert_Report.json",
 }
 # A bare Windows drive letter, e.g. "D:" -- the only drive form the collector accepts.
 _DRIVE_LETTER_RE = re.compile(r"[A-Za-z]:")
