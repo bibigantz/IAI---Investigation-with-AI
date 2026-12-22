@@ -2455,3 +2455,35 @@ html[data-theme="light"] .drawer.open {
     color: var(--text-secondary);
     line-height: 1.5;
 }
+
+/* ==========================================
+   FINDINGS: SEND TO FILE & MALWARE ANALYSIS PROMPT
+   ========================================== */
+.finding-file-prompt {
+    margin-top: 0.65rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--brand);
+    background: var(--brand-dim);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-size: 0.82rem;
+}
+.finding-file-prompt.sent {
+    border-color: var(--state-green);
+    background: var(--state-green-dim);
+    color: var(--state-green);
+}
+.finding-file-prompt.declined {
+    border-color: var(--border);
+    background: var(--surface-2);
+    color: var(--text-tertiary);
+}
+.finding-file-prompt-actions {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+}

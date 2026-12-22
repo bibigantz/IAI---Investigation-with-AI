@@ -437,6 +437,162 @@ def register_routes(app):
         bridge.log_event("FINDINGS", f"[{finding_id}] {action} by {actor or 'Analyst'}"
                           + (f" -- {reason}" if reason else ""), level="HITL")
 
+    _FILE_ANALYSIS_AGENT_IDS = {
+        "File_Analysis_Father_Agent",
+        "File_Intake_Classifier",
+        "Binary_Analysis_SubMaster",
+        "PeStudio_Static_Triage_Analyzer",
+        "CAPA_Capability_Mapper",
+        "Ghidra_Reverse_Engineering_Agent",
+        "Document_Script_SubMaster",
+        "Office_Macro_Analyzer",
+        "PDF_Document_Analyzer",
+        "Script_Deobfuscation_Analyzer",
+        "LNK_Container_Analyzer",
+        "YARA_Signature_Scanner",
+        "File_Verdict_Correlator",
+    }
+    _SUSPICIOUS_FILE_EXTS = (
+        ".exe", ".dll", ".sys", ".scr", ".com", ".pif", ".msi", ".msp", ".ocx",
+        ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
+        ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptm", ".rtf", ".pdf",
+        ".lnk", ".zip", ".rar", ".7z", ".iso", ".img", ".cab", ".jar", ".py", ".sh", ".elf", ".bin", ".dat",
+    )
+    _file_analysis_bg_lock = threading.Lock()
+    _file_analysis_running = {"active": False}
+
+    def _extract_finding_filename(filepath: str) -> str:
+        if not filepath or not isinstance(filepath, str):
+            return ""
+        raw = filepath.strip().strip('"').strip("'")
+        # Ignore registry paths and pure PID/address strings
+        upper = raw.upper()
+        if upper.startswith(("HKLM\\", "HKCU\\", "HKCR\\", "HKU\\", "HKCC\\", "HKEY_")):
+            return ""
+        # Handle "C:\path\evil.exe" or "evil.exe (args...)" or "PID 123 (evil.exe)"
+        m_path = re.search(r'([A-Za-z0-9_.\- ]+\.[A-Za-z0-9]{2,5})\b', raw.replace("\\", "/").split("/")[-1])
+        if not m_path:
+            return ""
+        name = m_path.group(1).strip()
+        if any(name.lower().endswith(ext) for ext in _SUSPICIOUS_FILE_EXTS):
+            return name
+        return ""
+
+    def _is_suspicious_file_finding(f: dict) -> str:
+        """Return the suspicious filename if this finding points to a file that
+        hasn't already been analyzed by the File & Malware Analysis tree."""
+        if not isinstance(f, dict):
+            return ""
+        if f.get("agent_id") in _FILE_ANALYSIS_AGENT_IDS:
+            return ""
+        return _extract_finding_filename(f.get("filepath") or "")
+
+    def _handoff_decisions_path(staging_abs: str) -> str:
+        return os.path.join(staging_abs, ".file_handoff_decisions.json")
+
+    def _load_handoff_decisions(staging_abs: str) -> dict:
+        if not staging_abs:
+            return {}
+        p = _handoff_decisions_path(staging_abs)
+        if not os.path.isfile(p):
+            return {}
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_handoff_decision(staging_abs: str, finding_id: str, decision: str) -> None:
+        if not staging_abs:
+            return
+        p = _handoff_decisions_path(staging_abs)
+        decisions = _load_handoff_decisions(staging_abs)
+        decisions[finding_id] = decision
+        try:
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(decisions, fh, indent=2)
+        except OSError:
+            pass
+
+    def _find_staged_or_local_file(staging_abs: str, filepath: str, filename: str):
+        """Locate a suspicious file inside the staging directory (*/raw/ or Extracted_Files/)
+        or as an existing local non-UNC file on disk."""
+        target_low = (filename or "").lower()
+        if staging_abs and target_low:
+            for root_dir, _dirs, files in os.walk(staging_abs):
+                for fname in files:
+                    if fname.lower() == target_low:
+                        cand = os.path.join(root_dir, fname)
+                        if os.path.isfile(cand) and not os.path.islink(cand):
+                            return cand
+        if filepath and isinstance(filepath, str):
+            cleaned = filepath.strip().strip('"').strip("'")
+            if cleaned and not _is_unc_path(cleaned) and os.path.isfile(cleaned) and not os.path.islink(cleaned):
+                return cleaned
+        return None
+
+    def _trigger_file_analysis_background(staging_dir: str, reason_label: str = "Added file") -> dict:
+        """Run FileAnalysisMaster on staging_dir in a background thread so newly added
+        files or Finding-approved suspicious files are analyzed automatically."""
+        staging_abs = resolve_staging_dir(staging_dir)
+        if not staging_abs:
+            return {"started": False, "error": "Invalid staging directory"}
+
+        with _file_analysis_bg_lock:
+            if _file_analysis_running["active"]:
+                bridge.log_event(
+                    "File_Analysis_Father_Agent",
+                    f"File & Malware Analysis is already running -- '{reason_label}' is staged for analysis.",
+                    level="INFO",
+                )
+                return {"started": True, "already_running": True}
+            _file_analysis_running["active"] = True
+
+        bridge.log_event(
+            "File_Analysis_Father_Agent",
+            f"Launching File & Malware Analysis agent ({reason_label}) on {staging_dir}...",
+            level="INFO",
+        )
+
+        def _worker():
+            manage_pipeline_status = False
+            try:
+                from agents.orchestrators.file_analysis_master import FileAnalysisMaster
+                with _pipeline_launch_lock:
+                    if bridge.pipeline_status not in BUSY_PIPELINE_STATUSES:
+                        bridge.pipeline_status = "RUNNING"
+                        manage_pipeline_status = True
+                        if hasattr(bridge, "cancel_event"):
+                            bridge.cancel_event.clear()
+                        bridge.set_pause_state(False, announce=False)
+                        bridge.active_investigation_id = staging_dir
+
+                master = FileAnalysisMaster()
+                asyncio.run(master.execute_investigation(staging_dir=staging_abs))
+                bridge.save_snapshot(force=True)
+                bridge.log_event(
+                    "File_Analysis_Father_Agent",
+                    f"File & Malware Analysis completed ({reason_label}) -- check Findings for results.",
+                    level="INFO",
+                )
+                if manage_pipeline_status:
+                    bridge.pipeline_status = "COMPLETED"
+            except Exception as exc:
+                bridge.log_event(
+                    "File_Analysis_Father_Agent",
+                    f"File & Malware Analysis encountered an error ({reason_label}): {exc}",
+                    level="ERROR",
+                )
+                if manage_pipeline_status:
+                    bridge.pipeline_status = "COMPLETED"
+            finally:
+                with _file_analysis_bg_lock:
+                    _file_analysis_running["active"] = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"started": True, "already_running": False}
+
     @app.route("/api/findings", methods=["GET"])
     def get_findings():
         include_dismissed = request.args.get("include_dismissed", "false").lower() == "true"
@@ -450,9 +606,89 @@ def register_routes(app):
             locks = {
                 l.finding_id: l.locked_by for l in session.query(FindingLock).all() if not l.is_stale()
             }
+        active_staging_abs = resolve_staging_dir(bridge.active_investigation_id) if bridge.active_investigation_id else None
+        handoff_decisions = _load_handoff_decisions(active_staging_abs) if active_staging_abs else {}
         for f in findings:
             f["locked_by"] = locks.get(f["finding_id"])
+            susp_name = _is_suspicious_file_finding(f)
+            if susp_name:
+                f["file_analysis_prompt"] = {
+                    "eligible": True,
+                    "filename": susp_name,
+                    "decision": handoff_decisions.get(f["finding_id"]),
+                }
+            else:
+                f["file_analysis_prompt"] = {"eligible": False, "filename": None, "decision": None}
         return jsonify({"findings": findings, "counts": counts, "total": len(findings)})
+
+    @app.route("/api/findings/<finding_id>/file-analysis-decision", methods=["POST"])
+    def finding_file_analysis_decision(finding_id):
+        data = _json_dict()
+        decision = _str_strip(data.get("decision")).lower()
+        if decision not in ("yes", "no"):
+            return jsonify({"success": False, "error": "decision must be 'yes' or 'no'"}), 400
+
+        finding = bridge.get_finding_by_id(finding_id)
+        if not finding:
+            return jsonify({"success": False, "error": "Finding not found"}), 404
+
+        staging_dir = bridge.active_investigation_id
+        staging_abs = resolve_staging_dir(staging_dir) if staging_dir else None
+        if not staging_abs:
+            return jsonify({"success": False, "error": "No active investigation staging directory."}), 400
+
+        filename = _is_suspicious_file_finding(finding) or os.path.basename((finding.get("filepath") or "").replace("\\", "/")) or "suspicious_file"
+
+        if decision == "no":
+            _save_handoff_decision(staging_abs, finding_id, "declined")
+            _audit(finding_id, "file_analysis_declined", _actor(), reason=f"Declined File Analysis for {filename}")
+            return jsonify({"success": True, "decision": "declined", "filename": filename})
+
+        # decision == "yes": locate the file in staging or local disk and stage into ProgramDataList/raw
+        located = _find_staged_or_local_file(staging_abs, finding.get("filepath") or "", filename)
+        if not located:
+            return jsonify({
+                "success": True,
+                "decision": "needs_upload",
+                "needs_upload": True,
+                "filename": filename,
+                "message": f"'{filename}' is not staged locally yet -- select the file to upload and analyze it now.",
+            })
+
+        analysis_raw_dir = os.path.join(staging_abs, "ProgramDataList", "raw")
+        os.makedirs(analysis_raw_dir, exist_ok=True)
+        safe_name = secure_filename(os.path.basename(located)) or secure_filename(filename) or "suspicious_file.bin"
+        dst_path = os.path.join(analysis_raw_dir, safe_name)
+        if os.path.normcase(os.path.realpath(located)) != os.path.normcase(os.path.realpath(dst_path)):
+            shutil.copy2(located, dst_path)
+
+        _save_handoff_decision(staging_abs, finding_id, "sent")
+        _audit(finding_id, "sent_to_file_analysis", _actor(), reason=f"Sent {safe_name} to File & Malware Analysis")
+        run_res = _trigger_file_analysis_background(staging_dir, reason_label=f"Finding: {safe_name}")
+        return jsonify({
+            "success": True,
+            "decision": "sent",
+            "filename": safe_name,
+            "already_running": bool(run_res.get("already_running")),
+            "message": f"Sent '{safe_name}' to File & Malware Analysis agent!",
+        })
+
+    @app.route("/api/investigation/analyze-files", methods=["POST"])
+    def trigger_file_analysis_endpoint():
+        data = _json_dict()
+        staging_dir = _str_strip(data.get("staging_dir")) or bridge.active_investigation_id
+        if not staging_dir or not resolve_staging_dir(staging_dir):
+            return jsonify({"success": False, "error": "Invalid or unknown staging directory."}), 400
+        filenames = data.get("filenames")
+        label = ", ".join(str(x) for x in filenames[:3]) if isinstance(filenames, list) and filenames else "Added file(s)"
+        finding_id = _str_strip(data.get("finding_id"))
+        if finding_id:
+            _save_handoff_decision(resolve_staging_dir(staging_dir), finding_id, "sent")
+            _audit(finding_id, "sent_to_file_analysis", _actor(), reason=f"Uploaded & sent {label} to File & Malware Analysis")
+        res = _trigger_file_analysis_background(staging_dir, reason_label=label)
+        if not res.get("started"):
+            return jsonify({"success": False, "error": res.get("error", "Could not start File Analysis.")}), 400
+        return jsonify({"success": True, **res})
 
     # ==========================================================================
     # FINDINGS -- status / dismiss / restore / assign / tags / MITRE / confidence

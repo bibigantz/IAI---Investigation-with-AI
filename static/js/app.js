@@ -1096,6 +1096,7 @@ async function handleAddFileMidSession(files) {
     }
 
     let staged = 0;
+    const stagedNames = [];
     for (let i = 0; i < files.length; i++) {
         const formData = new FormData();
         formData.append("staging_dir", stagingDir);
@@ -1103,7 +1104,10 @@ async function handleAddFileMidSession(files) {
         try {
             const res = await fetch("/api/upload/extract", { method: "POST", body: formData });
             const data = await res.json();
-            if (data.success) staged++;
+            if (data.success) {
+                staged++;
+                stagedNames.push(files[i].name);
+            }
         } catch (e) {
             console.error("Add file error:", e);
         }
@@ -1111,7 +1115,22 @@ async function handleAddFileMidSession(files) {
 
     document.getElementById("add-file-input").value = "";
     if (staged > 0) {
-        showToast(`${staged} ${fileWord(staged)} added to the running investigation.`, "success");
+        try {
+            const ar = await fetch("/api/investigation/analyze-files", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ staging_dir: stagingDir, filenames: stagedNames }),
+            });
+            const adata = await ar.json();
+            if (ar.ok && adata.success) {
+                showToast(`${staged} ${fileWord(staged)} added — File & Malware Analysis agent started!`, "success");
+            } else {
+                showToast(`${staged} ${fileWord(staged)} added to the investigation.`, "success");
+            }
+        } catch (e) {
+            showToast(`${staged} ${fileWord(staged)} added to the investigation.`, "success");
+        }
+        fetchStatus();
         fetchLogs();
     } else {
         showToast("Could not add the file(s) to the investigation.", "error");
@@ -2212,7 +2231,7 @@ function renderFindingsList(force = false) {
     }
 
     const fingerprint = findings.map(f =>
-        `${f.finding_id}|${f.severity || ""}|${f.status || ""}|${f.approved ? 1 : 0}|${f.excluded ? 1 : 0}|${confidenceOf(f)}|${f.assigned_to || ""}|${f.locked_by || ""}|${f.cluster_key || ""}|${(f.tags || []).join(",")}|${(f.mitre_techniques || []).join(",")}`
+        `${f.finding_id}|${f.severity || ""}|${f.status || ""}|${f.approved ? 1 : 0}|${f.excluded ? 1 : 0}|${confidenceOf(f)}|${f.assigned_to || ""}|${f.locked_by || ""}|${f.cluster_key || ""}|${(f.tags || []).join(",")}|${(f.mitre_techniques || []).join(",")}|${(f.file_analysis_prompt && f.file_analysis_prompt.decision) || ""}`
     ).join(";") + `||exp:${[...expandedClusterKeys].sort().join(",")}||sel:${[...selectedFindingIds].sort().join(",")}`;
 
     if (!force && fingerprint === lastFindingsRenderFingerprint) {
@@ -2358,6 +2377,11 @@ function buildFindingCard(f, extra, rowIndex) {
             chipRow.appendChild(chip);
         });
         card.appendChild(chipRow);
+    }
+
+    if (!isViewerRole() && f.file_analysis_prompt && f.file_analysis_prompt.eligible) {
+        const promptEl = buildFindingFileAnalysisPrompt(f);
+        if (promptEl) card.appendChild(promptEl);
     }
 
     if (f.justification) {
@@ -2890,6 +2914,20 @@ async function openFindingDrawer(findingId) {
     document.getElementById("fd-tags-input").value = (f.tags || []).join(", ");
     document.getElementById("fd-assignee-input").value = f.assigned_to || "";
     document.getElementById("fd-enrich-group").style.display = f.source === "agent" ? "block" : "none";
+
+    const faGroup = document.getElementById("fd-file-analysis-group");
+    const faContainer = document.getElementById("fd-file-analysis-prompt");
+    if (faGroup && faContainer) {
+        if (!isViewerRole() && f.file_analysis_prompt && f.file_analysis_prompt.eligible) {
+            faGroup.style.display = "block";
+            faContainer.innerHTML = "";
+            const el = buildFindingFileAnalysisPrompt(f);
+            if (el) faContainer.appendChild(el);
+        } else {
+            faGroup.style.display = "none";
+            faContainer.innerHTML = "";
+        }
+    }
 
     const badges = document.getElementById("fd-badges");
     badges.innerHTML = "";
@@ -5856,4 +5894,144 @@ async function dismissMissingVolSymbol(key) {
             renderVolSymbolsPage(data);
         }
     } catch (e) {}
+}
+
+// ==========================================
+// FINDINGS: SEND SUSPICIOUS FILE TO MALWARE ANALYSIS (YES / NO)
+// ==========================================
+
+function buildFindingFileAnalysisPrompt(f) {
+    const info = f.file_analysis_prompt || {};
+    if (!info.eligible) return null;
+    const fname = info.filename || "suspicious file";
+    const decision = info.decision;
+
+    const bar = document.createElement("div");
+    bar.addEventListener("click", (e) => e.stopPropagation());
+
+    if (decision === "sent") {
+        bar.className = "finding-file-prompt sent";
+        bar.innerHTML = `<span><strong>&#10003; Sent to File &amp; Malware Analysis:</strong> <code>${escapeHtml(fname)}</code></span>`;
+        return bar;
+    }
+    if (decision === "declined") {
+        bar.className = "finding-file-prompt declined";
+        bar.innerHTML = `<span>Skipped File Analysis for <code>${escapeHtml(fname)}</code></span>`;
+        const undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "btn btn-ghost btn-sm";
+        undoBtn.textContent = "Analyze anyway";
+        undoBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            submitFindingFileAnalysisDecision(f.finding_id, "yes");
+        });
+        bar.appendChild(undoBtn);
+        return bar;
+    }
+
+    bar.className = "finding-file-prompt";
+    const textSpan = document.createElement("span");
+    textSpan.innerHTML = `Suspicious file <code>${escapeHtml(fname)}</code> &mdash; send to <strong>File &amp; Malware Analysis</strong>?`;
+    bar.appendChild(textSpan);
+
+    const actions = document.createElement("div");
+    actions.className = "finding-file-prompt-actions";
+
+    const yesBtn = document.createElement("button");
+    yesBtn.type = "button";
+    yesBtn.className = "btn btn-primary btn-sm";
+    yesBtn.textContent = "Yes";
+    yesBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        submitFindingFileAnalysisDecision(f.finding_id, "yes");
+    });
+
+    const noBtn = document.createElement("button");
+    noBtn.type = "button";
+    noBtn.className = "btn btn-outline btn-sm";
+    noBtn.textContent = "No";
+    noBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        submitFindingFileAnalysisDecision(f.finding_id, "no");
+    });
+
+    actions.appendChild(yesBtn);
+    actions.appendChild(noBtn);
+    bar.appendChild(actions);
+    return bar;
+}
+
+function _promptUploadForFindingFileAnalysis(findingId, expectedFilename) {
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.style.display = "none";
+    document.body.appendChild(picker);
+    picker.addEventListener("change", async () => {
+        const file = picker.files && picker.files[0];
+        document.body.removeChild(picker);
+        if (!file) return;
+        const stagingDir = currentState.active_investigation_id;
+        if (!stagingDir) {
+            showToast("No active investigation.", "warning");
+            return;
+        }
+        try {
+            const fd = new FormData();
+            fd.append("staging_dir", stagingDir);
+            fd.append("file", file);
+            const upRes = await fetch("/api/upload/extract", { method: "POST", body: fd });
+            const upData = await readJsonSafe(upRes);
+            if (!responseSucceeded(upRes, upData)) {
+                showToast(upData.error || "File upload failed.", "error");
+                return;
+            }
+            const runRes = await fetch("/api/investigation/analyze-files", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    staging_dir: stagingDir,
+                    filenames: [file.name || expectedFilename],
+                    finding_id: findingId,
+                }),
+            });
+            const runData = await readJsonSafe(runRes);
+            if (responseSucceeded(runRes, runData)) {
+                showToast(`Uploaded '${file.name}' — File & Malware Analysis started!`, "success");
+                await fetchFindings();
+                if (currentDrawerFindingId === findingId) openFindingDrawer(findingId);
+            }
+        } catch (e) {
+            showToast("Upload & analyze failed.", "error");
+        }
+    });
+    picker.click();
+}
+
+async function submitFindingFileAnalysisDecision(findingId, decision) {
+    try {
+        const res = await fetch(`/api/findings/${encodeURIComponent(findingId)}/file-analysis-decision`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision }),
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(data.error || "Action failed.", "error");
+            return;
+        }
+        if (data.needs_upload) {
+            showToast(data.message || "File not staged locally -- choose the file to upload & analyze.", "info");
+            _promptUploadForFindingFileAnalysis(findingId, data.filename || "suspicious_file");
+            return;
+        }
+        if (decision === "yes") {
+            showToast(data.message || "Sent to File & Malware Analysis agent!", "success");
+        } else {
+            showToast("Skipped File Analysis for this finding.", "info");
+        }
+        await fetchFindings();
+        if (currentDrawerFindingId === findingId) openFindingDrawer(findingId);
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
 }

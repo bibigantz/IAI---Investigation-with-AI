@@ -147,6 +147,11 @@
         </div>
     </div>
 
+    <div class="form-group" id="fd-file-analysis-group" style="display:none;">
+        <label class="form-label">Suspicious file &mdash; Malware Analysis</label>
+        <div id="fd-file-analysis-prompt"></div>
+    </div>
+
     <div class="form-group" id="fd-enrich-group">
         <label class="form-label">Agent enrichment</label>
         {% if not current_user or current_user.role != 'viewer' %}
