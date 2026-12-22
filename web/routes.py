@@ -1388,74 +1388,12 @@ def register_routes(app):
         return jsonify({"logs": logs_copy})
 
     # ==========================================================================
-    # LIVE INVESTIGATION LOG STREAM — AI COPILOT CHAT
+    # LIVE INVESTIGATION LOG STREAM — ALL-IN-ONE SYSTEM AI COPILOT
     # ==========================================================================
-
-    _COPILOT_GUIDE_CACHE = {"text": None}
-
-    def _load_sop_guide_sections() -> str:
-        """Load and cache plain-text chapters of the built-in SOP / User Guide
-        so the All-Copilot literally knows the entire manual by heart."""
-        if _COPILOT_GUIDE_CACHE["text"] is not None:
-            return _COPILOT_GUIDE_CACHE["text"]
-        bundle_root = app.config.get("BUNDLE_ROOT") or PROJECT_ROOT
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        sop_candidates = [
-            os.path.join(bundle_root, "templates", "sop.html"),
-            os.path.join(repo_root, "templates", "sop.html"),
-        ]
-        raw_text = ""
-        for p in sop_candidates:
-            if os.path.isfile(p):
-                try:
-                    html = open(p, "r", encoding="utf-8", errors="replace").read()
-                    # Strip style/svg blocks and HTML tags cleanly
-                    html = re.sub(r"<style[\s\S]*?</style>", " ", html, flags=re.I)
-                    html = re.sub(r"<svg[\s\S]*?</svg>", " ", html, flags=re.I)
-                    html = re.sub(r"\{%[\s\S]*?%\}|\{\{[\s\S]*?\}\}", " ", html)
-                    txt = re.sub(r"<[^>]+>", " ", html)
-                    txt = re.sub(r"[ \t]+", " ", txt)
-                    txt = re.sub(r"\n\s*\n+", "\n", txt).strip()
-                    raw_text = txt[:7500]
-                    break
-                except OSError:
-                    pass
-        _COPILOT_GUIDE_CACHE["text"] = raw_text
-        return raw_text
-
-    _COPILOT_PROJECT_KNOWLEDGE = r"""You are the **All-in-One AI Copilot** for **IAI (Investigate with AI) v2.0.0-offline**, an air-gapped Multi-Agent DFIR platform.
-You know the ENTIRE IAI User Guide / SOP, every Management page, every CLI flag, every keyboard shortcut, and you have LIVE read access to the current investigation's logs, agent states, full finding details, IOCs, and server settings.
-
-Complete IAI Platform Reference:
-- **Launch Hub (`/`):** Two tabs: *Remote Host ZIP* (upload `IAI_Collector.exe` `.zip`, live Upload% -> Extraction progress bar, Unlimited files/GB by default, auto-detects Memory-Only ZIPs & routes root `.raw`/`.dmp`/`.vmem`) and *Local Drive, Folder & Files* (drive picker, folder Browse + Clear, collapsible Evidence Attachments including `infected` password ZIPs). Sidebar: *Existing Staging Sessions* to resume any saved case.
-- **3-Mode `IAI_Collector.exe`:** Run as Local Administrator on target Windows host (ideally from external USB with `RAM + 3 GB` free): `[1] Machine Only` (`--mode machine`), `[2] Machine + Memory` (`--mode full`, captures live RAM FIRST per Order of Volatility via `winpmem_mini_x64_rc2.exe` / `DumpIt.exe` / `MagnetRAMCapture.exe` / `RamCapture64.exe` placed next to `.exe` or in `tools\`), `[3] Memory Only` (`--mode memory`), plus `--no-memory`, `--no-zip`, `--drive`, `--scope`, `--no-pause`. Uses ZIP64 + `ZIP_STORED` for RAM dumps >= 256 MB.
-- **38 Swarm Agents across 4 branches:**
-  1. *Adaptive Intake & Generic:* `Generic_Evidence_Router_Agent` (Stage 0 AI router for non-standard folders) + `Generic_Cyber_Expert_Agent` (Principal DFIR investigator for unknown folders like Linux/firewall/web/cloud logs).
-  2. *Memory Analysis (`Memory_Analysis_Father_Agent` — Volatility 3 `--offline`):* Malfind (RWX/injected PE), PsTree, NetScan. Missing offline symbols -> auto-extracted PDB+GUID+Age + 1-click Microsoft URL -> drag `.pdb` (auto-converted offline to `.json.xz`), `.json.xz`, or `windows.zip` into `/management/symbols`.
-  3. *Windows Forensics (`Windows_Forensics_Father_Agent`):* Prefetch (`PECmd`), Amcache, Shimcache, EVTX/Sysmon + 120 auto-loaded offline SigmaHQ rules, Registry Persistence, Timeline/`$MFT`, Common Malware Paths (Downloads, Temp, AppData, ProgramData, Autoruns, Scheduled Tasks, Services, Drivers).
-  4. *File & Malware Analysis (`File_Analysis_Father_Agent`):* File Intake, PE/ELF Static Triage, CAPA (`capa.exe`), Built-in Offline PE Reverse Engineering (RWX sections, TLS callbacks, exports, API clusters) + FLOSS (`floss.exe`) + XOR/Base64 + optional Ghidra MCP, Office/PDF/Script/LNK, YARA (7.8 MB YARA-Forge Core + custom YARA), File Verdict Correlator. Clicking **Add File** in Launch & Telemetry automatically runs `File_Analysis_Father_Agent`.
-- **Findings (`/findings`):** Smart Search bar (press `/` to focus, `Esc` to clear) supporting `sev:`, `agent:`, `mitre:`, `tag:`, `status:`, `path:`/`file:`, `ext:`, `conf>=`, `assigned:`, `has:file|mitre|tag|lock`, `-negation`, `OR`, `"exact phrase"`, typo-tolerant fuzzy search, and DFIR synonyms (`persistence`, `injection`, `c2`, `lateral`, `creds`, `ransomware`, `macro`, `privesc`, `bruteforce`). Inline **Yes / No** prompt on suspicious file findings to send to File & Malware Analysis. Detail Drawer: Confidence, Tags, MITRE ATT&CK, Assignee, Deep Analyze, Lock/Unlock, Comments, Audit Log, Save as IOC, Export (Markdown w/ PII Redaction, CSV, JSON). Keyboard triage: `j`/`k` move, `x` select, `a` acknowledge, `d` dismiss.
-- **IOCs (`/iocs`):** TLP tagging (`white`/`green`/`amber`/`red`), export to STIX 2.1, MISP JSON, CSV, JSON.
-- **System Management (`/management`, Admin only — 10 tabs):**
-  1. `/management/overview` (Server Status, Maintenance Mode, Force Reset Pipeline, Download DB Backup, Clear Temp Uploads, **Upload & Archive Limits** `0=Unlimited`, Download Collector)
-  2. `/management/logs` (Live Logs Viewer with level/source/search filter & `.log` download)
-  3. `/management/access` (Single-Admin policy, Pending Registration Approvals, Revoke/Reset Password/Delete, Global Audit Log)
-  4. `/management/exclusions` (Hash/Path/IP/CIDR/Regex/Glob exclusion rules)
-  5. `/management/yara-sigma` (On-disk YARA packs, custom DB YARA, Sigma YAML rules + live tester)
-  6. `/management/iocs` (Threat-Intel feed uploads & bundled abuse.ch pack)
-  7. `/management/baselines` (Golden-Image hash whitelisting)
-  8. `/management/symbols` (**Volatility 3 Offline Symbols** — missing symbol alerts w/ Microsoft URL + drag-and-drop `.pdb`/`.json.xz`/`.zip`)
-  9. `/management/llm` (**LLM Provider Configuration** — Custom preset with Base URL + optional API key + **Fetch Models** auto-discovering `/v1`/`/api`/`/api/v1` + **Allow self-signed / internal HTTPS certificate** + automatic LAN proxy bypass)
-  10. `/management/retention` (Evidence storage tracking & Sweep Preview)
-
-Guidelines:
-- Answer concisely, accurately, and directly using the LIVE DATA and SOP GUIDE below.
-- When asked about a specific finding, quote its exact `finding_id`, `filepath`, `severity`, `justification`, `recommended_action`, and MITRE IDs.
-- When asked how to do something in IAI or on the Management page, give exact step-by-step instructions with the exact tab path and button name.
-- Reply in the same language the user asks in (English or Hebrew). Never fabricate log lines or findings."""
 
     @app.route("/api/investigation/log-chat", methods=["POST"])
     def investigation_log_chat():
+        from core.copilot_context import build_full_system_copilot_prompt
         from core.llm_config import create_offline_openai_client, get_active_llm_config
         data = _json_dict()
         user_message = _str_strip(data.get("message"))
@@ -1470,182 +1408,6 @@ Guidelines:
             if isinstance(turn, dict) and turn.get("role") in ("user", "assistant") and isinstance(turn.get("content"), str):
                 history_msgs.append({"role": turn["role"], "content": turn["content"][:2000]})
 
-        # Snapshot live investigation telemetry
-        with bridge._lock:
-            logs_all = list(bridge.logs)
-            pipeline_status = bridge.pipeline_status
-            execution_mode = bridge.execution_mode
-            active_inv = bridge.active_investigation_id
-            is_paused = bridge.is_paused
-            pending_hitl = list(bridge.pending_approvals.keys())
-            nodes_vals = list(bridge.nodes.values())
-            cur_col_step = getattr(bridge, "current_collection_step", "")
-
-        state_buckets = {"GREEN": [], "YELLOW": [], "RED": [], "BLUE": [], "SKIPPED": []}
-        for n in nodes_vals:
-            st = n.get("state")
-            if st in state_buckets:
-                state_buckets[st].append(n.get("id") or n.get("label"))
-
-        # Smart log selection: all ERROR/WARN (up to 60) + keyword matches + latest 120 lines
-        def _fmt_log(entry: dict) -> str:
-            ts = str(entry.get("timestamp") or "")[-12:]
-            lvl = str(entry.get("level") or "INFO").upper()
-            src = str(entry.get("agent") or entry.get("source") or "SYSTEM")
-            msg = str(entry.get("message") or "")
-            return f"[{ts}] [{lvl}] [{src}] {msg}"
-
-        selected_indices = set()
-        # 1. Recent 120 logs
-        start_recent = max(0, len(logs_all) - 120)
-        for i in range(start_recent, len(logs_all)):
-            selected_indices.add(i)
-        # 2. Up to 60 ERROR/WARN logs from anywhere in the stream
-        err_warn_added = 0
-        for i in range(len(logs_all) - 1, -1, -1):
-            lvl = str(logs_all[i].get("level") or "").upper()
-            if lvl in ("ERROR", "WARN", "WARNING"):
-                selected_indices.add(i)
-                err_warn_added += 1
-                if err_warn_added >= 60:
-                    break
-        # 3. Keyword-matched logs from user's question (tokens >= 4 chars)
-        q_tokens = [
-            tok.lower() for tok in re.findall(r"[A-Za-z0-9_.\-]{4,}", user_message)
-            if tok.lower() not in {"what", "when", "where", "which", "about", "there", "these", "those", "with", "from", "have", "that", "this", "logs", "show", "tell", "explain"}
-        ][:8]
-        if q_tokens:
-            kw_added = 0
-            for i in range(len(logs_all) - 1, -1, -1):
-                if i in selected_indices:
-                    continue
-                hay = (str(logs_all[i].get("agent") or "") + " " + str(logs_all[i].get("message") or "")).lower()
-                if any(tok in hay for tok in q_tokens):
-                    selected_indices.add(i)
-                    kw_added += 1
-                    if kw_added >= 40:
-                        break
-
-        ordered_logs = [_fmt_log(logs_all[i]) for i in sorted(selected_indices)]
-        logs_text = "\n".join(ordered_logs) if ordered_logs else "(No logs recorded yet.)"
-        if len(logs_text) > 18000:
-            logs_text = "...(older lines truncated)...\n" + logs_text[-18000:]
-
-        # Top findings summary + deep detail lookup for findings/agents matching the user's question
-        findings_all = bridge.get_all_findings(include_deleted=False, include_excluded=False)
-        sev_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
-        top_findings = sorted(
-            findings_all,
-            key=lambda f: sev_order.get(str(f.get("severity") or "").upper(), 4),
-        )[:20]
-        findings_lines = [
-            f"- [{f.get('severity')}] id={f.get('finding_id')} ({f.get('agent_label') or f.get('agent_id')}) "
-            f"{f.get('anomaly_type')} | path: {f.get('filepath') or 'n/a'} | status: {f.get('status')}"
-            for f in top_findings
-        ]
-
-        # Deep finding lookup: if user mentions a finding ID, filename, anomaly, or agent,
-        # pull FULL details (justification, recommended_action, tags, MITRE, comments)
-        matched_finding_details = []
-        if q_tokens and findings_all:
-            for f in findings_all:
-                hay = " ".join(str(x or "") for x in (
-                    f.get("finding_id"), f.get("anomaly_type"), f.get("filepath"),
-                    f.get("agent_id"), f.get("agent_label"), f.get("justification"),
-                    " ".join(f.get("tags") or []), " ".join(f.get("mitre_techniques") or []),
-                )).lower()
-                if any(tok in hay for tok in q_tokens):
-                    matched_finding_details.append({
-                        "finding_id": f.get("finding_id"),
-                        "severity": f.get("severity"),
-                        "agent": f.get("agent_label") or f.get("agent_id"),
-                        "anomaly_type": f.get("anomaly_type"),
-                        "filepath": f.get("filepath"),
-                        "status": f.get("status"),
-                        "confidence": f.get("confidence"),
-                        "tags": f.get("tags") or [],
-                        "mitre_techniques": f.get("mitre_techniques") or [],
-                        "justification": str(f.get("justification") or "")[:600],
-                        "recommended_action": str(f.get("recommended_action") or "")[:400],
-                    })
-                    if len(matched_finding_details) >= 8:
-                        break
-
-        # Deep agent output lookup if user mentions an agent name
-        matched_agent_summaries = []
-        if q_tokens:
-            with bridge._lock:
-                agent_states_copy = dict(bridge.agent_states)
-            for aid, st_rec in agent_states_copy.items():
-                if any(tok in aid.lower() for tok in q_tokens):
-                    ai_a = st_rec.get("ai_analysis") or {}
-                    matched_agent_summaries.append(
-                        f"- {aid}: status={ai_a.get('status', 'n/a')} | summary={str(ai_a.get('summary') or '')[:350]}"
-                    )
-                    if len(matched_agent_summaries) >= 5:
-                        break
-
-        # Live Management & IOC counts (read-only, no secrets)
-        mgmt_summary = {}
-        try:
-            from core.utils import get_upload_limits
-            from db.models import YaraRule, SigmaRule, ExclusionRule
-            with get_session() as session:
-                mgmt_summary = {
-                    "iocs_count": session.query(LocalIOC).count(),
-                    "custom_yara_rules": session.query(YaraRule).count(),
-                    "custom_sigma_rules": session.query(SigmaRule).count(),
-                    "exclusion_rules": session.query(ExclusionRule).count(),
-                    "upload_limits": get_upload_limits(),
-                }
-        except Exception:
-            pass
-
-        # Active case context & missing Volatility symbols
-        case_ctx = ""
-        if active_inv:
-            st_abs = resolve_staging_dir(active_inv)
-            if st_abs:
-                ctx_file = os.path.join(st_abs, "event_context.txt")
-                if os.path.isfile(ctx_file):
-                    try:
-                        with open(ctx_file, "r", encoding="utf-8", errors="replace") as fh:
-                            case_ctx = fh.read(1200).strip()
-                    except OSError:
-                        pass
-        try:
-            from core.vol_symbols import list_missing_symbols
-            missing_syms = list_missing_symbols()
-        except Exception:
-            missing_syms = []
-
-        sop_guide_excerpt = _load_sop_guide_sections()
-        deep_sections = ""
-        if matched_finding_details:
-            deep_sections += "\n\n=== MATCHED FINDING FULL DETAILS ===\n" + json.dumps(matched_finding_details, indent=2)
-        if matched_agent_summaries:
-            deep_sections += "\n\n=== MATCHED AGENT SUMMARIES ===\n" + "\n".join(matched_agent_summaries)
-
-        live_snapshot = (
-            f"=== LIVE INVESTIGATION TELEMETRY ===\n"
-            f"Active Investigation: {active_inv or 'None (IDLE)'}\n"
-            f"Pipeline Status: {pipeline_status} (Paused: {is_paused}) | Mode: {execution_mode}\n"
-            f"Collector Step: {cur_col_step or 'n/a'}\n"
-            f"Running Agents (GREEN): {', '.join(state_buckets['GREEN']) or 'None'}\n"
-            f"Pending HITL (YELLOW): {', '.join(pending_hitl) or 'None'}\n"
-            f"Errored Agents (RED): {', '.join(state_buckets['RED']) or 'None'}\n"
-            f"Completed Agents (BLUE): {len(state_buckets['BLUE'])} | Skipped: {len(state_buckets['SKIPPED'])}\n"
-            f"Missing Volatility 3 Symbols: {json.dumps(missing_syms) if missing_syms else 'None'}\n"
-            f"Management State: {json.dumps(mgmt_summary)}\n"
-            f"Case Context Brief: {case_ctx or 'None'}\n\n"
-            f"=== TOP FINDINGS ({len(findings_all)} total, showing top {len(findings_lines)}) ===\n"
-            + ("\n".join(findings_lines) if findings_lines else "(No findings yet.)")
-            + deep_sections
-            + f"\n\n=== LIVE INVESTIGATION LOG STREAM ({len(ordered_logs)} of {len(logs_all)} lines) ===\n"
-            + logs_text
-            + (f"\n\n=== OFFICIAL IAI SOP / USER GUIDE REFERENCE ===\n{sop_guide_excerpt}" if sop_guide_excerpt else "")
-        )
-
         cfg = get_active_llm_config()
         base_url = str(cfg.get("base_url") or "").strip()
         model_name = str(cfg.get("model_name") or "").strip()
@@ -1655,8 +1417,16 @@ Guidelines:
                 "error": "No LLM provider configured. Configure one in System Management -> LLM Provider Configuration.",
             }), 400
 
+        ctx = build_full_system_copilot_prompt(
+            app=app,
+            bridge=bridge,
+            project_root=PROJECT_ROOT,
+            resolve_staging_dir=resolve_staging_dir,
+            user_message=user_message,
+        )
+
         messages = [
-            {"role": "system", "content": _COPILOT_PROJECT_KNOWLEDGE + "\n\n" + live_snapshot},
+            {"role": "system", "content": ctx["system_prompt"]},
             *history_msgs,
             {"role": "user", "content": user_message},
         ]
@@ -1677,17 +1447,12 @@ Guidelines:
 
         try:
             raw_reply = asyncio.run(_call_copilot())
-            # Strip DeepSeek-R1 <think>...</think> blocks for crisp chat answers
             clean_reply = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL | re.IGNORECASE).strip() or raw_reply
             return jsonify({
                 "success": True,
                 "reply": clean_reply,
                 "model": model_name,
-                "context_stats": {
-                    "logs_total": len(logs_all),
-                    "logs_included": len(ordered_logs),
-                    "findings_total": len(findings_all),
-                },
+                "context_stats": ctx["context_stats"],
             })
         except Exception as exc:
             return jsonify({
