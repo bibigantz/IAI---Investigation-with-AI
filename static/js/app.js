@@ -405,6 +405,11 @@ async function fetchStatus() {
         const pendingChip = document.getElementById("pending-chip");
         if (pendingChip) pendingChip.classList.toggle("attention", hasPending);
 
+        // Update active dashboard missing Volatility 3 symbol banner
+        if (typeof renderDashboardMissingSymbols === "function") {
+            renderDashboardMissingSymbols(data.missing_vol_symbols || []);
+        }
+
         // Update active dashboard play/pause button states
         const btnPause = document.getElementById("btn-pause-pipeline");
         const btnResume = document.getElementById("btn-resume-pipeline");
@@ -3448,6 +3453,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("mgmt-pending-users-badge")) {
         refreshPendingUsersBadge();
     }
+    if (document.getElementById("mgmt-missing-symbols-badge")) {
+        refreshMissingSymbolsBadge();
+    }
+    if (document.getElementById("vol-symbol-dropzone")) {
+        initVolSymbolsDropzone();
+        loadVolSymbols();
+    }
     if (document.getElementById("exclusions-table-body")) fetchExclusions();
     if (document.getElementById("yara-packs-table-body")) fetchYaraPacks();
     if (document.getElementById("yara-table-body")) fetchYaraRules();
@@ -5533,4 +5545,315 @@ async function clearAllMgmtIocs() {
     } catch (e) {
         showToast("Clear IOCs request failed.", "error");
     }
+}
+
+// ==========================================
+// VOLATILITY 3 OFFLINE SYMBOLS MANAGER
+// ==========================================
+
+function escapeHtml(val) {
+    return String(val == null ? "" : val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function copyTextToClipboard(text, successMsg) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+            showToast(successMsg || "Copied to clipboard.", "success");
+        }).catch(() => {
+            _fallbackCopyText(text, successMsg);
+        });
+    } else {
+        _fallbackCopyText(text, successMsg);
+    }
+}
+
+function _fallbackCopyText(text, successMsg) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+        document.execCommand("copy");
+        showToast(successMsg || "Copied to clipboard.", "success");
+    } catch (e) {
+        showToast("Copy failed -- please copy manually.", "warning");
+    }
+    document.body.removeChild(ta);
+}
+
+function renderDashboardMissingSymbols(missingList) {
+    const banner = document.getElementById("vol-missing-symbol-banner");
+    const body = document.getElementById("vol-missing-symbol-banner-body");
+    const copyBtn = document.getElementById("btn-banner-copy-symbol-url");
+    if (!banner || !body) return;
+    if (!Array.isArray(missingList) || missingList.length === 0) {
+        banner.style.display = "none";
+        return;
+    }
+    const item = missingList[0];
+    banner.style.display = "block";
+    if (item.pdb_name && item.guid) {
+        body.innerHTML =
+            `Memory dump <code>${escapeHtml(item.image_name || "image")}</code> requires Windows kernel symbol ` +
+            `<code>${escapeHtml(item.pdb_name)}</code> (GUID: <code>${escapeHtml(item.guid)}</code>, Age: <code>${escapeHtml(item.age || "1")}</code>). ` +
+            `Download the <code>.pdb</code> on an internet-connected PC and drag it into <strong>System Management &rarr; Volatility 3 Symbols</strong> (IAI converts it offline automatically).`;
+        if (copyBtn && item.download_url) {
+            copyBtn.style.display = "inline-flex";
+            copyBtn.onclick = () => copyTextToClipboard(item.download_url, "Microsoft Symbol URL copied!");
+        }
+    } else {
+        body.innerHTML =
+            `Volatility 3 could not match an offline Windows symbol table for <code>${escapeHtml(item.image_name || "memory dump")}</code>. ` +
+            `Upload the matching <code>.pdb</code>, <code>.json.xz</code>, or <code>windows.zip</code> in <strong>System Management &rarr; Volatility 3 Symbols</strong>.`;
+        if (copyBtn) copyBtn.style.display = "none";
+    }
+}
+
+async function refreshMissingSymbolsBadge() {
+    try {
+        const res = await fetch("/api/management/vol-symbols");
+        if (!res.ok) return;
+        const data = await res.json();
+        const badge = document.getElementById("mgmt-missing-symbols-badge");
+        const count = Array.isArray(data.missing) ? data.missing.length : 0;
+        if (badge) {
+            badge.textContent = String(count);
+            badge.style.display = count > 0 ? "inline-block" : "none";
+        }
+    } catch (e) {}
+}
+
+function initVolSymbolsDropzone() {
+    const dz = document.getElementById("vol-symbol-dropzone");
+    const input = document.getElementById("vol-symbol-file-input");
+    if (!dz || !input || dz.dataset.bound === "1") return;
+    dz.dataset.bound = "1";
+
+    dz.addEventListener("click", () => input.click());
+    dz.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            input.click();
+        }
+    });
+    dz.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dz.classList.add("dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.classList.remove("dragover");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            uploadVolSymbolFiles(e.dataTransfer.files);
+        }
+    });
+    input.addEventListener("change", () => {
+        if (input.files && input.files.length > 0) {
+            uploadVolSymbolFiles(input.files);
+            input.value = "";
+        }
+    });
+}
+
+async function loadVolSymbols() {
+    try {
+        const res = await fetch("/api/management/vol-symbols");
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) return;
+        renderVolSymbolsPage(data);
+    } catch (e) {}
+}
+
+function renderVolSymbolsPage(data) {
+    const badge = document.getElementById("mgmt-missing-symbols-badge");
+    const missing = Array.isArray(data.missing) ? data.missing : [];
+    if (badge) {
+        badge.textContent = String(missing.length);
+        badge.style.display = missing.length > 0 ? "inline-block" : "none";
+    }
+
+    // 1. Missing symbols alert panel
+    const missingPanel = document.getElementById("vol-missing-symbols-panel");
+    const missingList = document.getElementById("vol-missing-symbols-list");
+    const missingCount = document.getElementById("vol-missing-count-label");
+    if (missingPanel && missingList) {
+        if (missing.length === 0) {
+            missingPanel.style.display = "none";
+        } else {
+            missingPanel.style.display = "block";
+            if (missingCount) missingCount.textContent = `${missing.length} pending`;
+            missingList.innerHTML = missing.map((m) => {
+                const keyAttr = escapeHtml(m.key || "");
+                const urlBlock = m.download_url ? `
+                    <div class="vol-url-row">
+                        <div class="vol-url-code">${escapeHtml(m.download_url)}</div>
+                        <button type="button" class="btn btn-primary btn-sm" data-copy-url="${escapeHtml(m.download_url)}" onclick="copyTextToClipboard(this.dataset.copyUrl, 'Microsoft Symbol URL copied!')">Copy Download URL</button>
+                    </div>
+                ` : "";
+                const cmdBlock = m.pdbconv_cmd ? `
+                    <details style="margin-top:0.5rem;">
+                        <summary class="form-hint" style="cursor:pointer;">Optional: pdbconv.py CLI command (if converting on an online PC)</summary>
+                        <div class="vol-url-row" style="margin-top:0.35rem;">
+                            <div class="vol-url-code">${escapeHtml(m.pdbconv_cmd)}</div>
+                            <button type="button" class="btn btn-outline btn-sm" data-copy-cmd="${escapeHtml(m.pdbconv_cmd)}" onclick="copyTextToClipboard(this.dataset.copyCmd, 'pdbconv command copied!')">Copy CLI</button>
+                        </div>
+                    </details>
+                ` : "";
+                return `
+                    <div class="vol-missing-card">
+                        <div class="flex-between" style="gap:0.5rem; flex-wrap:wrap;">
+                            <div>
+                                <strong>${escapeHtml(m.pdb_name || "Windows Kernel Symbol")}</strong>
+                                <span class="form-hint" style="margin-left:0.5rem;">from dump <code>${escapeHtml(m.image_name || "unknown")}</code> (${escapeHtml(m.plugin || "windows.info")})</span>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-sm" data-dismiss-key="${keyAttr}" onclick="dismissMissingVolSymbol(this.dataset.dismissKey)">Dismiss</button>
+                        </div>
+                        <div class="vol-missing-meta">
+                            ${m.guid ? `<span><strong>GUID:</strong> <code>${escapeHtml(m.guid)}</code></span>` : ""}
+                            ${m.age ? `<span><strong>Age:</strong> <code>${escapeHtml(m.age)}</code></span>` : ""}
+                            ${m.guid_age ? `<span><strong>GUID+Age:</strong> <code>${escapeHtml(m.guid_age)}</code></span>` : ""}
+                        </div>
+                        ${urlBlock}
+                        ${cmdBlock}
+                    </div>
+                `;
+            }).join("");
+        }
+    }
+
+    // 2. Custom installed symbols table
+    const customDirLbl = document.getElementById("vol-custom-dir-label");
+    if (customDirLbl && data.custom_dir) customDirLbl.textContent = data.custom_dir;
+
+    const customTbody = document.getElementById("vol-custom-symbols-tbody");
+    const customEmpty = document.getElementById("vol-custom-symbols-empty");
+    const custom = Array.isArray(data.custom) ? data.custom : [];
+    if (customTbody) {
+        if (custom.length === 0) {
+            customTbody.innerHTML = "";
+            if (customEmpty) customEmpty.style.display = "block";
+        } else {
+            if (customEmpty) customEmpty.style.display = "none";
+            customTbody.innerHTML = custom.map((s) => `
+                <tr>
+                    <td><span class="role-badge">${escapeHtml(s.os_type)}</span></td>
+                    <td class="mono">${escapeHtml(s.pdb_name)}</td>
+                    <td class="mono">${escapeHtml(s.filename)}</td>
+                    <td>${escapeHtml(String(s.size_kb))} KB</td>
+                    <td class="form-hint">${escapeHtml((s.modified_at || "").replace("T", " ").slice(0, 19))}</td>
+                    <td>
+                        <button type="button" class="btn btn-danger btn-sm" data-rel="${escapeHtml(s.rel_path)}" onclick="deleteVolSymbol(this.dataset.rel)">Delete</button>
+                    </td>
+                </tr>
+            `).join("");
+        }
+    }
+
+    // 3. Bundled symbol packs table
+    const bundledDirLbl = document.getElementById("vol-bundled-dir-label");
+    if (bundledDirLbl) bundledDirLbl.textContent = data.bundled_dir || "Not bundled";
+    const bundledTbody = document.getElementById("vol-bundled-symbols-tbody");
+    const bundled = Array.isArray(data.bundled) ? data.bundled : [];
+    if (bundledTbody) {
+        if (bundled.length === 0) {
+            bundledTbody.innerHTML = `<tr><td colspan="3" class="form-hint">No bundled symbol packs found in tools/volatility_symbols/.</td></tr>`;
+        } else {
+            bundledTbody.innerHTML = bundled.map((b) => `
+                <tr>
+                    <td class="mono">${escapeHtml(b.filename)}</td>
+                    <td>${escapeHtml(String(b.size_mb))} MB</td>
+                    <td><span class="role-badge" style="color: var(--state-green); border-color: var(--state-green);">Active (Offline)</span></td>
+                </tr>
+            `).join("");
+        }
+    }
+}
+
+async function uploadVolSymbolFiles(fileList) {
+    const statusEl = document.getElementById("vol-symbol-upload-status");
+    const osHint = document.getElementById("vol-symbol-os-hint")?.value || "auto";
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const hasPdb = files.some((f) => f.name.toLowerCase().endsWith(".pdb"));
+    if (statusEl) {
+        statusEl.textContent = hasPdb
+            ? `Uploading & converting ${files.length} file(s) offline (PDB -> ISF .json.xz)...`
+            : `Uploading & installing ${files.length} symbol file(s)...`;
+    }
+
+    const fd = new FormData();
+    fd.append("os_hint", osHint);
+    files.forEach((f) => fd.append("file", f));
+
+    try {
+        const res = await fetch("/api/management/vol-symbols/upload", {
+            method: "POST",
+            body: fd,
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok && (!data.results || data.results.length === 0)) {
+            const errMsg = data.error || "Symbol upload failed.";
+            if (statusEl) statusEl.textContent = errMsg;
+            showToast(errMsg, "error");
+            return;
+        }
+        const okCount = (data.results || []).length;
+        const errCount = (data.errors || []).length;
+        const msg = errCount > 0
+            ? `Installed ${okCount} symbol(s); ${errCount} failed (${data.errors[0].error}).`
+            : (data.results[0]?.message || `Installed ${okCount} symbol file(s) successfully!`);
+        if (statusEl) statusEl.textContent = msg;
+        showToast(msg, errCount > 0 ? "warning" : "success");
+        renderVolSymbolsPage(data);
+    } catch (e) {
+        if (statusEl) statusEl.textContent = "Upload request failed.";
+        showToast("Symbol upload request failed.", "error");
+    }
+}
+
+async function deleteVolSymbol(relPath) {
+    const ok = await showConfirm(`Remove custom symbol "${relPath}"?`, {
+        title: "Delete Symbol", confirmLabel: "Delete", tone: "danger"
+    });
+    if (!ok) return;
+    try {
+        const res = await fetch("/api/management/vol-symbols/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ rel_path: relPath }),
+        });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            showToast(data.error || "Failed to delete symbol.", "error");
+            return;
+        }
+        showToast("Symbol deleted.", "info");
+        renderVolSymbolsPage(data);
+    } catch (e) {
+        showToast("Delete symbol request failed.", "error");
+    }
+}
+
+async function dismissMissingVolSymbol(key) {
+    try {
+        const res = await fetch("/api/management/vol-symbols/dismiss-missing", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            renderVolSymbolsPage(data);
+        }
+    } catch (e) {}
 }

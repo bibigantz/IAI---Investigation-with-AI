@@ -140,6 +140,23 @@ def _seed_demo_db(data_dir: Path):
             is_active=True,
         ))
 
+    # Seed a realistic demo missing Volatility 3 symbol alert so 11_admin_symbols.png
+    # illustrates the exact missing-symbol + 1-click Microsoft URL + drag-and-drop UI.
+    from core.vol_symbols import record_missing_symbol, build_msdl_url
+    record_missing_symbol({
+        "image_name": "WS-FINANCE01_20261222.raw",
+        "plugin": "windows.info",
+        "detected_at": now,
+        "pdb_name": "ntkrnlmp.pdb",
+        "guid": "15B12C74F0E177581B6B27DD4C5022C2",
+        "age": "1",
+        "age_hex": "1",
+        "guid_age": "15B12C74F0E177581B6B27DD4C5022C21",
+        "download_url": build_msdl_url("ntkrnlmp.pdb", "15B12C74F0E177581B6B27DD4C5022C2", "1"),
+        "pdbconv_cmd": "python -m volatility3.framework.symbols.windows.pdbconv -p ntkrnlmp.pdb -g 15B12C74F0E177581B6B27DD4C5022C21",
+        "error_excerpt": "Unsatisfied requirement plugins.Info.kernel.symbol_table_name",
+    })
+
     # Create a realistic sample staging directory so Launch Hub lists an existing session.
     demo_stage = data_dir / "investigation_staging_20261217_WS_FINANCE01"
     (demo_stage / "Prefetch" / "raw").mkdir(parents=True, exist_ok=True)
@@ -242,8 +259,13 @@ def capture_all():
             page.wait_for_timeout(700)
             page.screenshot(path=str(IMG_DIR / "10_admin_llm.png"), full_page=False)
 
+            # 11. Admin Volatility 3 Offline Symbols
+            page.goto(f"http://127.0.0.1:{port}/management/symbols", wait_until="load")
+            page.wait_for_timeout(800)
+            page.screenshot(path=str(IMG_DIR / "11_admin_symbols.png"), full_page=False)
+
             browser.close()
-        print(f"[+] Captured 10 high-resolution screenshots into {IMG_DIR}")
+        print(f"[+] Captured 11 high-resolution screenshots into {IMG_DIR}")
     finally:
         if proc:
             proc.terminate()

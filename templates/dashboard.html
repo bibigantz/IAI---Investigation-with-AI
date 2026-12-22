@@ -241,6 +241,25 @@
         </div>
     </div>
 
+    <!-- MISSING VOLATILITY 3 SYMBOL ALERT BANNER (Auto-shown if Volatility 3 fails due to missing offline symbol) -->
+    <div class="panel vol-symbol-banner" id="vol-missing-symbol-banner" style="display:none;">
+        <div class="vol-symbol-banner-head">
+            <div class="flex gap-2" style="align-items:center;">
+                <svg class="icon" viewBox="0 0 24 24" style="color: var(--state-yellow);"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <strong>Volatility 3 Missing Offline Windows Symbol</strong>
+            </div>
+            <div class="flex gap-2" style="flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" id="btn-banner-copy-symbol-url" style="display:none;">Copy Microsoft Download URL</button>
+                {% if current_user and current_user.role == 'admin' %}
+                <a href="/management/symbols" class="btn btn-primary btn-sm">Upload Missing Symbol &rarr;</a>
+                {% else %}
+                <a href="/sop#ch10" class="btn btn-outline btn-sm">View Fix Guide (SOP)</a>
+                {% endif %}
+            </div>
+        </div>
+        <div class="vol-symbol-banner-body" id="vol-missing-symbol-banner-body"></div>
+    </div>
+
     <!-- LIVE PROCESS PROGRESS BAR (Collecting / AI Swarm Investigation / Completed) -->
     <div class="panel iai-progress-panel" id="pipeline-progress-panel">
         <div class="iai-progress-head">

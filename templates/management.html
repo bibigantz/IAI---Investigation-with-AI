@@ -28,6 +28,10 @@
         <a href="/management/yara-sigma" class="mgmt-nav-item {% if active_tab == 'yara-sigma' %}selected{% endif %}">YARA &amp; Sigma Rules</a>
         <a href="/management/iocs" class="mgmt-nav-item {% if active_tab == 'iocs' %}selected{% endif %}">IOC Threat-Intel Feeds</a>
         <a href="/management/baselines" class="mgmt-nav-item {% if active_tab == 'baselines' %}selected{% endif %}">Baseline / Golden-Image Whitelisting</a>
+        <a href="/management/symbols" class="mgmt-nav-item {% if active_tab == 'symbols' %}selected{% endif %}">
+            Volatility 3 Symbols
+            <span class="role-badge" id="mgmt-missing-symbols-badge" style="display:none; margin-left:0.4rem; background: var(--state-yellow-dim); color: var(--state-yellow); border-color: var(--state-yellow);">0</span>
+        </a>
 
         <div class="mgmt-nav-group-label">AI &amp; Agent Orchestration</div>
         <a href="/management/llm" class="mgmt-nav-item {% if active_tab == 'llm' %}selected{% endif %}">LLM Provider Configuration</a>
@@ -399,6 +403,119 @@
             <table class="mgmt-table" id="audit-log-table">
                 <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
                 <tbody id="audit-log-table-body"></tbody>
+            </table>
+        </div>
+        {% elif active_tab == 'symbols' %}
+        <!-- MISSING SYMBOLS ALERT (Auto-populated whenever Volatility 3 hits an offline symbol error) -->
+        <div class="panel vol-missing-panel" id="vol-missing-symbols-panel" style="display:none;">
+            <div class="panel-header">
+                <div class="panel-title" style="color: var(--state-yellow);">
+                    <svg class="icon" viewBox="0 0 24 24" style="margin-right:0.35rem;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    Missing Offline Windows Symbol Detected
+                </div>
+                <span class="form-hint" id="vol-missing-count-label"></span>
+            </div>
+            <p class="panel-meta">Volatility 3 failed in air-gapped mode because the exact Windows kernel symbol for the memory dump below is not installed yet. Download the symbol from the direct Microsoft link on any internet-connected PC and drag it into the upload box below — IAI converts <code>.pdb</code> files automatically offline.</p>
+            <div id="vol-missing-symbols-list"></div>
+        </div>
+
+        <!-- DRAG & DROP SYMBOL UPLOAD PANEL -->
+        <div class="panel" id="mgmt-symbols-panel">
+            <div class="panel-header">
+                <div>
+                    <div class="panel-title">Volatility 3 Offline Symbols (Air-Gapped Memory Analysis)</div>
+                    <p class="panel-meta" style="margin-bottom:0;">Install missing Windows/Linux/Mac kernel symbol tables without internet access. Drop a raw Microsoft <code>.pdb</code> file (auto-converted to ISF <code>.json.xz</code> offline), a pre-converted <code>.json.xz</code> / <code>.json</code>, or a <code>windows.zip</code> pack.</p>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" onclick="loadVolSymbols()">Refresh</button>
+            </div>
+
+            <div class="vol-steps-grid">
+                <div class="vol-step-card">
+                    <span class="vol-step-num">1</span>
+                    <div>
+                        <strong>Identify Missing Symbol</strong>
+                        <div class="form-hint">When a memory dump needs a newer Windows build symbol, IAI automatically extracts the exact PDB &amp; GUID and gives you a direct download link above.</div>
+                    </div>
+                </div>
+                <div class="vol-step-card">
+                    <span class="vol-step-num">2</span>
+                    <div>
+                        <strong>Download on Online PC</strong>
+                        <div class="form-hint">Open the Microsoft Symbol Server URL in any browser to download <code>ntkrnlmp.pdb</code> (no Python or Volatility needed on the online PC!).</div>
+                    </div>
+                </div>
+                <div class="vol-step-card">
+                    <span class="vol-step-num">3</span>
+                    <div>
+                        <strong>Drag &amp; Drop Below</strong>
+                        <div class="form-hint">Bring the <code>.pdb</code> (or <code>.json.xz</code> / <code>.zip</code>) over on USB and drop it here. IAI converts &amp; installs it immediately and clears the cache.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="vol-symbol-dropzone" class="vol-dropzone" role="button" tabindex="0" aria-label="Drop Volatility 3 symbol files here or click to browse">
+                <svg class="vol-dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <div class="vol-dropzone-title">Drag &amp; drop symbol files here, or click to select</div>
+                <div class="vol-dropzone-sub">
+                    Supported: <code>.pdb</code> (auto-converted offline!), <code>.json.xz</code>, <code>.json</code>, <code>.zip</code> (<code>windows.zip</code> / <code>linux.zip</code> / <code>mac.zip</code>)
+                </div>
+                <input type="file" id="vol-symbol-file-input" multiple accept=".pdb,.xz,.json,.zip" style="display:none;">
+            </div>
+
+            <div class="flex-between" style="margin-top: var(--sp-3); flex-wrap:wrap; gap: var(--sp-2);">
+                <div class="flex gap-2" style="align-items:center;">
+                    <label class="form-label" for="vol-symbol-os-hint" style="margin:0; font-size:0.8rem;">Target OS:</label>
+                    <select id="vol-symbol-os-hint" class="form-select" style="width:auto; min-width:185px;">
+                        <option value="auto">Auto-detect (Recommended)</option>
+                        <option value="windows">Windows</option>
+                        <option value="linux">Linux</option>
+                        <option value="mac">macOS</option>
+                    </select>
+                </div>
+                <div id="vol-symbol-upload-status" class="form-hint" style="font-weight:500;"></div>
+            </div>
+        </div>
+
+        <!-- INSTALLED SYMBOLS LIST -->
+        <div class="panel" id="vol-installed-symbols-panel">
+            <div class="panel-header">
+                <div class="panel-title">Custom Installed Symbols</div>
+                <span class="form-hint mono" id="vol-custom-dir-label"></span>
+            </div>
+            <table class="mgmt-table">
+                <thead>
+                    <tr>
+                        <th>OS</th>
+                        <th>PDB / Pack</th>
+                        <th>Symbol File</th>
+                        <th>Size</th>
+                        <th>Added</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="vol-custom-symbols-tbody"></tbody>
+            </table>
+            <div class="empty-state" id="vol-custom-symbols-empty" style="display:none;">No custom symbols uploaded yet. Drag a <code>.pdb</code> or <code>.json.xz</code> above whenever a memory dump needs an additional Windows build.</div>
+        </div>
+
+        <div class="panel" id="vol-bundled-symbols-panel">
+            <div class="panel-header">
+                <div class="panel-title">Bundled Offline Symbol Packs</div>
+                <span class="form-hint mono" id="vol-bundled-dir-label"></span>
+            </div>
+            <table class="mgmt-table">
+                <thead>
+                    <tr>
+                        <th>Pack Filename</th>
+                        <th>Size</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="vol-bundled-symbols-tbody"></tbody>
             </table>
         </div>
         {% endif %}

@@ -325,6 +325,12 @@ def register_routes(app):
                 "active_agents": active_names,
             }
 
+        try:
+            from core.vol_symbols import list_missing_symbols
+            missing_vol_symbols = list_missing_symbols()
+        except Exception:
+            missing_vol_symbols = []
+
         return jsonify({
             "execution_mode": execution_mode,
             "pipeline_status": pipeline_status,
@@ -337,6 +343,7 @@ def register_routes(app):
             "has_master_report": has_master_report,
             "collection_progress": collection_progress,
             "progress": progress_info,
+            "missing_vol_symbols": missing_vol_symbols,
         })
 
     @app.route("/api/mode", methods=["POST"])

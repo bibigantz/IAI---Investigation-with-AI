@@ -43,6 +43,7 @@ MANAGEMENT_TABS = [
     "yara-sigma",
     "iocs",
     "baselines",
+    "symbols",
     "llm",
     "retention",
 ]
@@ -1745,6 +1746,92 @@ def register_management_routes(app):
             session.delete(row)
         bridge.log_event("AUTH", f"User '{uname}' deleted by {current_user()['username']}", level="WARN")
         return jsonify({"success": True})
+
+    # ==========================================================================
+    # VOLATILITY 3 OFFLINE SYMBOLS MANAGER (AIR-GAPPED MEMORY ANALYSIS)
+    # ==========================================================================
+
+    @app.route("/api/management/vol-symbols", methods=["GET"])
+    def get_vol_symbols():
+        from core.vol_symbols import list_installed_symbols
+        return jsonify({"success": True, **list_installed_symbols()})
+
+    @app.route("/api/management/vol-symbols/upload", methods=["POST"])
+    def upload_vol_symbols():
+        from pathlib import Path as _Path
+        from core.vol_symbols import install_symbol_file, list_installed_symbols
+
+        if "file" not in request.files:
+            return jsonify({"success": False, "error": "No symbol file provided."}), 400
+        files = [f for f in request.files.getlist("file") if f and f.filename]
+        if not files:
+            return jsonify({"success": False, "error": "No symbol file selected."}), 400
+
+        os_hint = (request.form.get("os_hint") or "auto").strip().lower()
+        upload_root = app.config.get("UPLOAD_FOLDER", os.path.join(PROJECT_ROOT, "uploads"))
+        os.makedirs(upload_root, exist_ok=True)
+
+        results = []
+        errors = []
+        actor = current_user()["username"]
+        for up in files:
+            orig_name = (up.filename or "").strip()
+            safe_tmp_name = f"volsym_{uuid.uuid4().hex}_{secure_filename(orig_name) or 'symbol.bin'}"
+            tmp_path = _Path(upload_root) / safe_tmp_name
+            try:
+                up.save(str(tmp_path))
+                res = install_symbol_file(tmp_path, orig_name, os_hint=os_hint)
+                results.append({"filename": orig_name, **res})
+                bridge.log_event(
+                    "Volatility",
+                    f"Offline symbol installed by {actor}: {res.get('message', orig_name)}",
+                    level="INFO",
+                )
+            except Exception as exc:
+                errors.append({"filename": orig_name, "error": str(exc)})
+            finally:
+                if tmp_path.is_file():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+
+        status_code = 200 if results else 400
+        return jsonify({
+            "success": bool(results) and not errors,
+            "partial": bool(results) and bool(errors),
+            "results": results,
+            "errors": errors,
+            "error": errors[0]["error"] if (errors and not results) else None,
+            **list_installed_symbols(),
+        }), status_code
+
+    @app.route("/api/management/vol-symbols/delete", methods=["POST"])
+    def delete_vol_symbol():
+        from core.vol_symbols import delete_custom_symbol, list_installed_symbols
+        data = _json_dict()
+        rel_path = _str_strip(data.get("rel_path"))
+        if not rel_path:
+            return jsonify({"success": False, "error": "rel_path is required."}), 400
+        ok = delete_custom_symbol(rel_path)
+        if not ok:
+            return jsonify({"success": False, "error": "Symbol file not found or invalid path."}), 404
+        bridge.log_event(
+            "Volatility",
+            f"Custom offline symbol deleted by {current_user()['username']}: {rel_path}",
+            level="WARN",
+        )
+        return jsonify({"success": True, **list_installed_symbols()})
+
+    @app.route("/api/management/vol-symbols/dismiss-missing", methods=["POST"])
+    def dismiss_vol_missing():
+        from core.vol_symbols import dismiss_missing_symbol, list_installed_symbols
+        data = _json_dict()
+        key = _str_strip(data.get("key"))
+        if not key:
+            return jsonify({"success": False, "error": "key is required."}), 400
+        dismiss_missing_symbol(key)
+        return jsonify({"success": True, **list_installed_symbols()})
 
 
 def _exclusion_rule_dict(r):

@@ -40,6 +40,7 @@ def _build_html() -> str:
             "08_admin_users.png",
             "09_admin_logs.png",
             "10_admin_llm.png",
+            "11_admin_symbols.png",
         ], start=1)
     }
 
@@ -332,7 +333,7 @@ def _build_html() -> str:
 <!-- CH 9 -->
 <div class="chapter chapter-break">
   <div class="ch-title"><span class="ch-num">פרק 9</span> ממשק ניהול השרת (System Management &mdash; Admin GUI)</div>
-  <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד ב-<code dir="ltr">/management</code> ומרכז את כלל כלי התפעול והאבטחה: סטטוס שרת (Uptime, RAM, דיסק, DB), Maintenance Mode, Force Reset Pipeline, גיבוי SQLite מקוון, ניקוי העלאות זמניות, <strong>Upload &amp; Archive Limits</strong> (<code>0</code> = ללא הגבלת קבצים או נפח ל-ZIP), Live Logs Viewer, אישור/ביטול משתמשים, חוקי Exclusion/Baselines/YARA/Sigma, הגדרת ספק LLM אופליין ומדיניות Retention.</p>
+  <p>נגיש לחשבון ה-<strong>Admin</strong> בלבד ב-<code dir="ltr">/management</code> ומרכז את כלל כלי התפעול והאבטחה: סטטוס שרת (Uptime, RAM, דיסק, DB), Maintenance Mode, Force Reset Pipeline, גיבוי SQLite מקוון, ניקוי העלאות זמניות, <strong>Upload &amp; Archive Limits</strong> (<code>0</code> = ללא הגבלת קבצים או נפח ל-ZIP), Live Logs Viewer, אישור/ביטול משתמשים, חוקי Exclusion/Baselines/YARA/Sigma, ניהול <strong>Volatility 3 Offline Symbols</strong> (גרירת <code>.pdb</code> עם המרה אוטומטית ל-ISF אופליין), הגדרת ספק LLM אופליין ומדיניות Retention.</p>
   <div class="figure">
     <img src="{imgs['img7']}" alt="סטטוס שרת">
     <div class="figcaption">איור 7: לשונית Server Status &amp; Controls &mdash; מדדי שרת חיים, מצב תחזוקה, גיבוי DB והורדת Collector.</div>
@@ -355,6 +356,15 @@ def _build_html() -> str:
   </div>
 </div>
 
+<div class="chapter chapter-break">
+  <div class="ch-title"><span class="ch-num">פרק 9 (המשך)</span> ניהול טבלאות Symbols אופליין ל-Volatility 3 (תיקון שגיאות ניתוח זיכרון)</div>
+  <p>כאשר Volatility 3 נתקל ברשת מנותקת בגרסת Windows שאין לה Symbol מובנה, המערכת מזהה אוטומטית את שם ה-PDB וה-GUID מהדאמפ ומציגה קישור הורדה ישיר ממיקרוסופט. מורידים את ה-<code>.pdb</code> בעמדה מחוברת, מעבירים ב-USB ו<strong>גוררים</strong> ללשונית <strong>Volatility 3 Symbols</strong> &mdash; המערכת ממירה אותו אוטומטית ל-<code>.json.xz</code> אופליין.</p>
+  <div class="figure">
+    <img src="{imgs['img11']}" alt="ניהול Volatility 3 Offline Symbols">
+    <div class="figcaption">איור 11: לשונית Volatility 3 Symbols (<code dir="ltr">/management/symbols</code>) &mdash; התראת Symbol חסר עם קישור מיקרוסופט ישיר וגרירת <code>.pdb</code> / <code>.json.xz</code> / <code>.zip</code>.</div>
+  </div>
+</div>
+
 <!-- CH 10 -->
 <div class="chapter">
   <div class="ch-title"><span class="ch-num">פרק 10</span> אבטחת מידע, שרשרת ראיות ופתרון תקלות נפוצות</div>
@@ -364,6 +374,7 @@ def _build_html() -> str:
       <tr><td><strong>שגיאת CSRF (403)</strong></td><td>כל הטפסים והבקשות מוגנים ב-CSRF Token. אם הסשן פג או השרת אותחל, רענן את הדף (<code>F5</code>).</td></tr>
       <tr><td><strong>אזהרת Admin ב-Collector</strong></td><td>הפעל מחדש דרך לחיצה ימנית &larr; <strong>Run as administrator</strong> על עמדת היעד לאיסוף RAM, <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td></tr>
       <tr><td><strong>צילום RAM לא התבצע</strong></td><td>הנח כלי חתום (<code>winpmem_mini_x64_rc2.exe</code> / <code>DumpIt.exe</code> / <code>MagnetRAMCapture.exe</code> / <code>RamCapture64.exe</code>) ליד <code>IAI_Collector.exe</code> או ב-<code>tools\\</code>, והרץ מ-USB עם <code>RAM + 3 GB</code> פנויים.</td></tr>
+      <tr><td><strong>תקלת Volatility 3: חסר Windows Symbol (<code>symbol_table_name</code>)</strong></td><td>1) פתח את הבאנר הצהוב או <strong>System Management &rarr; Volatility 3 Symbols</strong> ולחץ <strong>Copy Download URL</strong>.<br>2) פתח את הקישור בדפדפן במחשב עם אינטרנט והורד את <code>ntkrnlmp.pdb</code> (ללא צורך ב-Python).<br>3) העבר ב-USB ו<strong>גרור</strong> את ה-<code>.pdb</code> (או <code>.json.xz</code> / <code>windows.zip</code>) לאזור הגרירה במסך &mdash; IAI ממירה ל-ISF אופליין ומנקה Cache אוטומטית.</td></tr>
       <tr><td><strong>שליטה במגבלות העלאת ZIP</strong></td><td>ברירת המחדל היא <strong>Unlimited</strong> (<code>0</code>). לשינוי המגבלות: <strong>System Management &rarr; Server Status &rarr; Upload &amp; Archive Limits</strong> (ללא צורך בבנייה מחדש).</td></tr>
       <tr><td><strong>חיבור LLM אופליין / שגיאת SSL</strong></td><td>ב-<code>/management/llm</code> בחר <strong>Custom</strong>, הזן Base URL ו-API Key, סמן <strong>Allow self-signed / internal HTTPS certificate</strong> ולחץ <strong>Fetch Models</strong> (עקיפת Proxy ל-LAN וגילוי <code>/v1</code> אוטומטי).</td></tr>
       <tr><td><strong>דחיית קובץ ZIP (Zip-Slip)</strong></td><td>העלה אך ורק את ה-<code>.zip</code> שנוצר ע"י <code>IAI_Collector.exe</code>; השרת חוסם <code>..</code> ו-Symlinks מסוכנים.</td></tr>

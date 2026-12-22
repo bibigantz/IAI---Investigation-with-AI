@@ -172,20 +172,21 @@ class SubprocessVolatilityBackend(VolatilityBackend):
 
     @staticmethod
     def _detect_symbols_dir() -> Optional[str]:
-        """Locate the bundled offline Volatility3 ISF symbol directory
-        (tools/volatility_symbols/ containing windows.zip, linux.zip, mac.zip)."""
-        import os
-        from core.utils import get_tools_dir
-
-        env_dir = os.environ.get("VOLATILITY_SYMBOLS_DIR")
-        if env_dir:
-            env_path = Path(env_dir)
-            if env_path.is_dir():
-                return str(env_path.resolve())
-        sym_dir = get_tools_dir("volatility_symbols")
-        if sym_dir.is_dir():
-            return str(sym_dir.resolve())
-        return None
+        """Locate both the writable custom symbols directory (<PROJECT_ROOT>/volatility_symbols)
+        and the bundled offline Volatility3 ISF symbol directory (tools/volatility_symbols/)."""
+        try:
+            from core.vol_symbols import get_symbol_dirs_arg
+            return get_symbol_dirs_arg()
+        except Exception:
+            import os
+            from core.utils import get_tools_dir
+            env_dir = os.environ.get("VOLATILITY_SYMBOLS_DIR")
+            if env_dir and Path(env_dir).is_dir():
+                return str(Path(env_dir).resolve())
+            sym_dir = get_tools_dir("volatility_symbols")
+            if sym_dir.is_dir():
+                return str(sym_dir.resolve())
+            return None
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
                     output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
@@ -273,6 +274,34 @@ class SubprocessVolatilityBackend(VolatilityBackend):
             raise VolatilityError(f"Volatility3 binary not found ({self.vol_binary}): {e}") from e
 
         if proc.returncode != 0:
+            try:
+                from core.vol_symbols import detect_missing_symbol, record_missing_symbol
+                missing = detect_missing_symbol(stderr_text, image_path=image_path, plugin=plugin)
+                if missing:
+                    record_missing_symbol(missing)
+                    try:
+                        from bridge.hitl_bridge import bridge
+                        if missing.get("download_url"):
+                            bridge.log_event(
+                                "Volatility",
+                                f"MISSING OFFLINE SYMBOL for '{image_path.name}': {missing['pdb_name']} "
+                                f"(GUID: {missing['guid']}, Age: {missing['age']}). "
+                                f"Download from {missing['download_url']} on an internet-connected PC and "
+                                f"drag-and-drop it into System Management -> Volatility 3 Symbols.",
+                                level="ERROR",
+                            )
+                        else:
+                            bridge.log_event(
+                                "Volatility",
+                                f"MISSING OFFLINE SYMBOL for '{image_path.name}': Volatility 3 could not match "
+                                f"an offline Windows symbol table. Upload the matching .pdb / .json.xz / windows.zip "
+                                f"in System Management -> Volatility 3 Symbols.",
+                                level="ERROR",
+                            )
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             raise VolatilityError(f"{plugin} exited {proc.returncode}: {stderr_text[-2000:]}")
 
         stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace").strip()

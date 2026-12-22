@@ -306,6 +306,7 @@
                     <li><strong>Live Logs Viewer (<bdi dir="ltr"><code>/management/logs</code></bdi>):</strong> צפייה ביומני השרת והסוכנים בזמן אמת עם סינון לפי Level/Source/טקסט חופשי, עצירת רענון אוטומטי והורדת קובץ <code>.log</code>.</li>
                     <li><strong>User Access &amp; Approvals (<bdi dir="ltr"><code>/management/access</code></bdi>):</strong> תור אישור הרשמות ממתינות (Approve + בחירת תפקיד / Reject), ניהול משתמשים פעילים (Revoke / Enable / Reset Password / Delete) ו-Global Audit Log.</li>
                     <li><strong>Exclusions, Baselines, YARA &amp; Sigma:</strong> יצירת חוקי החרגה (Hash/Path/IP/CIDR/Regex/Glob), ייבוא רשימות Golden-Image Hash, כתיבה ובדיקה חיה של חוקי <strong>YARA</strong> ו-<strong>Sigma</strong>.</li>
+                    <li><strong>Volatility 3 Symbols (<bdi dir="ltr"><code>/management/symbols</code></bdi>):</strong> ניהול טבלאות Symbols אופליין לניתוח זיכרון RAM ברשת מנותקת. כאשר Volatility 3 מזהה גרסת Windows חדשה שחסר לה Symbol, המערכת מציגה התראה צהובה עם שם ה-PDB, ה-GUID וה-Age ו<strong>קישור הורדה ישיר ממיקרוסופט</strong> (כפתור <strong>Copy Download URL</strong>). האנליסט מוריד את קובץ ה-<code>.pdb</code> בעמדה עם אינטרנט, מעביר ב-USB ו<strong>גורר אותו (Drag &amp; Drop)</strong> למסך &mdash; IAI ממירה את ה-<code>.pdb</code> ל-ISF (<code>.json.xz</code>) באופן מקומי ומנותק, מנקה את ה-Cache ומתקינה אותו מיידית. תומך גם ב-<code>.json.xz</code>, <code>.json</code> וחבילות <code>windows.zip</code>.</li>
                     <li><strong>LLM Provider Configuration (<bdi dir="ltr"><code>/management/llm</code></bdi>):</strong> הגדרה מהירה של שרת LLM אופליין (Open WebUI / Ollama / vLLM / DeepSeek מקומי) או API חיצוני. במצב <strong>Custom</strong> מזינים רק <strong>Base URL</strong> ומפתח API (אופציונלי לשרתים מקומיים), לוחצים <strong>Fetch Models</strong> לגילוי אוטומטי של נתיב ה-API (<code>/v1</code>, <code>/api</code>, <code>/api/v1</code>) ובחירת המודל מהרשימה, כולל תיבת <strong>Allow self-signed / internal HTTPS certificate</strong> (לתעודות פנימיות ברשת מנותקת), עקיפת Proxy אוטומטית לכתובות LAN וכפתור <strong>Test Connection</strong>.</li>
                     <li><strong>Evidence Storage &amp; Retention (<bdi dir="ltr"><code>/management/retention</code></bdi>):</strong> מעקב נפח אחסון לפי חקירה, הגדרת מדיניות התיישנות וביצוע Sweep Preview מבוקר לפני מחיקה.</li>
                 </ol>
@@ -326,6 +327,10 @@
                     <img src="{{ url_for('static', filename='docs/images/10_admin_llm.png') }}" alt="מסך הגדרת ספק LLM">
                     <figcaption class="sop-figcaption">איור 10: לשונית LLM Provider Configuration &mdash; הגדרת שרת ה-AI ובדיקת קישוריות.</figcaption>
                 </figure>
+                <figure class="sop-figure">
+                    <img src="{{ url_for('static', filename='docs/images/11_admin_symbols.png') }}" alt="מסך ניהול Volatility 3 Offline Symbols">
+                    <figcaption class="sop-figcaption">איור 11: לשונית Volatility 3 Symbols (<bdi dir="ltr"><code>/management/symbols</code></bdi>) &mdash; זיהוי אוטומטי של Symbol חסר, קישור הורדה ישיר ממיקרוסופט וגרירת <code>.pdb</code> / <code>.json.xz</code> / <code>.zip</code>.</figcaption>
+                </figure>
             </section>
 
             <!-- CHAPTER 10 -->
@@ -337,6 +342,12 @@
                         <tr><td><strong>הגנת CSRF / שגיאת 403</strong></td><td>כל טופס ובקשת API מוגנים ב-CSRF Token. אם הטאב נשאר פתוח זמן רב לאחר ריסטרט, רענן את הדף (<span class="sop-kbd">F5</span>).</td></tr>
                         <tr><td><strong>"Not running as Administrator" ב-Collector</strong></td><td>הפעל מחדש בלחיצה ימנית &larr; <strong>Run as administrator</strong> על עמדת היעד לאיסוף מלא של RAM, <code>$MFT</code>, <code>SAM/SYSTEM</code> ו-<code>VSS</code>.</td></tr>
                         <tr><td><strong>צילום RAM לא התבצע ב-Collector</strong></td><td>הנח כלי צילום זיכרון חתום (<code>winpmem_mini_x64_rc2.exe</code> / <code>DumpIt.exe</code> / <code>MagnetRAMCapture.exe</code> / <code>RamCapture64.exe</code>) ליד <code>IAI_Collector.exe</code> או ב-<code>tools\</code>, והרץ מכונן USB עם <code>RAM + 3 GB</code> פנויים.</td></tr>
+                        <tr><td><strong>תקלת Volatility 3: חסר Windows Symbol (<code>symbol_table_name</code>)</strong></td><td>
+                            ברשת מנותקת, גרסאות Windows חדשות עשויות לדרוש Symbol שלא קיים בחבילה המובנית. במקרה כזה מופיע באנר צהוב בדשבורד וב-<strong>System Management &rarr; Volatility 3 Symbols</strong>:<br>
+                            <strong>שלב 1:</strong> לחץ <strong>Copy Download URL</strong> להעתקת הקישור הישיר ממיקרוסופט (<code dir="ltr">https://msdl.microsoft.com/download/symbols/ntkrnlmp.pdb/&lt;GUID&gt;&lt;AGE&gt;/ntkrnlmp.pdb</code>).<br>
+                            <strong>שלב 2:</strong> פתח את הקישור בדפדפן במחשב עם אינטרנט והורד את קובץ ה-<code>.pdb</code> (אין צורך ב-Python או Volatility במחשב עם האינטרנט!).<br>
+                            <strong>שלב 3:</strong> העבר את ה-<code>.pdb</code> (או <code>.json.xz</code> / <code>windows.zip</code>) ב-USB ו<strong>גרור אותו</strong> לאזור ההעלאה ב-<strong>System Management &rarr; Volatility 3 Symbols</strong>. המערכת ממירה אוטומטית ל-<code>.json.xz</code>, מנקה Cache, והחקירה תעבוד מיד בהרצה הבאה.
+                        </td></tr>
                         <tr><td><strong>שליטה במגבלות העלאת ZIP</strong></td><td>ברירת המחדל היא <strong>ללא הגבלת קבצים ונפח</strong> (<code>0 = Unlimited</code>). לשינוי תקרת קבצים/נפח אין צורך בבנייה מחדש &mdash; הגדר ב-<strong>System Management &rarr; Server Status &rarr; Upload &amp; Archive Limits</strong>.</td></tr>
                         <tr><td><strong>חיבור LLM ברשת מנותקת / שגיאת SSL</strong></td><td>במסך <strong>/management/llm</strong> בחר <strong>Custom</strong>, הזן Base URL ו-API Key, סמן <strong>Allow self-signed / internal HTTPS certificate</strong> ולחץ <strong>Fetch Models</strong> (המערכת עוקפת אוטומטית Proxy לכתובות LAN ומגלה את <code>/v1</code>).</td></tr>
                         <tr><td><strong>חסימת Zip-Slip / ארכיון לא תקין</strong></td><td>העלה אך ורק את ה-<code>.zip</code> שיוצר ע"י <code>IAI_Collector.exe</code>; השרת דוחה אוטומטית נתיבי <code>..</code> ו-Symlinks מסוכנים.</td></tr>
