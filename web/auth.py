@@ -20,7 +20,7 @@ _PUBLIC_PATHS = {"/login", "/logout", "/register"}
 
 # POST endpoints that generate a read-only download rather than mutating
 # anything -- exempted from the viewer read-only gate below.
-_VIEWER_ALLOWED_POST_PATHS = {"/api/findings/export"}
+_VIEWER_ALLOWED_POST_PATHS = {"/api/findings/export", "/api/investigation/log-chat"}
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 _DUMMY_PW_HASH = generate_password_hash("iai-constant-time-dummy-password")

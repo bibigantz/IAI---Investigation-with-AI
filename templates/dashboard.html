@@ -354,16 +354,56 @@
         {% endif %}
     </div>
 
-    <div class="panel">
-        <div class="panel-header">
-            <div class="panel-title">
-                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 8.5a6.5 6.5 0 0 0 0 7M16.5 8.5a6.5 6.5 0 0 1 0 7M4.5 5.5a11 11 0 0 0 0 13M19.5 5.5a11 11 0 0 1 0 13"/></svg>
-                Live Investigation Log Stream
+    <div class="log-copilot-grid" id="log-copilot-grid">
+        <div class="panel log-stream-panel">
+            <div class="panel-header">
+                <div class="panel-title">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 8.5a6.5 6.5 0 0 0 0 7M16.5 8.5a6.5 6.5 0 0 1 0 7M4.5 5.5a11 11 0 0 0 0 13M19.5 5.5a11 11 0 0 1 0 13"/></svg>
+                    Live Investigation Log Stream
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-log-copilot" onclick="toggleLogCopilot()" title="Show or hide AI Log Copilot">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 1 4 4v2h2a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3l-3 3-3-3H6a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3h2V6a4 4 0 0 1 4-4z"/></svg>
+                        AI Copilot
+                    </button>
+                    <button class="btn btn-ghost btn-sm" onclick="clearLogs()">Clear console</button>
+                </div>
             </div>
-            <button class="btn btn-ghost" onclick="clearLogs()">Clear console</button>
+
+            <div class="terminal-box" id="terminal-stream"></div>
         </div>
 
-        <div class="terminal-box" id="terminal-stream"></div>
+        <!-- LIVE AI INVESTIGATION LOG COPILOT -->
+        <div class="panel log-copilot-panel" id="log-copilot-panel">
+            <div class="panel-header" style="margin-bottom: var(--sp-2);">
+                <div>
+                    <div class="panel-title" style="color: var(--brand);">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        AI Log Copilot
+                    </div>
+                    <div class="form-hint" id="log-copilot-context-pill" style="margin-top:0.15rem;">Live access to project, logs &amp; findings</div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="clearLogCopilot()" title="Clear chat history">Clear</button>
+            </div>
+
+            <div class="log-copilot-messages" id="log-copilot-messages" aria-live="polite">
+                <div class="log-copilot-welcome" id="log-copilot-welcome">
+                    <div style="font-weight:600; color: var(--text-primary); margin-bottom:0.35rem;">Ask anything about the live logs or IAI</div>
+                    <div class="form-hint" style="margin-bottom:0.75rem;">I can read every line of the live log stream, explain errors/warnings, summarize agent progress, and answer questions about IAI features.</div>
+                    <div class="log-copilot-chips">
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Summarize what is happening in the investigation right now.')">Summarize current status</button>
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Explain any errors or warnings in the live logs and how to fix them.')">Explain errors &amp; warnings</button>
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('What are the top suspicious findings so far?')">Top suspicious findings</button>
+                        <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Which agents were skipped or failed, and why?')">Skipped / failed agents</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="log-copilot-input-row">
+                <textarea id="log-copilot-input" class="form-textarea log-copilot-input" rows="2" placeholder="Ask about the live logs, an error, an agent, or a finding... (Enter to send)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendLogCopilotMessage(); }"></textarea>
+                <button type="button" class="btn btn-primary" id="btn-send-log-copilot" onclick="sendLogCopilotMessage()">Send</button>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock %}

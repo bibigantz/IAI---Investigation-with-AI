@@ -6035,3 +6035,112 @@ async function submitFindingFileAnalysisDecision(findingId, decision) {
         showToast("Request failed.", "error");
     }
 }
+
+// ==========================================
+// LIVE INVESTIGATION LOG STREAM — AI COPILOT
+// ==========================================
+
+let logCopilotHistory = [];
+let logCopilotBusy = false;
+
+function toggleLogCopilot() {
+    const grid = document.getElementById("log-copilot-grid");
+    if (!grid) return;
+    grid.classList.toggle("copilot-collapsed");
+}
+
+function clearLogCopilot() {
+    logCopilotHistory = [];
+    const box = document.getElementById("log-copilot-messages");
+    if (!box) return;
+    box.querySelectorAll(".log-copilot-msg").forEach((el) => el.remove());
+    const welcome = document.getElementById("log-copilot-welcome");
+    if (welcome) welcome.style.display = "block";
+}
+
+function formatCopilotMarkdown(rawText) {
+    let text = escapeHtml(rawText || "");
+    text = text.replace(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g, (_, code) => `<pre><code>${code}</code></pre>`);
+    text = text.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/\n/g, "<br>");
+    return text;
+}
+
+function appendLogCopilotMessage(role, content, isError = false) {
+    const box = document.getElementById("log-copilot-messages");
+    if (!box) return null;
+    const welcome = document.getElementById("log-copilot-welcome");
+    if (welcome) welcome.style.display = "none";
+
+    const div = document.createElement("div");
+    div.className = `log-copilot-msg ${isError ? "error" : role}`;
+    if (role === "assistant" && !isError) {
+        div.innerHTML = formatCopilotMarkdown(content);
+    } else {
+        div.textContent = content;
+    }
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+    return div;
+}
+
+function askLogCopilotQuick(promptText) {
+    const input = document.getElementById("log-copilot-input");
+    if (input) input.value = promptText;
+    sendLogCopilotMessage();
+}
+
+async function sendLogCopilotMessage() {
+    if (logCopilotBusy) return;
+    const input = document.getElementById("log-copilot-input");
+    const btn = document.getElementById("btn-send-log-copilot");
+    const pill = document.getElementById("log-copilot-context-pill");
+    if (!input) return;
+
+    const message = input.value.trim();
+    if (!message) return;
+
+    input.value = "";
+    appendLogCopilotMessage("user", message);
+    const thinkingEl = appendLogCopilotMessage("assistant", "Reading live logs & investigation context...");
+
+    logCopilotBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "..."; }
+
+    try {
+        const res = await fetch("/api/investigation/log-chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message,
+                history: logCopilotHistory.slice(-8),
+            }),
+        });
+        const data = await readJsonSafe(res);
+        if (thinkingEl) thinkingEl.remove();
+
+        if (!responseSucceeded(res, data)) {
+            appendLogCopilotMessage("assistant", data.error || "Could not get a response from the AI Copilot.", true);
+            return;
+        }
+        const reply = data.reply || "(Empty response)";
+        appendLogCopilotMessage("assistant", reply);
+        logCopilotHistory.push({ role: "user", content: message });
+        logCopilotHistory.push({ role: "assistant", content: reply });
+        if (logCopilotHistory.length > 16) {
+            logCopilotHistory = logCopilotHistory.slice(-16);
+        }
+        if (pill && data.context_stats) {
+            const cs = data.context_stats;
+            pill.textContent = `Read ${cs.logs_included}/${cs.logs_total} logs · ${cs.findings_total} findings · ${data.model || "LLM"}`;
+        }
+    } catch (e) {
+        if (thinkingEl) thinkingEl.remove();
+        appendLogCopilotMessage("assistant", "Network error reaching /api/investigation/log-chat.", true);
+    } finally {
+        logCopilotBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = "Send"; }
+        input.focus();
+    }
+}

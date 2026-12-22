@@ -2499,3 +2499,136 @@ html[data-theme="light"] .drawer.open {
     gap: 0.4rem;
     align-items: center;
 }
+
+/* ==========================================
+   LIVE INVESTIGATION LOG STREAM + AI COPILOT
+   ========================================== */
+.log-copilot-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+    gap: var(--sp-4);
+    align-items: stretch;
+}
+.log-copilot-grid.copilot-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+}
+.log-copilot-grid.copilot-collapsed .log-copilot-panel {
+    display: none;
+}
+.log-stream-panel,
+.log-copilot-panel {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+.log-copilot-panel {
+    min-height: 460px;
+    max-height: 600px;
+}
+.log-copilot-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.65rem 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: var(--sp-3);
+}
+.log-copilot-welcome {
+    padding: 0.75rem;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 0.84rem;
+}
+.log-copilot-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.log-copilot-chip {
+    background: var(--surface);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.76rem;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    text-align: left;
+}
+.log-copilot-chip:hover {
+    border-color: var(--brand);
+    color: var(--brand);
+    background: var(--brand-dim);
+}
+.log-copilot-msg {
+    max-width: 94%;
+    padding: 0.6rem 0.8rem;
+    border-radius: 10px;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    word-break: break-word;
+}
+.log-copilot-msg.user {
+    align-self: flex-end;
+    background: var(--brand-dim);
+    border: 1px solid var(--brand);
+    color: var(--text-primary);
+}
+.log-copilot-msg.assistant {
+    align-self: flex-start;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+}
+.log-copilot-msg.error {
+    align-self: flex-start;
+    background: var(--danger-dim);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+}
+.log-copilot-msg code {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.78rem;
+    padding: 0.08rem 0.32rem;
+    border-radius: 4px;
+    background: var(--surface-3);
+}
+.log-copilot-msg pre {
+    margin: 0.4rem 0;
+    padding: 0.55rem 0.7rem;
+    border-radius: 6px;
+    background: #0b1220;
+    color: #e2e8f0;
+    overflow-x: auto;
+    font-size: 0.76rem;
+}
+.log-copilot-msg pre code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+}
+.log-copilot-input-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+}
+.log-copilot-input {
+    flex: 1;
+    min-height: 44px;
+    max-height: 110px;
+    resize: vertical;
+    font-size: 0.84rem;
+}
+@media (max-width: 1080px) {
+    .log-copilot-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .log-copilot-panel {
+        min-height: 360px;
+        max-height: 480px;
+    }
+}
