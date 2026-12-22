@@ -75,10 +75,35 @@ GHIDRA_MCP = MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghi
 CAPA_MCP = MCPServerSpec.from_env("CAPA", "CAPA_MCP", default_command="capa-mcp")
 
 
+def get_ghidra_spec() -> MCPServerSpec:
+    """Resolve Ghidra MCP config dynamically from SystemSetting (DB) or env vars."""
+    db_url = ""
+    db_cmd = ""
+    try:
+        from db.database import get_session
+        from db.models import SystemSetting
+        with get_session() as session:
+            ru = session.get(SystemSetting, "ghidra_mcp_url")
+            rc = session.get(SystemSetting, "ghidra_mcp_command")
+            if ru and ru.value:
+                db_url = ru.value.strip()
+            if rc and rc.value:
+                db_cmd = rc.value.strip()
+    except Exception:
+        pass
+    if db_url:
+        return MCPServerSpec(name="Ghidra", transport="sse", url=db_url, timeout=120.0, explicitly_configured=True)
+    if db_cmd:
+        return MCPServerSpec(name="Ghidra", transport="stdio", command=db_cmd, timeout=120.0, explicitly_configured=True)
+    return MCPServerSpec.from_env("Ghidra", "GHIDRA_MCP", default_command="ghidra-mcp")
+
+
 def is_configured(server: MCPServerSpec) -> bool:
     """True when it is worth attempting a call: a *_URL/*_COMMAND env var
     was set, or the default stdio command is actually on PATH. Lets callers
     skip a guaranteed-to-fail call (and its WARN log line) entirely."""
+    if server.name == "Ghidra":
+        server = get_ghidra_spec()
     if server.explicitly_configured:
         return True
     return server.transport == "stdio" and bool(server.command and shutil.which(server.command))

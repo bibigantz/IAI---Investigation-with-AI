@@ -364,6 +364,82 @@ def analyze_binary_strings(data: bytes, floss_doc: Optional[Dict[str, Any]]) -> 
     }
 
 
+def extract_builtin_pe_re_summary(data: bytes) -> Dict[str, Any]:
+    """Built-in 100% offline PE structural reverse-engineering summary using
+    pefile so Reverse Engineering still extracts entry-point anomalies, TLS
+    callbacks, exported functions, and suspicious API clusters even when an
+    external Ghidra MCP server is not connected."""
+    out: Dict[str, Any] = {
+        "engine": "builtin_pe_re",
+        "entry_point_rva": None,
+        "entry_point_section": None,
+        "exports": [],
+        "tls_callbacks": [],
+        "rwx_sections": [],
+        "api_clusters": {},
+    }
+    if not data or not data.startswith(b"MZ"):
+        return out
+    try:
+        import pefile  # type: ignore
+        pe = pefile.PE(data=data, fast_load=False)
+    except Exception:
+        return out
+
+    try:
+        ep = getattr(pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0) or 0
+        out["entry_point_rva"] = hex(ep)
+        for sec in getattr(pe, "sections", []) or []:
+            sname = sec.Name.rstrip(b"\x00").decode("ascii", errors="replace")
+            va = sec.VirtualAddress
+            vsize = max(sec.Misc_VirtualSize, sec.SizeOfRawData)
+            if va <= ep < va + vsize:
+                out["entry_point_section"] = sname
+            chars = sec.Characteristics
+            # IMAGE_SCN_MEM_EXECUTE (0x20000000) | IMAGE_SCN_MEM_WRITE (0x80000000)
+            if (chars & 0x20000000) and (chars & 0x80000000):
+                out["rwx_sections"].append(sname)
+
+        if hasattr(pe, "DIRECTORY_ENTRY_EXPORT") and pe.DIRECTORY_ENTRY_EXPORT:
+            for exp in (pe.DIRECTORY_ENTRY_EXPORT.symbols or [])[:40]:
+                name = exp.name.decode("ascii", errors="replace") if exp.name else f"ord_{exp.ordinal}"
+                out["exports"].append({"name": name, "rva": hex(exp.address)})
+
+        if hasattr(pe, "DIRECTORY_ENTRY_TLS") and pe.DIRECTORY_ENTRY_TLS:
+            tls_struct = getattr(pe.DIRECTORY_ENTRY_TLS, "struct", None)
+            cb_va = getattr(tls_struct, "AddressOfCallBacks", 0) if tls_struct else 0
+            if cb_va:
+                out["tls_callbacks"].append(hex(cb_va))
+
+        api_groups = {
+            "injection": ("VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "NtUnmapViewOfSection", "QueueUserAPC", "SetThreadContext", "ResumeThread"),
+            "crypto": ("CryptEncrypt", "CryptDecrypt", "BCryptEncrypt", "BCryptDecrypt", "CryptAcquireContext"),
+            "network_c2": ("InternetOpen", "InternetConnect", "HttpOpenRequest", "HttpSendRequest", "URLDownloadToFile", "WSAStartup", "connect", "WinHttpOpen"),
+            "anti_debug": ("IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess", "OutputDebugString"),
+            "persistence": ("RegSetValueEx", "CreateService", "OpenSCManager", "StartService"),
+            "execution": ("CreateProcess", "ShellExecute", "WinExec", "LoadLibrary", "GetProcAddress"),
+        }
+        clusters: Dict[str, List[str]] = {}
+        if hasattr(pe, "DIRECTORY_ENTRY_IMPORT") and pe.DIRECTORY_ENTRY_IMPORT:
+            for entry in pe.DIRECTORY_ENTRY_IMPORT:
+                for imp in (entry.imports or []):
+                    if not imp.name:
+                        continue
+                    iname = imp.name.decode("ascii", errors="replace")
+                    for grp, needles in api_groups.items():
+                        if any(iname.startswith(n) for n in needles):
+                            clusters.setdefault(grp, [])
+                            if iname not in clusters[grp]:
+                                clusters[grp].append(iname)
+        out["api_clusters"] = clusters
+    finally:
+        try:
+            pe.close()
+        except Exception:
+            pass
+    return out
+
+
 class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
     def __init__(self):
         super().__init__(agent_name=AGENT_NAME, system_prompt=REVERSE_ENGINEERING_SYSTEM_PROMPT)
@@ -383,15 +459,17 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
             response.ai_analysis.update({"_function_findings": [], "_re_models": [], "_iocs_by_file": {}})
             return response
 
-        ghidra_ok = mcp_client.is_configured(mcp_client.GHIDRA_MCP)
+        ghidra_spec = mcp_client.get_ghidra_spec()
+        ghidra_ok = mcp_client.is_configured(ghidra_spec)
         floss_cli = find_floss_cli()
         per_binary, function_index, models, iocs_by_file = [], {}, {}, {}
 
         for record in targets:
             data = fc.read_target_bytes(record)
-            ghidra_result = await mcp_client.call_tool(mcp_client.GHIDRA_MCP, "analyze_binary", {"path": record.staged_path}) if ghidra_ok else {}
+            ghidra_result = await mcp_client.call_tool(ghidra_spec, "analyze_binary", {"path": record.staged_path}) if ghidra_ok else {}
             functions = ghidra_result.get("functions", []) if isinstance(ghidra_result, dict) else []
             high_priority = [f for f in functions if _is_high_priority(f)][:_MAX_FUNCTIONS_FOR_LLM_REVIEW]
+            builtin_pe_re = await asyncio.to_thread(extract_builtin_pe_re_summary, data)
             floss_doc = await asyncio.to_thread(run_floss, floss_cli, Path(record.staged_path)) if floss_cli else None
             strings = await asyncio.to_thread(analyze_binary_strings, data, floss_doc)
             iocs_by_file[record.relative_path] = strings["iocs"].dict()
@@ -423,6 +501,7 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
                 "decoded_strings": [d.dict() for d in strings["decoded_strings"][:40]],
                 "iocs": strings["iocs"].dict(),
                 "ghidra_project": ghidra_result.get("project") if isinstance(ghidra_result, dict) else None,
+                "builtin_pe_re": builtin_pe_re,
                 "functions_total": len(functions),
                 "review_functions": review_functions,
             })
@@ -436,6 +515,19 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
 
         deterministic_anomalies = []
         for entry in per_binary:
+            pe_re = entry.get("builtin_pe_re") or {}
+            if pe_re.get("tls_callbacks"):
+                deterministic_anomalies.append(fc.make_anomaly(
+                    entry["filepath"], "PE TLS Callback Detected", "Medium",
+                    f"Binary defines TLS callback(s) at {', '.join(pe_re['tls_callbacks'])} -- executes before main() entry point (common anti-debug/packer technique).",
+                    "Inspect the TLS callback routine before trusting standard entry-point analysis.",
+                ))
+            if pe_re.get("rwx_sections"):
+                deterministic_anomalies.append(fc.make_anomaly(
+                    entry["filepath"], "Writable + Executable (RWX) PE Section", "High",
+                    f"PE section(s) {', '.join(pe_re['rwx_sections'])} have both WRITE and EXECUTE flags (self-modifying/packed code indicator).",
+                    "Treat as packed or self-decrypting binary; review FLOSS decoded strings and CAPA capabilities.",
+                ))
             interesting_decodes = [d for d in entry["decoded_strings"] if d.get("looks_like") in ("config-blob", "URL", "IP address", "embedded PE header")]
             for d in interesting_decodes[:10]:
                 deterministic_anomalies.append(fc.make_anomaly(
@@ -444,13 +536,17 @@ class ReverseEngineeringAndStringAnalyzerAgent(BaseHITLAgent):
                     f"{d['encoding']} at {d.get('offset') or '?'} decodes to: {d['decoded'][:200]}",
                     "Deterministic decode -- treat as a confirmed hidden string; pivot on any host/IP it contains.",
                 ))
+        re_engine_note = (
+            f"{len(function_index)} function(s) decompiled via Ghidra MCP"
+            if ghidra_ok else
+            "Built-in Offline PE Reverse Engineering active (optional Ghidra MCP not connected)"
+        )
         deterministic = {
             "agent_name": self.agent_name,
             "status": "Suspicious" if deterministic_anomalies else "Clean",
             "anomalies_found": deterministic_anomalies,
             "summary": (f"{len(per_binary)} binar{'y' if len(per_binary) == 1 else 'ies'} reversed; "
-                        f"{len(function_index)} functions decompiled for review (Ghidra {'on' if ghidra_ok else 'not configured'}), "
-                        f"FLOSS {'on' if floss_cli else 'not installed'}."),
+                        f"{re_engine_note}; FLOSS {'on' if floss_cli else 'not installed'}."),
         }
         payload = self._truncate_payload(json.dumps({
             "deterministic_findings": deterministic_anomalies,
