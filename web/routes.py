@@ -2049,6 +2049,27 @@ def register_routes(app):
                 shutil.rmtree(staging_abs, ignore_errors=True)
                 return jsonify({"success": False, "error": "ZIP archive did not contain any extractable files."}), 400
 
+            # If the analyst uploaded a ZIP containing raw memory dumps at the
+            # archive root (without MemoryDumps/raw/), auto-route them into
+            # MemoryDumps/raw/ so Volatility 3 finds them automatically.
+            _mem_exts = (".raw", ".dmp", ".vmem", ".mem", ".lime")
+            for rel_f in list(extracted_files):
+                if "/" not in rel_f and "\\" not in rel_f and rel_f.lower().endswith(_mem_exts):
+                    mem_raw_dir = os.path.join(staging_abs, "MemoryDumps", "raw")
+                    os.makedirs(mem_raw_dir, exist_ok=True)
+                    src_f = os.path.join(staging_abs, rel_f)
+                    dst_f = os.path.join(mem_raw_dir, os.path.basename(rel_f))
+                    if os.path.isfile(src_f) and not os.path.exists(dst_f):
+                        shutil.move(src_f, dst_f)
+                        if "MemoryDumps" not in categories:
+                            categories.append("MemoryDumps")
+
+            # If the ZIP is a Memory-Only collection (only MemoryDumps present)
+            # and the user left scope on ALL, auto-narrow to MEMORY so Volatility 3
+            # runs directly without unnecessary empty Windows/File agent runs.
+            if scope == "ALL" and categories == ["MemoryDumps"]:
+                scope = "MEMORY"
+
             if context_text:
                 with open(os.path.join(PROJECT_ROOT, "event_context.txt"), "w", encoding="utf-8") as f:
                     f.write(context_text)

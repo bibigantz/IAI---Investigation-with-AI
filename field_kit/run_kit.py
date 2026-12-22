@@ -92,11 +92,34 @@ def package_collection_to_zip(staging_dir: str, zip_path: str) -> dict:
     }
 
 
+def _select_collection_mode() -> tuple:
+    """Interactive 3-option mode selector for SOC analysts double-clicking
+    IAI_Collector.exe. Returns (mode_key, scope, collect_memory)."""
+    print("\nSelect collection mode:")
+    print("  [1] Machine Only     -- Windows forensics & files (no RAM dump)")
+    print("  [2] Machine + Memory -- Full host forensics + live RAM dump")
+    print("  [3] Memory Only      -- Live RAM & crash dumps only (Volatility 3)")
+    while True:
+        choice = input("\nEnter choice [1/2/3] (default 2): ").strip()
+        if choice == "" or choice == "2":
+            return ("full", "ALL", True)
+        if choice == "1":
+            return ("machine", "ALL", False)
+        if choice == "3":
+            return ("memory", "MEMORY", True)
+        print("Invalid selection. Please enter 1, 2, or 3.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="IAI Standalone Host Collector")
+    parser.add_argument(
+        "--mode",
+        choices=["machine", "full", "memory"],
+        help="Collection preset: 'machine' (disk/files only), 'full' (machine + live RAM), 'memory' (RAM only)",
+    )
     parser.add_argument("--drive", help="Target drive letter, e.g. C: or D: (omit to choose interactively)")
-    parser.add_argument("--scope", choices=["ALL", "WINDOWS", "FILE", "MEMORY"], default="ALL",
-                        help="Collection scope filter (default: ALL)")
+    parser.add_argument("--scope", choices=["ALL", "WINDOWS", "FILE", "MEMORY"], default=None,
+                        help="Collection scope filter (overrides --mode scope)")
     parser.add_argument("--label", help="Label appended to output name (default: this machine's hostname)")
     parser.add_argument("--output", help="Explicit output staging directory path (overrides default folder)")
     parser.add_argument("--no-memory", action="store_true", help="Skip live RAM / crash dump acquisition")
@@ -106,29 +129,62 @@ def main():
 
     print("=" * 72)
     print("  IAI STANDALONE HOST COLLECTOR")
-    print("  Offline forensic/triage acquisition with automatic .zip packaging")
+    print("  Offline forensic/triage & live RAM acquisition with .zip packaging")
     print("=" * 72)
 
     if os.name == "nt" and not _is_admin():
         print("\n[!] WARNING: Not running as Administrator!")
-        print("    Protected artifacts ($MFT, SAM/SECURITY hives, VSS, Autoruns) may be skipped.")
+        print("    Live RAM dump and protected artifacts ($MFT, SAM/SECURITY hives, VSS, Autoruns) require Admin.")
         print("    Right-click IAI_Collector.exe -> 'Run as administrator' for a complete capture.\n")
 
-    target_drive = args.drive.strip() if args.drive else select_drive()
+    if args.mode:
+        mode_map = {
+            "machine": ("machine", "ALL", False),
+            "full": ("full", "ALL", True),
+            "memory": ("memory", "MEMORY", True),
+        }
+        mode_key, scope, collect_memory = mode_map[args.mode]
+    elif args.scope:
+        scope = args.scope
+        collect_memory = (not args.no_memory) and scope in ("ALL", "MEMORY")
+        mode_key = "memory" if scope == "MEMORY" else ("full" if collect_memory else "machine")
+    elif args.drive:
+        scope = "ALL"
+        collect_memory = not args.no_memory
+        mode_key = "full" if collect_memory else "machine"
+    else:
+        mode_key, scope, collect_memory = _select_collection_mode()
+
+    if args.scope:
+        scope = args.scope
+    if args.no_memory:
+        collect_memory = False
+
+    if mode_key == "memory" and not args.drive:
+        target_drive = os.environ.get("SystemDrive", "C:") + "\\"
+    else:
+        target_drive = args.drive.strip() if args.drive else select_drive()
     if not re.fullmatch(r"[A-Za-z]:\\?", target_drive):
         print(f"[-] ERROR: Invalid drive letter {target_drive!r} (expected e.g. 'C:' or 'D:\\').", file=sys.stderr)
         sys.exit(2)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     label = _sanitize_label(args.label) if args.label else _sanitize_label(socket.gethostname())
-    folder_name = f"IAI_Collection_{label}_{timestamp}"
+    folder_name = f"IAI_Collection_{label}_{mode_key}_{timestamp}"
     staging_dir = os.path.abspath(args.output) if args.output else os.path.join(KIT_ROOT, folder_name)
 
-    print(f"\n[+] Target drive  : {target_drive}")
-    print(f"[+] Scope         : {args.scope}")
+    mode_labels = {
+        "machine": "Machine Only (Disk/Windows/Files -- no RAM dump)",
+        "full": "Machine + Memory (Full Host + Live RAM Dump)",
+        "memory": "Memory Only (Live RAM & Crash Dumps)",
+    }
+    print(f"\n[+] Mode          : {mode_labels.get(mode_key, mode_key)}")
+    print(f"[+] Target drive  : {target_drive}")
+    print(f"[+] Scope         : {scope}")
+    print(f"[+] Memory dump   : {'ENABLED' if collect_memory else 'DISABLED'}")
     print(f"[+] Output folder : {staging_dir}\n")
 
-    run_collection(target_drive=target_drive, staging_root=staging_dir, scope=args.scope, collect_memory=not args.no_memory)
+    run_collection(target_drive=target_drive, staging_root=staging_dir, scope=scope, collect_memory=collect_memory)
 
     zip_info = None
     if not args.no_zip:
