@@ -119,6 +119,8 @@ def build_offline_bundle(create_zip: bool = True) -> Path:
         "--collect-submodules", "mcp.client",
         "--collect-submodules", "mcp.shared",
         "--collect-submodules", "mcp.types",
+        "--hidden-import", "anyio._backends._asyncio",
+        "--hidden-import", "httpx",
         "--hidden-import", "sqlalchemy.dialects.sqlite",
         "--hidden-import", "werkzeug.security",
         "--collect-submodules", "markdown.extensions",

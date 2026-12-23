@@ -21,6 +21,7 @@ Severity comes from the rule's own `severity`/`score` meta when present
 signature-base's convention), defaulting to High.
 """
 import asyncio
+import gzip
 import os
 import sys
 import threading
@@ -88,13 +89,18 @@ def _compile_rules_dirs(rules_dirs: List[str]) -> Tuple[Any, List[str]]:
     errors: List[str] = []
     compiled = None
     if yara is not None and rules_dirs:
-        good: Dict[str, str] = {}
+        good_sources: Dict[str, str] = {}
         seen_files = set()
         for rdir in rules_dirs:
             if not Path(rdir).is_dir():
                 continue
             for path in sorted(Path(rdir).rglob("*")):
-                if path.suffix.lower() not in (".yar", ".yara") or not path.is_file():
+                if not path.is_file():
+                    continue
+                low_name = path.name.lower()
+                is_gz = low_name.endswith(".yar.gz") or low_name.endswith(".yara.gz")
+                is_plain = path.suffix.lower() in (".yar", ".yara")
+                if not (is_plain or is_gz):
                     continue
                 try:
                     fkey = os.path.normcase(str(path.resolve()))
@@ -104,13 +110,18 @@ def _compile_rules_dirs(rules_dirs: List[str]) -> Tuple[Any, List[str]]:
                     continue
                 seen_files.add(fkey)
                 try:
-                    yara.compile(filepath=str(path), externals=_EXTERNALS, includes=False)
-                    good[f"dir_{len(good)}_{path.stem}"] = str(path)
+                    if is_gz:
+                        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as gf:
+                            src = gf.read()
+                    else:
+                        src = path.read_text(encoding="utf-8", errors="replace")
+                    yara.compile(source=src, externals=_EXTERNALS, includes=False)
+                    good_sources[f"dir_{len(good_sources)}_{path.stem}"] = src
                 except Exception as e:
                     errors.append(f"{path.name}: {e}")
-        if good:
+        if good_sources:
             try:
-                compiled = yara.compile(filepaths=good, externals=_EXTERNALS, includes=False)
+                compiled = yara.compile(sources=good_sources, externals=_EXTERNALS, includes=False)
             except Exception as e:
                 errors.append(f"combined compile failed: {e}")
     with _DIR_RULES_LOCK:

@@ -49,7 +49,7 @@ app.config["BUNDLE_ROOT"] = BUNDLE_ROOT
 app.config["UPLOAD_FOLDER"] = os.path.join(PROJECT_ROOT, "uploads")
 app.config["SERVER_START_TIME"] = time.time()
 app.config["MAINTENANCE_MODE"] = False
-app.config["APP_VERSION"] = "2.0.0-offline"
+app.config["APP_VERSION"] = "2.1.0-offline"
 
 # Upload body cap: Unlimited by default so multi-GB RAM dumps and full host
 # collection ZIPs never hit HTTP 413; admins can cap via IAI_MAX_UPLOAD_MB or

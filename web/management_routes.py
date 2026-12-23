@@ -216,7 +216,7 @@ def register_management_routes(app):
 
         investigations = bridge.get_existing_investigations(search_root=PROJECT_ROOT)
         return jsonify({
-            "version": app.config.get("APP_VERSION", "2.0.0-offline"),
+            "version": app.config.get("APP_VERSION", "2.1.0-offline"),
             "uptime_seconds": uptime_seconds,
             "python_version": platform.python_version(),
             "platform": f"{platform.system()} {platform.release()}",
@@ -1024,10 +1024,12 @@ def register_management_routes(app):
 
     @app.route("/api/management/yara-packs", methods=["GET"])
     def list_yara_packs():
+        import gzip
         packs_by_name = {}
         for packs_dir in _yara_pack_search_dirs():
             for entry in sorted(os.listdir(packs_dir)):
-                if not entry.lower().endswith((".yar", ".yara")):
+                low_e = entry.lower()
+                if not low_e.endswith((".yar", ".yara", ".yar.gz", ".yara.gz")):
                     continue
                 if entry in packs_by_name:
                     continue
@@ -1036,8 +1038,12 @@ def register_management_routes(app):
                     continue
                 st = os.stat(full)
                 try:
-                    with open(full, "r", encoding="utf-8", errors="ignore") as f:
-                        txt = f.read()
+                    if low_e.endswith(".gz"):
+                        with gzip.open(full, "rt", encoding="utf-8", errors="ignore") as f:
+                            txt = f.read()
+                    else:
+                        with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                            txt = f.read()
                     rule_cnt = len(re.findall(r"^\s*rule\s+[A-Za-z0-9_]+", txt, re.M))
                 except OSError:
                     rule_cnt = 0
@@ -1053,7 +1059,7 @@ def register_management_routes(app):
     @app.route("/api/management/yara-packs/<filename>", methods=["DELETE"])
     def delete_yara_pack(filename):
         safe = secure_filename(filename or "")
-        if not safe or safe != filename or not safe.lower().endswith((".yar", ".yara")):
+        if not safe or safe != filename or not safe.lower().endswith((".yar", ".yara", ".yar.gz", ".yara.gz")):
             return jsonify({"success": False, "error": "Invalid pack filename"}), 400
         full = os.path.join(_yara_packs_dir(), safe)
         if not os.path.isfile(full):

@@ -52,17 +52,28 @@ def _load_all_doc_sections(bundle_root: str, project_root: str) -> List[Dict[str
             except OSError:
                 pass
 
-    # 2. Markdown docs in docs/ (Help Center articles, README, etc.)
+    # 2. Markdown docs in docs/ and docs/help-center/ (chunked by ## headings)
     for base in (bundle_root, project_root, repo_root):
         docs_dir = os.path.join(base, "docs")
         if os.path.isdir(docs_dir):
-            for fname in sorted(os.listdir(docs_dir)):
-                if fname.lower().endswith(".md"):
-                    fp = os.path.join(docs_dir, fname)
+            for root_d, _dirs, fnames in os.walk(docs_dir):
+                for fname in sorted(fnames):
+                    if not fname.lower().endswith(".md"):
+                        continue
+                    fp = os.path.join(root_d, fname)
+                    rel = os.path.relpath(fp, docs_dir).replace("\\", "/")
                     try:
                         txt = open(fp, "r", encoding="utf-8", errors="replace").read().strip()
-                        if txt:
-                            sections.append({"source": f"docs/{fname}", "text": txt[:2000]})
+                        if not txt:
+                            continue
+                        chunks = re.split(r"(?m)^(?=##\s+)", txt)
+                        for c_idx, chunk in enumerate(chunks):
+                            chunk = chunk.strip()
+                            if not chunk:
+                                continue
+                            first_line = chunk.splitlines()[0].lstrip("#").strip()[:60]
+                            label = f"docs/{rel}" if c_idx == 0 else f"docs/{rel}#{first_line}"
+                            sections.append({"source": label, "text": chunk[:1800]})
                     except OSError:
                         pass
             break
@@ -113,7 +124,7 @@ def _collect_tools_and_engines_inventory() -> Dict[str, Any]:
     yara_packs = []
     for d in get_all_tools_dirs("yara_rules"):
         for f in sorted(d.rglob("*")):
-            if f.is_file() and f.suffix.lower() in (".yar", ".yara"):
+            if f.is_file() and (f.suffix.lower() in (".yar", ".yara") or f.name.lower().endswith((".yar.gz", ".yara.gz"))):
                 yara_packs.append(f"{f.name} ({round(f.stat().st_size / (1024 * 1024), 2)} MB)")
 
     sigma_total = 0
@@ -222,7 +233,7 @@ def _collect_server_runtime(app, project_root: str) -> Dict[str, Any]:
     uptime_s = max(0, int(time.time() - start_time))
     disk = shutil.disk_usage(project_root)
     return {
-        "app_version": app.config.get("APP_VERSION", "2.0.0-offline"),
+        "app_version": app.config.get("APP_VERSION", "2.1.0-offline"),
         "os": f"{platform.system()} {platform.release()}",
         "python": platform.python_version(),
         "frozen_exe_mode": bool(getattr(sys, "frozen", False)),
@@ -425,7 +436,7 @@ def build_full_system_copilot_prompt(
     doc_sections = _load_all_doc_sections(bundle_root, project_root)
     doc_excerpt = _select_relevant_doc_excerpts(doc_sections, q_tokens, max_chars=5000)
 
-    system_header = r"""You are the **All-in-One System & Investigation AI Copilot** built into **IAI (Investigate with AI) v2.0.0-offline**, an air-gapped Multi-Agent DFIR platform.
+    system_header = r"""You are the **All-in-One System & Investigation AI Copilot** built into **IAI (Investigate with AI) v2.1.0-offline**, an air-gapped Multi-Agent DFIR platform.
 You have COMPLETE, LIVE knowledge of the ENTIRE IAI system:
 - Live server runtime (OS, Python, frozen/source mode, uptime, disk, DB size, maintenance mode)
 - Every bundled offline forensic tool, YARA pack (7.8 MB YARA-Forge Core), 120+ auto-loaded SigmaHQ rules, Volatility 3 offline symbols, Built-in Offline PE Reverse Engineering (RWX/TLS/Exports/API clusters + FLOSS + CAPA + optional Ghidra MCP), LLM provider config, and Upload & Archive Limits
