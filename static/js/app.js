@@ -110,7 +110,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const hasLogs = !!document.getElementById("terminal-stream");
     const hasTopology = !!document.getElementById("svg-dag") || !!document.getElementById("topology-canvas");
     const hasAgents = !!document.getElementById("agent-sidebar-list");
-    const hasFindings = !!document.getElementById("findings-list") || !!document.getElementById("nav-findings-badge");
+    // The full findings fetch+render only matters on the Findings page
+    // itself -- the nav badge (present on every page) is served by the much
+    // cheaper fetchFindingsBadge() below instead, so e.g. Topology no longer
+    // pays for a full findings fetch+client-side filter pass every 2s just
+    // to keep a number in the corner of the nav bar up to date.
+    const hasFindings = !!document.getElementById("findings-list");
+    const hasFindingsBadge = !!document.getElementById("nav-findings-badge");
     const hasSetup = !!document.getElementById("drive-selector") || !!document.getElementById("existing-sessions-list");
 
     fetchStatus();
@@ -118,6 +124,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (hasTopology) fetchTopology();
     if (hasAgents) fetchAgents();
     if (hasFindings) fetchFindings();
+    else if (hasFindingsBadge) fetchFindingsBadge();
     if (hasSetup) loadSetupData();
     if (document.getElementById("host-investigation-zip-panel")) loadCollectorDownloadInfo();
     initCanvasInteraction();
@@ -133,6 +140,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (hasTopology) fetchTopology();
         if (hasAgents) fetchAgents();
         if (hasFindings) fetchFindings();
+        else if (hasFindingsBadge) fetchFindingsBadge();
     }, 2000);
 });
 
@@ -1240,35 +1248,40 @@ async function resumeExistingStaging() {
     }
 }
 
-// Client-side "Clear console" cursor. /api/logs always returns the full
-// history, so clearLogs() records where the history ended at clear time and
-// fetchLogs() only renders entries after that point. Resets on page reload.
-// { count: number of entries at clear time, key: signature of last entry }
-let logsClearCursor = null;
-let lastFetchedLogs = [];
+// Incremental log polling: /api/logs?since_seq=<N> returns only entries
+// newer than the last-seen seq instead of the entire (up to 2000-entry)
+// buffer every 2s -- the common steady-state case (no new log lines since
+// the last poll) now costs a near-empty response instead of a full
+// re-fetch + full DOM rebuild. logsClearedAtSeq implements "Clear console"
+// as a simple watermark instead of a full history diff. Both reset to 0 on
+// every page load/navigation (this is a server-rendered multi-page app, not
+// an SPA), which is correct: the next fetchLogs() call's since_seq=0 means
+// "give me everything currently in the buffer."
+let logsSinceSeq = 0;
+let logsClearedAtSeq = 0;
+let renderedLogRowCount = 0;
+const MAX_RENDERED_LOG_ROWS = 800;
 
-function logEntryKey(log) {
-    if (!log) return "";
-    return `${log.timestamp}|${log.source}|${log.level}|${log.message}`;
-}
+function buildLogRow(log) {
+    const div = document.createElement("div");
+    div.className = `log-line ${log.level || ""}`;
 
-// Returns the subset of `logs` that arrived after the last clearLogs() call.
-function filterClearedLogs(logs) {
-    if (!logsClearCursor || !logs || logs.length === 0) return logs || [];
-    const { count, key } = logsClearCursor;
-    // Fast path: history only grew since the clear, so the last cleared
-    // entry is still at the same index.
-    if (count > 0 && logs.length >= count && logEntryKey(logs[count - 1]) === key) {
-        return logs.slice(count);
-    }
-    // History was trimmed server-side (capped length): locate the last
-    // cleared entry by signature.
-    for (let i = logs.length - 1; i >= 0; i--) {
-        if (logEntryKey(logs[i]) === key) return logs.slice(i + 1);
-    }
-    // Cleared entry no longer present (trimmed away or history reset), so
-    // everything currently returned is newer than the clear point.
-    return logs;
+    const time = document.createElement("span");
+    time.className = "log-time";
+    time.textContent = log.timestamp;
+
+    const source = document.createElement("span");
+    source.className = "log-source";
+    source.textContent = `[${log.source_label || log.source}]`;
+
+    const msg = document.createElement("span");
+    msg.className = "log-msg";
+    msg.textContent = log.message;
+
+    div.appendChild(time);
+    div.appendChild(source);
+    div.appendChild(msg);
+    return div;
 }
 
 let fetchLogsInFlight = false;
@@ -1276,57 +1289,47 @@ async function fetchLogs() {
     if (fetchLogsInFlight) return;
     fetchLogsInFlight = true;
     try {
-        const res = await fetch("/api/logs");
-        const data = await res.json();
         const terminalStream = document.getElementById("terminal-stream");
         if (!terminalStream) return;
 
-        lastFetchedLogs = data.logs || [];
-        const visibleLogs = filterClearedLogs(lastFetchedLogs);
-        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 60;
-        const prevCount = parseInt(terminalStream.dataset.renderedCount || "0", 10);
-        const lastKey = visibleLogs.length > 0 ? logEntryKey(visibleLogs[visibleLogs.length - 1]) : "";
-        const prevLastKey = terminalStream.dataset.lastKey || "";
-        if (visibleLogs.length === prevCount && lastKey === prevLastKey && prevCount > 0) return;
-        terminalStream.dataset.renderedCount = String(visibleLogs.length);
-        terminalStream.dataset.lastKey = lastKey;
+        const res = await fetch(`/api/logs?since_seq=${logsSinceSeq}`);
+        const data = await res.json();
+        if (typeof data.latest_seq === "number") logsSinceSeq = data.latest_seq;
+        const newLogs = (data.logs || []).filter(l => (l.seq || 0) > logsClearedAtSeq);
 
-        terminalStream.innerHTML = "";
-
-        if (visibleLogs.length === 0) {
-            const empty = document.createElement("div");
-            empty.className = "terminal-empty";
-            empty.textContent = "No log activity yet.";
-            terminalStream.appendChild(empty);
+        if (newLogs.length === 0) {
+            if (renderedLogRowCount === 0 && !terminalStream.dataset.emptyShown) {
+                terminalStream.innerHTML = "";
+                const empty = document.createElement("div");
+                empty.className = "terminal-empty";
+                empty.textContent = "No log activity yet.";
+                terminalStream.appendChild(empty);
+                terminalStream.dataset.emptyShown = "1";
+            }
             return;
         }
 
+        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 60;
+        if (terminalStream.dataset.emptyShown) {
+            terminalStream.innerHTML = "";
+            delete terminalStream.dataset.emptyShown;
+        }
+
         const frag = document.createDocumentFragment();
-        const slice = visibleLogs.length > 800 ? visibleLogs.slice(-800) : visibleLogs;
-        slice.forEach(log => {
-            const div = document.createElement("div");
-            div.className = `log-line ${log.level || ""}`;
-
-            const time = document.createElement("span");
-            time.className = "log-time";
-            time.textContent = log.timestamp;
-
-            const source = document.createElement("span");
-            source.className = "log-source";
-            source.textContent = `[${log.source_label || log.source}]`;
-
-            const msg = document.createElement("span");
-            msg.className = "log-msg";
-            msg.textContent = log.message;
-
-            div.appendChild(time);
-            div.appendChild(source);
-            div.appendChild(msg);
-            frag.appendChild(div);
-        });
+        newLogs.forEach(log => frag.appendChild(buildLogRow(log)));
         terminalStream.appendChild(frag);
+        renderedLogRowCount += newLogs.length;
 
-        if (wasNearBottom || prevCount === 0) {
+        // Cap the rendered DOM to the most recent MAX_RENDERED_LOG_ROWS rows
+        // so a long chatty run can't grow the live panel's memory/DOM
+        // footprint without bound (the full history is still on the server,
+        // capped separately at 2000 entries).
+        while (renderedLogRowCount > MAX_RENDERED_LOG_ROWS && terminalStream.firstChild) {
+            terminalStream.removeChild(terminalStream.firstChild);
+            renderedLogRowCount--;
+        }
+
+        if (wasNearBottom) {
             terminalStream.scrollTop = terminalStream.scrollHeight;
         }
     } catch (e) {
@@ -1337,16 +1340,12 @@ async function fetchLogs() {
 }
 
 function clearLogs() {
-    if (lastFetchedLogs.length > 0) {
-        logsClearCursor = {
-            count: lastFetchedLogs.length,
-            key: logEntryKey(lastFetchedLogs[lastFetchedLogs.length - 1])
-        };
-    }
+    logsClearedAtSeq = logsSinceSeq;
+    renderedLogRowCount = 0;
     const terminalStream = document.getElementById("terminal-stream");
     if (terminalStream) {
         terminalStream.innerHTML = "";
-        terminalStream.dataset.renderedCount = "0";
+        delete terminalStream.dataset.emptyShown;
     }
 }
 
@@ -2111,6 +2110,12 @@ let currentDrawerFindingId = null;
 let drawerLockInterval = null;
 let enrichPollInterval = null;
 let lastFindingsRenderFingerprint = "";
+// Capped windowing for large findings lists: render only the first N rows
+// by default (each row builds a multi-element finding-card DOM subtree) and
+// reveal more on demand via the "Show more" control, instead of building
+// potentially thousands of cards for one investigation on every re-render.
+const FINDINGS_RENDER_PAGE_SIZE = 150;
+let findingsRenderLimit = FINDINGS_RENDER_PAGE_SIZE;
 
 function confidenceOf(f) {
     return (f.confidence !== undefined && f.confidence !== null) ? f.confidence : 50;
@@ -2138,6 +2143,30 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 let fetchFindingsInFlight = false;
+let fetchFindingsBadgeInFlight = false;
+async function fetchFindingsBadge() {
+    // Cheap counterpart to fetchFindings() for every page that only needs
+    // the nav badge number (see /api/findings/count), not the full findings
+    // list -- avoids fetching/filtering every finding just to update one
+    // number in the corner of the nav bar.
+    if (fetchFindingsBadgeInFlight) return;
+    fetchFindingsBadgeInFlight = true;
+    try {
+        const res = await fetch("/api/findings/count");
+        if (!res.ok) return;
+        const data = await res.json();
+        const navBadge = document.getElementById("nav-findings-badge");
+        if (navBadge) {
+            navBadge.textContent = data.active_count;
+            navBadge.style.display = data.active_count > 0 ? "inline-flex" : "none";
+        }
+    } catch (e) {
+        console.error("Fetch findings count error:", e);
+    } finally {
+        fetchFindingsBadgeInFlight = false;
+    }
+}
+
 async function fetchFindings() {
     if (fetchFindingsInFlight) return;
     fetchFindingsInFlight = true;
@@ -2638,7 +2667,23 @@ function renderFindingsList(force = false) {
     }
 
     const rows = groupFindingsByCluster(findings);
-    rows.forEach((row, idx) => container.appendChild(buildFindingCard(row.primary, row.extra, idx)));
+    const visibleRows = rows.slice(0, findingsRenderLimit);
+    visibleRows.forEach((row, idx) => container.appendChild(buildFindingCard(row.primary, row.extra, idx)));
+
+    const remaining = rows.length - visibleRows.length;
+    if (remaining > 0) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "btn btn-outline";
+        moreBtn.style.cssText = "display:block; margin:1rem auto;";
+        moreBtn.textContent = `Show ${Math.min(FINDINGS_RENDER_PAGE_SIZE, remaining)} more (${remaining} not shown)`;
+        moreBtn.onclick = () => {
+            findingsRenderLimit += FINDINGS_RENDER_PAGE_SIZE;
+            renderFindingsList(true);
+        };
+        container.appendChild(moreBtn);
+    }
+
     updateBulkBar();
     updateKeyboardFocusHighlight(false);
 }
@@ -3980,6 +4025,50 @@ async function loadUploadLimits() {
                 uncEl.value = (d.allowed_unc_roots || []).join("\n");
             }
         } catch (e) {}
+    }
+    if (document.getElementById("rt-yara_scan_timeout_seconds")) {
+        loadRuntimeTimeouts();
+    }
+}
+
+const RUNTIME_TIMEOUT_KEYS = [
+    "yara_scan_timeout_seconds", "authenticode_timeout_seconds", "autoruns_timeout_seconds",
+    "ez_tool_parse_timeout_seconds", "regripper_timeout_seconds", "ram_acquisition_timeout_seconds",
+    "collector_overall_timeout_seconds",
+];
+
+async function loadRuntimeTimeouts() {
+    try {
+        const res = await fetch("/api/management/runtime-timeouts");
+        if (!res.ok) return;
+        const d = await res.json();
+        for (const key of RUNTIME_TIMEOUT_KEYS) {
+            const el = document.getElementById(`rt-${key}`);
+            if (el && d.timeouts && d.timeouts[key] !== undefined) el.value = String(d.timeouts[key]);
+        }
+    } catch (e) {}
+}
+
+async function saveRuntimeTimeouts() {
+    const timeouts = {};
+    for (const key of RUNTIME_TIMEOUT_KEYS) {
+        const el = document.getElementById(`rt-${key}`);
+        if (el) timeouts[key] = parseInt(el.value, 10) || 1;
+    }
+    try {
+        const res = await fetch("/api/management/runtime-timeouts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ timeouts }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            showToast("Runtime timeouts saved.", "success");
+        } else {
+            showToast(data.error || "Failed to save runtime timeouts.", "error");
+        }
+    } catch (e) {
+        showToast("Request failed.", "error");
     }
 }
 

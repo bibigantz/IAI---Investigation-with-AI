@@ -186,7 +186,8 @@ def scan_record(record: FileIntakeRecord, dir_rules: Any) -> Tuple[List[Dict[str
         externals = {"filename": record.filename, "filepath": record.original_path or record.staged_path,
                      "extension": Path(record.filename).suffix.lower(), "filetype": record.type_family}
         try:
-            for m in dir_rules.match(record.staged_path, timeout=20, externals=externals):
+            from core.utils import get_runtime_timeout
+            for m in dir_rules.match(record.staged_path, timeout=get_runtime_timeout("yara_scan_timeout_seconds"), externals=externals):
                 matches.append({"rule": m.rule, "tags": list(m.tags), "meta": dict(m.meta),
                                 "source": f"rules-dir:{m.namespace}",
                                 "strings": [str(getattr(s, "identifier", s))[:60] for s in list(m.strings)[:5]]})

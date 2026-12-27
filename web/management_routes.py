@@ -322,6 +322,73 @@ def register_management_routes(app):
         )
         return jsonify({"success": True, "allowed_unc_roots": cleaned})
 
+    # ==========================================================================
+    # RUNTIME TIMEOUTS & LIMITS (YARA scan, Authenticode check, and every
+    # per-tool collector subprocess timeout that scales with evidence size --
+    # Volatility's own timeout stays on its dedicated endpoint above, next to
+    # the Symbols manager it's paired with in the UI)
+    # ==========================================================================
+
+    # Keys handled here deliberately exclude "volatility_timeout_seconds",
+    # which keeps its own dedicated endpoint/UI panel above.
+    _OTHER_RUNTIME_TIMEOUT_KEYS = (
+        "yara_scan_timeout_seconds",
+        "authenticode_timeout_seconds",
+        "autoruns_timeout_seconds",
+        "ez_tool_parse_timeout_seconds",
+        "regripper_timeout_seconds",
+        "ram_acquisition_timeout_seconds",
+        "collector_overall_timeout_seconds",
+    )
+
+    @app.route("/api/management/runtime-timeouts", methods=["GET"])
+    def get_runtime_timeouts_route():
+        from core.utils import get_runtime_timeout
+        return jsonify({
+            "success": True,
+            "timeouts": {key: get_runtime_timeout(key) for key in _OTHER_RUNTIME_TIMEOUT_KEYS},
+        })
+
+    @app.route("/api/management/runtime-timeouts", methods=["POST"])
+    def update_runtime_timeouts_route():
+        from db.models import SystemSetting
+        data = _json_dict()
+        incoming = data.get("timeouts")
+        if not isinstance(incoming, dict):
+            return jsonify({"success": False, "error": "Expected a 'timeouts' object."}), 400
+
+        validated = {}
+        for key, raw_value in incoming.items():
+            if key not in _OTHER_RUNTIME_TIMEOUT_KEYS:
+                return jsonify({"success": False, "error": f"Unknown timeout key: {key!r}"}), 400
+            try:
+                value = int(raw_value)
+                if value < 1:
+                    return jsonify({"success": False, "error": f"{key} must be a positive integer (seconds)."}), 400
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": f"{key} must be an integer."}), 400
+            validated[key] = value
+
+        now = datetime.now(timezone.utc).isoformat()
+        with get_session() as session:
+            for key, value in validated.items():
+                row = session.get(SystemSetting, key)
+                if row is None:
+                    session.add(SystemSetting(key=key, value=str(value), updated_at=now))
+                else:
+                    row.value = str(value)
+                    row.updated_at = now
+        bridge.log_event(
+            "MANAGEMENT",
+            f"Runtime timeouts updated by {current_user()['username']}: {validated}",
+            level="WARN",
+        )
+        from core.utils import get_runtime_timeout
+        return jsonify({
+            "success": True,
+            "timeouts": {key: get_runtime_timeout(key) for key in _OTHER_RUNTIME_TIMEOUT_KEYS},
+        })
+
     @app.route("/api/management/operations/maintenance", methods=["POST"])
     def toggle_maintenance_mode():
         data = _json_dict()

@@ -13,10 +13,12 @@ uses for every other forensic tool in this project.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 from pathlib import Path
@@ -161,13 +163,34 @@ class SubprocessVolatilityBackend(VolatilityBackend):
         for candidate in ("vol", "vol.py", "volatility3"):
             if shutil.which(candidate):
                 return candidate
+        # `vol`'s console-script entry point can be installed but still
+        # missing from PATH -- e.g. `pip install --user` on Windows puts it
+        # under %APPDATA%\Python\PythonXY\Scripts, which is routinely never
+        # added to PATH. Check that well-known location directly before
+        # falling back to the `-c` sentinel below: a live test against the
+        # installed volatility3 (2.28.2) confirmed that invocation is broken
+        # -- its own argument parser errors on "-c/--config: expected one
+        # argument" for every single call regardless of the real arguments
+        # passed, because `python -c "..."` sets sys.argv[0] to the literal
+        # string "-c" and something in volatility3's CLI setup trips on it.
+        try:
+            exe_name = "vol.exe" if os.name == "nt" else "vol"
+            scheme = "nt_user" if os.name == "nt" else "posix_user"
+            for scripts_dir in (sysconfig.get_path("scripts", scheme=scheme), sysconfig.get_path("scripts")):
+                candidate_path = os.path.join(scripts_dir, exe_name)
+                if os.path.isfile(candidate_path):
+                    return candidate_path
+        except Exception:
+            pass
         # Sentinel: invoke volatility3.cli.main() directly via `python -c`
         # instead of a console script, for environments where only the
         # package (not its entry point) made it onto PATH. volatility3.cli
         # is a package with no __main__.py, so `python -m volatility3.cli`
         # does NOT work (raises "No module named volatility3.cli.__main__") --
-        # importing and calling main() directly is the only reliable
-        # module-only fallback.
+        # importing and calling main() directly is the best-effort fallback
+        # left when no console script can be found at all (see the
+        # docstring note above -- confirmed broken against 2.28.2, kept only
+        # so a plugin call fails loudly instead of silently never running).
         return "__module__"
 
     @staticmethod

@@ -168,12 +168,15 @@ def validate_rule_text(rule_text: str) -> Optional[str]:
         return str(e)
 
 
-def scan_file(filepath: str, raise_on_error: bool = False) -> List[Dict[str, Any]]:
+def scan_file(filepath: str, raise_on_error: bool = False, timeout: Optional[int] = None) -> List[Dict[str, Any]]:
     compiled, namespace_to_name = get_compiled_rules()
     if not compiled:
         return []
+    if timeout is None:
+        from core.utils import get_runtime_timeout
+        timeout = get_runtime_timeout("yara_scan_timeout_seconds")
     try:
-        matches = compiled.match(filepath, timeout=10)
+        matches = compiled.match(filepath, timeout=timeout)
     except (yara.TimeoutError, yara.Error, OSError) as exc:
         if raise_on_error:
             raise

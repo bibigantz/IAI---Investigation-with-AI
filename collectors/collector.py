@@ -38,6 +38,22 @@ DOWNLOADS_TEMP_MAX_FILE_BYTES = 100 * 1024 * 1024  # 100MB cap per file in Downl
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 _TOOLS_MANIFEST_CACHE = None
 
+
+def _env_timeout(env_var: str, default: int) -> int:
+    """Read a per-tool subprocess timeout (seconds) from the environment,
+    falling back to `default` if unset/invalid. This module stays import-light
+    on purpose -- it's also bundled standalone into the Field Collection Kit
+    executable (see build_field_kit.py), so it never imports core/db directly;
+    the main app (web/routes.py) injects the Management-configured value into
+    this subprocess's own environment instead."""
+    try:
+        raw = os.environ.get(env_var)
+        if raw is not None and raw.strip() != "":
+            return max(1, int(raw))
+    except ValueError:
+        pass
+    return default
+
 FILE_CATEGORIES = ["Downloads", "TempFolder", "Shortcuts", "ProgramDataList",
     "AlternateDataStreams", "BrowserHistory", "StartupFolders", "ScheduledTasks",
     "JumpLists", "Thumbcache", "RecycleBin", "WindowsErrorReporting",
@@ -585,7 +601,7 @@ def extract_sysinternals_autoruns(target_drive):
             # other autorunsc CLI error is visible instead of masquerading as
             # an empty/missing result.
             with open(csv_file, "wb") as f:
-                result = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, timeout=120)
+                result = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, timeout=_env_timeout("IAI_AUTORUNS_TIMEOUT_SECONDS", 120))
             stderr_text = _decode_tool_output(result.stderr or b"").strip()
             if result.returncode != 0:
                 detail = f"exit code {result.returncode}" + (f": {stderr_text[-500:]}" if stderr_text else "")
@@ -926,7 +942,7 @@ def run_tool_parser(tool_name, tool_exe, raw_target, meta_dir, arg_tokens):
         pre_run = _snapshot_mtimes()
         print(f"  [*] Parsing {tool_name} ({tool_exe})...")
         with open(log_file, "w", encoding="utf-8", errors="ignore") as lf:
-            result = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=300)
+            result = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=_env_timeout("IAI_EZ_TOOL_PARSE_TIMEOUT_SECONDS", 300))
         post_run = _snapshot_mtimes()
         produced_output = any(
             (f not in pre_run or pre_run[f] != mtime) and os.path.getsize(os.path.join(meta_dir, f)) > 0
@@ -1000,7 +1016,7 @@ def run_parsing_automation(scope="ALL"):
                         with open(out_txt, "w", encoding="utf-8", errors="ignore") as out:
                             result = subprocess.run(
                                 [rip_tool, "-r", os.path.join(registry_raw, file), "-p", "wordwheelquery"],
-                                stdout=out, stderr=subprocess.STDOUT, timeout=60)
+                                stdout=out, stderr=subprocess.STDOUT, timeout=_env_timeout("IAI_REGRIPPER_TIMEOUT_SECONDS", 60))
                         ok = result.returncode == 0 and os.path.getsize(out_txt) > 0
                         rip_results[file] = {"status": "success" if ok else "warning", "detail": "empty output" if not ok else "OK"}
                     except subprocess.TimeoutExpired:
@@ -1328,7 +1344,7 @@ def collect_memory_dump(target_drive: str):
                 print(f"[*] Acquiring live physical RAM using {os.path.basename(tool_path)} -> {out_raw}")
                 print("    (This may take several minutes depending on RAM size and USB/disk speed...)")
                 try:
-                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=3600)
+                    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=_env_timeout("IAI_RAM_ACQUISITION_TIMEOUT_SECONDS", 3600))
                     if res.returncode == 0 and os.path.isfile(out_raw) and os.path.getsize(out_raw) > 0:
                         sz = os.path.getsize(out_raw)
                         meta_record["live_ram_captured"] = True

@@ -38,6 +38,11 @@ class WebHITLBridge:
         self.agent_states: Dict[str, Dict[str, Any]] = {}
         self.prompt_overrides: Dict[str, str] = {}
         self.logs: List[Dict[str, Any]] = []
+        # Monotonically increasing per-entry id (never reused, even across
+        # the 2000-entry trim) so clients can poll incrementally
+        # ("everything with seq > my last-seen seq") instead of re-fetching
+        # and re-rendering the entire buffer every 2s.
+        self._log_seq_counter = 0
         # IAI Copilot conversation history, server-side so it survives page
         # navigation (a plain JS variable is wiped on every full page load in
         # this server-rendered, non-SPA app) and investigation resume/restart.
@@ -422,6 +427,13 @@ class WebHITLBridge:
                     else {}
                 )
                 self.logs = [entry for entry in raw_logs if isinstance(entry, dict)] if isinstance(raw_logs, list) else []
+                # Resume the seq counter above any restored entry's seq
+                # (older snapshots predating this field have none, hence the
+                # default) so newly-logged entries can never collide with a
+                # restored one -- a client's cached "since seq X" cursor from
+                # before a restart/resume must never see a duplicate seq.
+                restored_max_seq = max((e.get("seq", 0) for e in self.logs), default=0)
+                self._log_seq_counter = max(self._log_seq_counter, restored_max_seq)
                 self.copilot_history = (
                     [entry for entry in raw_copilot_history if isinstance(entry, dict)]
                     if isinstance(raw_copilot_history, list) else []
@@ -462,16 +474,18 @@ class WebHITLBridge:
         # "Master_Execution_Artifacts_Analyzer") -- non-agent sources like
         # "SYSTEM"/"RETENTION" have no node and just pass through unchanged.
         source_label = self.nodes.get(source, {}).get("label", source)
-        entry = {
-            "timestamp": time.strftime("%H:%M:%S"),
-            "iso_timestamp": datetime.now(timezone.utc).isoformat(),
-            "source": source,
-            "source_label": source_label,
-            "message": message,
-            "level": level,
-            "raw_data": raw_data
-        }
         with self._lock:
+            self._log_seq_counter += 1
+            entry = {
+                "seq": self._log_seq_counter,
+                "timestamp": time.strftime("%H:%M:%S"),
+                "iso_timestamp": datetime.now(timezone.utc).isoformat(),
+                "source": source,
+                "source_label": source_label,
+                "message": message,
+                "level": level,
+                "raw_data": raw_data
+            }
             self.logs.append(entry)
             if len(self.logs) > 2000:
                 self.logs = self.logs[-2000:]

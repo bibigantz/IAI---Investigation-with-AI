@@ -4,7 +4,7 @@ import sys
 import glob
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import List, Optional, Set, Union
+from typing import Dict, List, Optional, Set, Union
 
 try:
     import defusedxml.ElementTree as _DEFUSED_ET
@@ -351,27 +351,79 @@ def is_unc_root_allowed(path: str) -> bool:
 
 DEFAULT_VOLATILITY_TIMEOUT_SECONDS = 300
 
+# Every admin-configurable runtime timeout (seconds), keyed by its
+# SystemSetting row name, with the pre-existing hardcoded value as the
+# default so nothing changes behavior until an admin actually edits it in
+# System Management -> Runtime Timeouts & Limits. Each value feeds a single
+# specific operation that scales with evidence size (a large memory image,
+# a huge $MFT/registry hive, a slow USB RAM capture, ...), unlike network
+# timeouts (LLM calls, MCP handshakes, DB connections), which stay
+# hardcoded/env-only since they're tuned for responsiveness, not evidence
+# size, and don't belong on this admin-facing surface.
+_RUNTIME_TIMEOUT_DEFAULTS: Dict[str, int] = {
+    "volatility_timeout_seconds": DEFAULT_VOLATILITY_TIMEOUT_SECONDS,
+    "yara_scan_timeout_seconds": 20,
+    "authenticode_timeout_seconds": 8,
+    "autoruns_timeout_seconds": 120,
+    "ez_tool_parse_timeout_seconds": 300,
+    "regripper_timeout_seconds": 60,
+    "ram_acquisition_timeout_seconds": 3600,
+    "collector_overall_timeout_seconds": 1800,
+}
 
-def get_volatility_timeout() -> int:
-    """Return the admin-configured Volatility 3 plugin timeout (seconds).
-    Falls back to DEFAULT_VOLATILITY_TIMEOUT_SECONDS if unset/invalid."""
-    timeout = DEFAULT_VOLATILITY_TIMEOUT_SECONDS
-    try:
-        env_timeout = os.environ.get("IAI_VOLATILITY_TIMEOUT_SECONDS")
-        if env_timeout is not None and env_timeout.strip() != "":
-            timeout = max(1, int(env_timeout))
-    except ValueError:
-        pass
+# Maps each key to the env-var override collectors/collector.py reads
+# directly (that module stays import-light on purpose -- it's also bundled
+# standalone into the Field Collection Kit executable, which must not pull
+# in core/db/sqlalchemy -- see build_field_kit.py). web/routes.py injects
+# the Management-configured value into the collector subprocess's own
+# environment instead of collector.py importing this module.
+_RUNTIME_TIMEOUT_ENV_VARS: Dict[str, str] = {
+    "volatility_timeout_seconds": "IAI_VOLATILITY_TIMEOUT_SECONDS",
+    "autoruns_timeout_seconds": "IAI_AUTORUNS_TIMEOUT_SECONDS",
+    "ez_tool_parse_timeout_seconds": "IAI_EZ_TOOL_PARSE_TIMEOUT_SECONDS",
+    "regripper_timeout_seconds": "IAI_REGRIPPER_TIMEOUT_SECONDS",
+    "ram_acquisition_timeout_seconds": "IAI_RAM_ACQUISITION_TIMEOUT_SECONDS",
+}
+
+
+def get_runtime_timeout(key: str) -> int:
+    """Admin-configurable runtime timeout (seconds), backed by a
+    SystemSetting row of the same name, with an optional env-var override
+    (see _RUNTIME_TIMEOUT_ENV_VARS) checked first, falling back to the
+    built-in default in _RUNTIME_TIMEOUT_DEFAULTS if neither is set."""
+    if key not in _RUNTIME_TIMEOUT_DEFAULTS:
+        raise KeyError(f"Unknown runtime timeout key: {key!r}")
+    timeout = _RUNTIME_TIMEOUT_DEFAULTS[key]
+    env_var = _RUNTIME_TIMEOUT_ENV_VARS.get(key)
+    if env_var:
+        try:
+            env_timeout = os.environ.get(env_var)
+            if env_timeout is not None and env_timeout.strip() != "":
+                timeout = max(1, int(env_timeout))
+        except ValueError:
+            pass
     try:
         from db.database import get_session
         from db.models import SystemSetting
         with get_session() as session:
-            row = session.get(SystemSetting, "volatility_timeout_seconds")
+            row = session.get(SystemSetting, key)
             if row is not None:
                 timeout = max(1, int(row.value))
     except Exception:
         pass
     return timeout
+
+
+def get_runtime_timeouts() -> Dict[str, int]:
+    """Every configurable runtime timeout + its current effective value,
+    for the Management UI panel."""
+    return {key: get_runtime_timeout(key) for key in _RUNTIME_TIMEOUT_DEFAULTS}
+
+
+def get_volatility_timeout() -> int:
+    """Return the admin-configured Volatility 3 plugin timeout (seconds).
+    Falls back to DEFAULT_VOLATILITY_TIMEOUT_SECONDS if unset/invalid."""
+    return get_runtime_timeout("volatility_timeout_seconds")
 
 
 def _resolve_within_script_dir(filename: str) -> Optional[Path]:

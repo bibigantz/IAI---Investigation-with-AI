@@ -266,7 +266,7 @@ class BaseHITLAgent:
         "UnknownError": "CheckFailed",
     }
 
-    def _check_digital_signature(self, filepath: Path, timeout: int = 8) -> Dict[str, Optional[str]]:
+    def _check_digital_signature(self, filepath: Path, timeout: Optional[int] = None) -> Dict[str, Optional[str]]:
         """Authenticode signature check via PowerShell's Get-AuthenticodeSignature.
 
         Filenames of collected artifacts are attacker-controlled data (they come
@@ -274,7 +274,13 @@ class BaseHITLAgent:
         an environment variable (IAI_SIG_PATH) into a static PowerShell script
         with zero string interpolation -- preventing ASCII and Unicode smart-quote
         command injection.
+
+        timeout defaults to the admin-configured value (Management -> Runtime
+        Timeouts & Limits), falling back to 8s if never configured.
         """
+        if timeout is None:
+            from core.utils import get_runtime_timeout
+            timeout = get_runtime_timeout("authenticode_timeout_seconds")
         try:
             ps_script = (
                 "$s = Get-AuthenticodeSignature -LiteralPath $env:IAI_SIG_PATH; "

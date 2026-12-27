@@ -669,6 +669,18 @@ def register_routes(app):
             return jsonify({"success": False, "error": res.get("error", "Could not start YARA re-scan.")}), 409
         return jsonify({"success": True, "started": True})
 
+    @app.route("/api/findings/count", methods=["GET"])
+    def get_findings_count():
+        """Cheap nav-badge endpoint: every page polls this (the badge lives
+        in the shared navbar), so it must stay far lighter than the full
+        /api/findings payload that only the Findings page itself needs."""
+        findings = bridge.get_all_findings(include_deleted=True, include_excluded=True)
+        active_count = sum(
+            1 for f in findings
+            if f.get("status") not in ("dismissed", "false_positive") and not f.get("excluded")
+        )
+        return jsonify({"active_count": active_count})
+
     @app.route("/api/findings", methods=["GET"])
     def get_findings():
         include_dismissed = request.args.get("include_dismissed", "false").lower() == "true"
@@ -1494,9 +1506,20 @@ def register_routes(app):
 
     @app.route("/api/logs", methods=["GET"])
     def get_logs():
+        # Incremental fetch: ?since_seq=<N> returns only entries with
+        # seq > N instead of the entire (up to 2000-entry) buffer, so the
+        # 2s dashboard poll stays cheap once a session has caught up.
+        # Omit since_seq (or send 0) for the full buffer, e.g. on first load.
+        try:
+            since_seq = int(request.args.get("since_seq", 0))
+        except (TypeError, ValueError):
+            since_seq = 0
         with bridge._lock:
             logs_copy = list(bridge.logs)
-        return jsonify({"logs": logs_copy})
+            latest_seq = bridge._log_seq_counter
+        if since_seq > 0:
+            logs_copy = [e for e in logs_copy if e.get("seq", 0) > since_seq]
+        return jsonify({"logs": logs_copy, "latest_seq": latest_seq})
 
     # ==========================================================================
     # LIVE INVESTIGATION LOG STREAM — ALL-IN-ONE SYSTEM AI COPILOT
@@ -1871,7 +1894,13 @@ def register_routes(app):
         else:
             collector_cmd += ["--drive", drive_letter]
         # Merge stderr into stdout to avoid classic Windows 4KB pipe buffer
-        # deadlocks, and enforce a real wall-clock 30-minute timeout.
+        # deadlocks, and enforce a real wall-clock timeout (admin-configurable,
+        # Management -> Runtime Timeouts & Limits). collectors/collector.py
+        # stays import-light (also bundled standalone into the Field
+        # Collection Kit .exe) so its own per-tool timeouts are injected here
+        # as env vars rather than it importing core.utils directly.
+        from core.utils import get_runtime_timeout
+        overall_timeout = get_runtime_timeout("collector_overall_timeout_seconds")
         global _active_collector_proc
         proc = subprocess.Popen(
             collector_cmd,
@@ -1881,11 +1910,18 @@ def register_routes(app):
             bufsize=1,
             errors='replace',
             cwd=collector_cwd,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={
+                **os.environ,
+                "PYTHONUNBUFFERED": "1",
+                "IAI_AUTORUNS_TIMEOUT_SECONDS": str(get_runtime_timeout("autoruns_timeout_seconds")),
+                "IAI_EZ_TOOL_PARSE_TIMEOUT_SECONDS": str(get_runtime_timeout("ez_tool_parse_timeout_seconds")),
+                "IAI_REGRIPPER_TIMEOUT_SECONDS": str(get_runtime_timeout("regripper_timeout_seconds")),
+                "IAI_RAM_ACQUISITION_TIMEOUT_SECONDS": str(get_runtime_timeout("ram_acquisition_timeout_seconds")),
+            },
         )
         with _pipeline_launch_lock:
             _active_collector_proc = proc
-        deadline = time.time() + 1800
+        deadline = time.time() + overall_timeout
         tail_lines = []
         timed_out = False
 
@@ -1937,7 +1973,7 @@ def register_routes(app):
                 if _active_collector_proc is proc:
                     _active_collector_proc = None
         if timed_out:
-            raise subprocess.TimeoutExpired(collector_cmd, 1800)
+            raise subprocess.TimeoutExpired(collector_cmd, overall_timeout)
         if proc.returncode != 0:
             err_msg = " | ".join(tail_lines[-5:]) if tail_lines else "Unknown error"
             bridge.log_event("COLLECTOR", f"Collection failed: {err_msg}", level="ERROR")

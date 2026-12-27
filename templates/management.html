@@ -102,6 +102,41 @@
                     <textarea id="mgmt-unc-allowlist" class="form-input" rows="3" style="font-family:monospace; margin-bottom:0.55rem;" placeholder="\\nas01\evidence"></textarea>
                     <button type="button" class="btn btn-primary btn-sm" onclick="saveUncAllowlist()">Save Allowed Shares</button>
                 </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Runtime Timeouts &amp; Limits</div>
+                    <p class="form-hint" style="margin-bottom:0.55rem;">Per-tool timeouts (seconds) that scale with evidence size -- raise these for large drives, registries, or slow RAM captures. (Volatility's own plugin timeout lives on the Volatility 3 Symbols tab.)</p>
+                    <div class="flex gap-2" style="margin-bottom:0.55rem; flex-wrap:wrap;">
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-yara_scan_timeout_seconds" style="font-size:0.76rem;">YARA scan / file</label>
+                            <input type="number" min="1" id="rt-yara_scan_timeout_seconds" class="form-input" value="20">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-authenticode_timeout_seconds" style="font-size:0.76rem;">Authenticode check</label>
+                            <input type="number" min="1" id="rt-authenticode_timeout_seconds" class="form-input" value="8">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-autoruns_timeout_seconds" style="font-size:0.76rem;">Autoruns scan / profile</label>
+                            <input type="number" min="1" id="rt-autoruns_timeout_seconds" class="form-input" value="120">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-ez_tool_parse_timeout_seconds" style="font-size:0.76rem;">Forensic parser (EZ Tools)</label>
+                            <input type="number" min="1" id="rt-ez_tool_parse_timeout_seconds" class="form-input" value="300">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-regripper_timeout_seconds" style="font-size:0.76rem;">RegRipper / hive</label>
+                            <input type="number" min="1" id="rt-regripper_timeout_seconds" class="form-input" value="60">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-ram_acquisition_timeout_seconds" style="font-size:0.76rem;">Live RAM acquisition</label>
+                            <input type="number" min="1" id="rt-ram_acquisition_timeout_seconds" class="form-input" value="3600">
+                        </div>
+                        <div style="flex:1; min-width:150px;">
+                            <label class="form-label" for="rt-collector_overall_timeout_seconds" style="font-size:0.76rem;">Overall collection run</label>
+                            <input type="number" min="1" id="rt-collector_overall_timeout_seconds" class="form-input" value="1800">
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveRuntimeTimeouts()">Save Timeouts</button>
+                </div>
             </div>
         </div>
 
