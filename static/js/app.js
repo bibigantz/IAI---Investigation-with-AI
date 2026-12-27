@@ -1,11 +1,41 @@
+// Global top loading bar: a reference counter so overlapping in-flight
+// requests don't hide it prematurely, triggered automatically for every
+// mutating (non-GET) fetch -- i.e. every real async action (save a setting,
+// launch/approve/revise, etc.) -- rather than the routine 2s GET polling,
+// which would otherwise make it flicker constantly and mean nothing.
+let _globalLoadingBarCount = 0;
+let _globalLoadingBarHideTimer = null;
+function _globalLoadingBarStart() {
+    _globalLoadingBarCount++;
+    const bar = document.getElementById("global-loading-bar");
+    if (!bar) return;
+    if (_globalLoadingBarHideTimer) { clearTimeout(_globalLoadingBarHideTimer); _globalLoadingBarHideTimer = null; }
+    bar.classList.remove("done");
+    // Force reflow so re-adding "active" after a recent "done" restarts the
+    // width transition from its current value instead of skipping it.
+    void bar.offsetWidth;
+    bar.classList.add("active");
+}
+function _globalLoadingBarEnd() {
+    _globalLoadingBarCount = Math.max(0, _globalLoadingBarCount - 1);
+    if (_globalLoadingBarCount > 0) return;
+    const bar = document.getElementById("global-loading-bar");
+    if (!bar) return;
+    bar.classList.remove("active");
+    bar.classList.add("done");
+    _globalLoadingBarHideTimer = setTimeout(() => { bar.classList.remove("done"); }, 600);
+}
+
 // Global CSRF-aware fetch wrapper: automatically attaches X-CSRFToken to
-// every mutating same-origin request and redirects on 401 session expiry.
+// every mutating same-origin request, drives the global loading bar above,
+// and redirects on 401 session expiry.
 (function () {
     const _origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
         const opts = Object.assign({}, init || {});
         const method = (opts.method || "GET").toUpperCase();
-        if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+        const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+        if (isMutating) {
             const meta = document.querySelector('meta[name="csrf-token"]');
             const token = meta ? meta.getAttribute("content") : "";
             if (token) {
@@ -15,13 +45,16 @@
                 }
                 opts.headers = headers;
             }
+            _globalLoadingBarStart();
         }
+        const settle = () => { if (isMutating) _globalLoadingBarEnd(); };
         return _origFetch(input, opts).then(res => {
+            settle();
             if (res.status === 401 && !window.location.pathname.startsWith("/login")) {
                 window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
             }
             return res;
-        });
+        }, err => { settle(); throw err; });
     };
 })();
 
@@ -346,6 +379,24 @@ document.addEventListener("DOMContentLoaded", () => {
 // In-flight guard: skip a poll tick if the previous /api/status request
 // hasn't returned yet, so a slow response can't land after a newer one.
 let fetchStatusInFlight = false;
+async function goToPendingHitl() {
+    // Make the "Pending HITL" nav badge directly actionable: route straight
+    // to the oldest agent awaiting approval in the Agent Control Center,
+    // instead of leaving the analyst to go find it manually.
+    try {
+        const res = await fetch("/api/hitl/pending");
+        if (res.ok) {
+            const data = await res.json();
+            const pending = data.pending || [];
+            if (pending.length > 0) {
+                window.location.href = `/agents?focus=${encodeURIComponent(pending[0].agent_name)}`;
+                return;
+            }
+        }
+    } catch (e) {}
+    window.location.href = "/agents";
+}
+
 async function fetchStatus() {
     if (fetchStatusInFlight) return;
     fetchStatusInFlight = true;
@@ -443,6 +494,15 @@ async function fetchStatus() {
 
         const btnDownload = document.getElementById("btn-download-report");
         if (btnDownload) btnDownload.style.display = data.has_master_report ? "inline-flex" : "none";
+
+        // AI-Prettified summary is generated fresh from live findings/logs
+        // (not the static report file), so it's available any time there's
+        // an active investigation to summarize.
+        const hasActiveInv = !!data.active_investigation_id;
+        const btnAiHtml = document.getElementById("btn-download-ai-summary-html");
+        const btnAiPdf = document.getElementById("btn-download-ai-summary-pdf");
+        if (btnAiHtml) btnAiHtml.style.display = hasActiveInv ? "inline-flex" : "none";
+        if (btnAiPdf) btnAiPdf.style.display = hasActiveInv ? "inline-flex" : "none";
 
         updateCollectionPhaseUI(data);
         updatePipelineProgressUI(data);
@@ -1253,7 +1313,7 @@ async function fetchLogs() {
 
             const source = document.createElement("span");
             source.className = "log-source";
-            source.textContent = `[${log.source}]`;
+            source.textContent = `[${log.source_label || log.source}]`;
 
             const msg = document.createElement("span");
             msg.className = "log-msg";
@@ -1439,7 +1499,8 @@ const STATE_COLORS = {
     GREEN: "#34d399",
     YELLOW: "#f2a93b",
     BLUE: "#38bdf8",
-    RED: "#fb5273"
+    RED: "#fb5273",
+    SKIPPED: "#3f4752"
 };
 
 function renderTopologyCanvas(data) {
@@ -1867,7 +1928,11 @@ async function fetchAgents() {
         }
 
         if (!currentState.selectedAgentId && data.agents.length > 0) {
-            selectAgentInControlCenter(data.agents[0].id);
+            // Deep-link from the Pending HITL nav badge (goToPendingHitl()) --
+            // ?focus=<agent_id> takes priority over the default "first agent".
+            const focusId = new URLSearchParams(window.location.search).get("focus");
+            const focusAgent = focusId && data.agents.find(a => a.id === focusId);
+            selectAgentInControlCenter(focusAgent ? focusAgent.id : data.agents[0].id);
         } else if (currentState.selectedAgentId) {
             selectAgentInControlCenter(currentState.selectedAgentId);
         }
@@ -3116,6 +3181,29 @@ async function submitSaveAsIoc() {
 // EXPORT TO REPORT
 // ==========================================
 
+async function rerunYaraScan() {
+    const stagingDir = currentState.active_investigation_id;
+    if (!stagingDir) {
+        showToast("No active investigation to re-scan.", "warning");
+        return;
+    }
+    try {
+        const res = await fetch("/api/investigation/rerun-yara", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ staging_dir: stagingDir }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            showToast("YARA re-scan started -- check the live log and Findings.", "success");
+        } else {
+            showToast(data.error || "Could not start YARA re-scan.", "error");
+        }
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
 function openExportModal() {
     document.getElementById("export-modal-count").textContent =
         selectedFindingIds.size > 0 ? `${selectedFindingIds.size} finding(s) selected.` : "No selection -- exporting all visible findings.";
@@ -3797,6 +3885,12 @@ function downloadActiveReport() {
     window.location.href = `/api/investigation/report?staging_dir=${encodeURIComponent(currentState.active_investigation_id)}`;
 }
 
+function downloadAiSummaryReport(format) {
+    if (!currentState.active_investigation_id) return;
+    showToast("Generating AI-prettified summary -- this calls the LLM and may take a moment...", "info");
+    window.location.href = `/api/investigation/report/ai-summary?format=${encodeURIComponent(format)}`;
+}
+
 // ==========================================
 // SYSTEM MANAGEMENT
 // ==========================================
@@ -3819,6 +3913,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.getElementById("vol-symbol-dropzone")) {
         initVolSymbolsDropzone();
         loadVolSymbols();
+    }
+    if (document.getElementById("mgmt-vol-timeout-seconds")) {
+        loadVolatilitySettings();
     }
     if (document.getElementById("exclusions-table-body")) fetchExclusions();
     if (document.getElementById("yara-packs-table-body")) fetchYaraPacks();
@@ -3864,14 +3961,46 @@ async function refreshPendingUsersBadge() {
 async function loadUploadLimits() {
     const fEl = document.getElementById("mgmt-max-zip-files");
     const gEl = document.getElementById("mgmt-max-zip-gb");
-    if (!fEl || !gEl) return;
+    if (fEl && gEl) {
+        try {
+            const res = await fetch("/api/management/upload-limits");
+            if (res.ok) {
+                const d = await res.json();
+                fEl.value = String(d.max_host_zip_files ?? 0);
+                gEl.value = String(d.max_host_zip_gb ?? 0);
+            }
+        } catch (e) {}
+    }
+    const uncEl = document.getElementById("mgmt-unc-allowlist");
+    if (uncEl) {
+        try {
+            const res = await fetch("/api/management/unc-allowlist");
+            if (res.ok) {
+                const d = await res.json();
+                uncEl.value = (d.allowed_unc_roots || []).join("\n");
+            }
+        } catch (e) {}
+    }
+}
+
+async function saveUncAllowlist() {
+    const uncEl = document.getElementById("mgmt-unc-allowlist");
+    if (!uncEl) return;
     try {
-        const res = await fetch("/api/management/upload-limits");
-        if (!res.ok) return;
-        const d = await res.json();
-        fEl.value = String(d.max_host_zip_files ?? 0);
-        gEl.value = String(d.max_host_zip_gb ?? 0);
-    } catch (e) {}
+        const res = await fetch("/api/management/unc-allowlist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ allowed_unc_roots: uncEl.value.split("\n") }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            showToast("Allowed network shares saved.", "success");
+        } else {
+            showToast(data.error || "Failed to save allowed network shares.", "error");
+        }
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
 }
 
 async function saveUploadLimits() {
@@ -3892,6 +4021,37 @@ async function saveUploadLimits() {
             showToast("Upload & archive limits saved.", "success");
         } else {
             showToast(data.error || "Failed to save limits.", "error");
+        }
+    } catch (e) {
+        showToast("Request failed.", "error");
+    }
+}
+
+async function loadVolatilitySettings() {
+    const tEl = document.getElementById("mgmt-vol-timeout-seconds");
+    if (!tEl) return;
+    try {
+        const res = await fetch("/api/management/volatility-settings");
+        if (!res.ok) return;
+        const d = await res.json();
+        tEl.value = String(d.volatility_timeout_seconds ?? 300);
+    } catch (e) {}
+}
+
+async function saveVolatilitySettings() {
+    const tEl = document.getElementById("mgmt-vol-timeout-seconds");
+    if (!tEl) return;
+    try {
+        const res = await fetch("/api/management/volatility-settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ volatility_timeout_seconds: parseInt(tEl.value, 10) || 300 }),
+        });
+        const data = await readJsonSafe(res);
+        if (responseSucceeded(res, data)) {
+            showToast("Volatility settings saved.", "success");
+        } else {
+            showToast(data.error || "Failed to save Volatility settings.", "error");
         }
     } catch (e) {
         showToast("Request failed.", "error");
@@ -4074,7 +4234,7 @@ async function loadMgmtLogs() {
 
             const source = document.createElement("span");
             source.className = "log-source";
-            source.textContent = `[${entry.level || "INFO"}] [${entry.source || "SYSTEM"}]`;
+            source.textContent = `[${entry.level || "INFO"}] [${entry.source_label || entry.source || "SYSTEM"}]`;
 
             const msg = document.createElement("span");
             msg.className = "log-msg";
@@ -6536,7 +6696,7 @@ function _syncLogCopilotToggleBtn() {
     const btn = document.getElementById("btn-toggle-log-copilot");
     if (!grid || !btn) return;
     const collapsed = grid.classList.contains("copilot-collapsed");
-    btn.title = collapsed ? "Expand AI Copilot" : "Minimize AI Copilot";
+    btn.title = collapsed ? "Expand IAI Copilot" : "Minimize IAI Copilot";
     btn.classList.toggle("btn-primary", collapsed);
     btn.classList.toggle("btn-outline", !collapsed);
 }
@@ -6568,16 +6728,96 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         } catch (e) {}
         _syncLogCopilotToggleBtn();
+        loadLogCopilotHistory();
     }
 });
 
-function clearLogCopilot() {
+async function loadLogCopilotHistory() {
+    // Conversation history is kept server-side (bridge.copilot_history) so
+    // it survives a page navigation/reload instead of a plain JS variable
+    // that gets wiped the instant this server-rendered page is replaced.
+    try {
+        const res = await fetch("/api/investigation/log-chat/history");
+        if (!res.ok) return;
+        const data = await res.json();
+        const history = Array.isArray(data.history) ? data.history : [];
+        if (!history.length) return;
+        logCopilotHistory = history.slice(-16);
+        const welcome = document.getElementById("log-copilot-welcome");
+        if (welcome) welcome.style.display = "none";
+        history.forEach((turn) => {
+            if (turn && (turn.role === "user" || turn.role === "assistant") && typeof turn.content === "string") {
+                appendLogCopilotMessage(turn.role, turn.content);
+            }
+        });
+    } catch (e) {}
+}
+
+async function clearLogCopilot() {
     logCopilotHistory = [];
     const box = document.getElementById("log-copilot-messages");
-    if (!box) return;
-    box.querySelectorAll(".log-copilot-msg").forEach((el) => el.remove());
-    const welcome = document.getElementById("log-copilot-welcome");
-    if (welcome) welcome.style.display = "block";
+    if (box) {
+        box.querySelectorAll(".log-copilot-msg").forEach((el) => el.remove());
+        const welcome = document.getElementById("log-copilot-welcome");
+        if (welcome) welcome.style.display = "block";
+    }
+    try { await fetch("/api/investigation/log-chat/clear", { method: "POST" }); } catch (e) {}
+}
+
+function formatSummaryMarkdown(rawText) {
+    // Small standalone renderer for the AI Summary modal (headers + bullet
+    // lists + inline bold/code) -- separate from formatCopilotMarkdown so
+    // the already-working chat bubble rendering is never touched here.
+    let text = escapeHtml(rawText || "");
+    text = text.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    const lines = text.split("\n");
+    const out = [];
+    let inList = false;
+    for (const line of lines) {
+        const h = line.match(/^(#{1,3})\s+(.*)$/);
+        if (h) {
+            if (inList) { out.push("</ul>"); inList = false; }
+            const level = h[1].length + 2; // # -> h3, ## -> h4, ### -> h5
+            out.push(`<h${level}>${h[2]}</h${level}>`);
+            continue;
+        }
+        const li = line.match(/^[-*]\s+(.*)$/);
+        if (li) {
+            if (!inList) { out.push("<ul>"); inList = true; }
+            out.push(`<li>${li[1]}</li>`);
+            continue;
+        }
+        if (inList && line.trim() === "") { out.push("</ul>"); inList = false; }
+        if (line.trim() !== "") out.push(`<p>${line}</p>`);
+    }
+    if (inList) out.push("</ul>");
+    return out.join("\n");
+}
+
+async function generateFindingsSummary() {
+    const overlay = document.getElementById("ai-summary-modal-overlay");
+    const body = document.getElementById("ai-summary-body");
+    if (!overlay || !body) return;
+    overlay.classList.add("open");
+    body.innerHTML = '<div class="empty-state">Generating summary' +
+        '<span class="log-copilot-typing"><span></span><span></span><span></span></span></div>';
+    try {
+        const res = await fetch("/api/findings/ai-summary", { method: "POST" });
+        const data = await readJsonSafe(res);
+        if (!responseSucceeded(res, data)) {
+            body.innerHTML = `<div class="empty-state">${escapeHtml(data.error || "Could not generate a summary.")}</div>`;
+            return;
+        }
+        body.innerHTML = formatSummaryMarkdown(data.summary_markdown || "");
+    } catch (e) {
+        body.innerHTML = '<div class="empty-state">Request failed.</div>';
+    }
+}
+
+function closeAiSummaryModal() {
+    const overlay = document.getElementById("ai-summary-modal-overlay");
+    if (overlay) overlay.classList.remove("open");
 }
 
 function formatCopilotMarkdown(rawText) {
@@ -6607,6 +6847,22 @@ function appendLogCopilotMessage(role, content, isError = false) {
     return div;
 }
 
+function appendLogCopilotThinking() {
+    const box = document.getElementById("log-copilot-messages");
+    if (!box) return null;
+    const welcome = document.getElementById("log-copilot-welcome");
+    if (welcome) welcome.style.display = "none";
+
+    const div = document.createElement("div");
+    div.className = "log-copilot-msg assistant log-copilot-thinking-msg";
+    div.innerHTML =
+        'Reading live logs &amp; investigation context' +
+        '<span class="log-copilot-typing"><span></span><span></span><span></span></span>';
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+    return div;
+}
+
 function askLogCopilotQuick(promptText) {
     const input = document.getElementById("log-copilot-input");
     if (input) input.value = promptText;
@@ -6625,7 +6881,7 @@ async function sendLogCopilotMessage() {
 
     input.value = "";
     appendLogCopilotMessage("user", message);
-    const thinkingEl = appendLogCopilotMessage("assistant", "Reading live logs & investigation context...");
+    const thinkingEl = appendLogCopilotThinking();
 
     logCopilotBusy = true;
     if (btn) { btn.disabled = true; btn.textContent = "..."; }
@@ -6643,7 +6899,7 @@ async function sendLogCopilotMessage() {
         if (thinkingEl) thinkingEl.remove();
 
         if (!responseSucceeded(res, data)) {
-            appendLogCopilotMessage("assistant", data.error || "Could not get a response from the AI Copilot.", true);
+            appendLogCopilotMessage("assistant", data.error || "Could not get a response from IAI Copilot.", true);
             return;
         }
         const reply = data.reply || "(Empty response)";

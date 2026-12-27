@@ -565,21 +565,39 @@ def extract_sysinternals_autoruns(target_drive):
         cmd = [autorunsc_tool, "-accepteula", "-a", "*", "-c", "-h", "-z", sys_root]
         if profile:
             cmd.append(profile)
+        else:
+            # -z requires BOTH <systemroot> and <userprofile> positional args --
+            # without a second arg here, autorunsc treats the command line as
+            # malformed and errors out, which (with stderr previously
+            # discarded below) silently looked like "produced no output" for
+            # every SystemWide pass. The "Default" profile always ships a
+            # template NTUSER.DAT on Windows, so it satisfies the syntax for
+            # the system-wide entries (drivers/services/etc.) without scoping
+            # results to any one real user account.
+            default_profile = os.path.join(target_drive, "Users", "Default")
+            if os.path.isdir(default_profile):
+                cmd.append(default_profile)
         print(f"  [*] Scanning startup entries for: {prof_name}...")
         try:
             # Binary mode: the child writes straight to the fd, so a Python
             # text encoding here would have no effect on its output anyway.
+            # stderr is captured (not discarded) so a malformed invocation or
+            # other autorunsc CLI error is visible instead of masquerading as
+            # an empty/missing result.
             with open(csv_file, "wb") as f:
-                result = subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, timeout=120)
+                result = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, timeout=120)
+            stderr_text = _decode_tool_output(result.stderr or b"").strip()
             if result.returncode != 0:
-                log_error(f"autorunsc exited with code {result.returncode} for {prof_name}")
-                profile_results[prof_name] = {"status": "failed", "detail": f"exit code {result.returncode}"}
+                detail = f"exit code {result.returncode}" + (f": {stderr_text[-500:]}" if stderr_text else "")
+                log_error(f"autorunsc exited with code {result.returncode} for {prof_name}: {stderr_text[-500:]}")
+                profile_results[prof_name] = {"status": "failed", "detail": detail}
                 continue
             with open(csv_file, "rb") as f:
                 content = _decode_tool_output(f.read()).strip()
             if not content:
-                log_warning(f"autorunsc produced no output for {prof_name}")
-                profile_results[prof_name] = {"status": "warning", "detail": "empty output"}
+                detail = "empty output" + (f" (stderr: {stderr_text[-300:]})" if stderr_text else "")
+                log_warning(f"autorunsc produced no output for {prof_name}: {detail}")
+                profile_results[prof_name] = {"status": "warning", "detail": detail}
                 continue
             # Normalize the on-disk file to UTF-8 too: autorunsc may have
             # written UTF-16LE, and downstream consumers (e.g.

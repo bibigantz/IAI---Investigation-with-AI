@@ -22,8 +22,10 @@
         <button class="btn btn-outline" title="Keyboard triage mode: j/k move, x select, a acknowledge, d dismiss" onclick="toggleKeyboardMode()" id="btn-keyboard-mode">
             Keyboard mode: <strong id="keyboard-mode-state">Off</strong>
         </button>
+        <button class="btn btn-outline" onclick="generateFindingsSummary()">Generate Summary</button>
         <button class="btn btn-outline" onclick="openExportModal()">Export to Report</button>
         {% if not current_user or current_user.role != 'viewer' %}
+        <button class="btn btn-outline" onclick="rerunYaraScan()" title="Re-scan already-staged files with the current YARA rules without re-running the rest of File &amp; Malware Analysis">Re-run YARA Scan</button>
         <button class="btn btn-primary" onclick="openManualFindingModal()">+ Add Manual Finding</button>
         {% endif %}
     </div>
@@ -332,6 +334,19 @@
         <div class="confirm-actions">
             <button class="btn btn-outline" onclick="closeExportModal()">Cancel</button>
             <button class="btn btn-primary" onclick="submitExportReport()">Generate &amp; Download</button>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== AI SUMMARY MODAL ===================== -->
+<div class="modal-overlay" id="ai-summary-modal-overlay" onclick="if(event.target===this) closeAiSummaryModal()">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="AI Summary" style="max-width:720px;">
+        <div class="modal-title">AI Summary</div>
+        <p class="form-hint" style="margin-bottom:0.75rem;">Grounded in the current findings and live log errors/warnings -- generated fresh each time.</p>
+        <div id="ai-summary-body" class="code-viewer" style="height:clamp(260px, 55vh, 480px);"></div>
+        <div class="confirm-actions">
+            <button class="btn btn-outline" onclick="closeAiSummaryModal()">Close</button>
+            <button class="btn btn-primary" onclick="generateFindingsSummary()">Regenerate</button>
         </div>
     </div>
 </div>

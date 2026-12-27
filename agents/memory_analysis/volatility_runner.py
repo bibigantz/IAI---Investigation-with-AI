@@ -142,7 +142,7 @@ class VolatilityBackend:
     """Interface every backend implements: run one plugin, get back parsed rows."""
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
-                    output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
+                    output_dir: Optional[Path] = None, timeout: Optional[int] = None) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
 
@@ -189,7 +189,10 @@ class SubprocessVolatilityBackend(VolatilityBackend):
             return None
 
     def run_plugin(self, image_path: Path, plugin: str, args: Optional[List[str]] = None,
-                    output_dir: Optional[Path] = None, timeout: int = 300) -> List[Dict[str, Any]]:
+                    output_dir: Optional[Path] = None, timeout: Optional[int] = None) -> List[Dict[str, Any]]:
+        if timeout is None:
+            from core.utils import get_volatility_timeout
+            timeout = get_volatility_timeout()
         if not isinstance(plugin, str) or not _PLUGIN_NAME_RE.match(plugin):
             raise VolatilityError(f"Invalid Volatility3 plugin name: {plugin!r}")
         if self.vol_binary == "__module__":
@@ -324,14 +327,21 @@ def set_backend(backend: VolatilityBackend) -> None:
 
 
 def run_plugin(image_path: Path, plugin: str, args: Optional[List[str]] = None,
-                output_dir: Optional[Path] = None, timeout: int = 300) -> PluginResult:
+                output_dir: Optional[Path] = None, timeout: Optional[int] = None) -> PluginResult:
     """Every sub-module's one entry point into Volatility3. Never raises for
     an ordinary tool failure (missing binary, bad image, plugin crash,
     timeout) -- logs a warning through the bridge if one is running, and
     returns an empty PluginResult with tool_error set, so the calling agent
     can still submit a partial/degraded report instead of taking the whole
     investigation down -- but must NOT report that empty result as Clean
-    (check result.succeeded / result.tool_error)."""
+    (check result.succeeded / result.tool_error).
+
+    timeout defaults to the admin-configured value (Management -> Volatility
+    3 Settings), itself falling back to 300s if never configured -- see
+    core.utils.get_volatility_timeout()."""
+    if timeout is None:
+        from core.utils import get_volatility_timeout
+        timeout = get_volatility_timeout()
     try:
         rows = _backend.run_plugin(image_path, plugin, args=args, output_dir=output_dir, timeout=timeout)
         if rows is not None and not isinstance(rows, list):

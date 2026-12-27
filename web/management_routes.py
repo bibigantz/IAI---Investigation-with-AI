@@ -283,6 +283,45 @@ def register_management_routes(app):
         )
         return jsonify({"success": True, "max_host_zip_files": max_files, "max_host_zip_gb": max_gb})
 
+    @app.route("/api/management/unc-allowlist", methods=["GET"])
+    def get_unc_allowlist():
+        from core.utils import get_allowed_unc_roots
+        return jsonify({"success": True, "allowed_unc_roots": get_allowed_unc_roots()})
+
+    @app.route("/api/management/unc-allowlist", methods=["POST"])
+    def update_unc_allowlist():
+        from db.models import SystemSetting
+        data = _json_dict()
+        raw_roots = data.get("allowed_unc_roots", [])
+        if isinstance(raw_roots, str):
+            raw_roots = raw_roots.splitlines()
+        if not isinstance(raw_roots, list):
+            return jsonify({"success": False, "error": "allowed_unc_roots must be a list of \\\\server\\share paths."}), 400
+        cleaned = []
+        for root in raw_roots:
+            root = str(root).strip().rstrip("\\/")
+            if not root:
+                continue
+            if not root.replace("/", "\\").startswith("\\\\"):
+                return jsonify({"success": False, "error": f"'{root}' is not a UNC path (expected \\\\server\\share)."}), 400
+            cleaned.append(root)
+
+        value = "\n".join(cleaned)
+        now = datetime.now(timezone.utc).isoformat()
+        with get_session() as session:
+            row = session.get(SystemSetting, "allowed_unc_roots")
+            if row is None:
+                session.add(SystemSetting(key="allowed_unc_roots", value=value, updated_at=now))
+            else:
+                row.value = value
+                row.updated_at = now
+        bridge.log_event(
+            "MANAGEMENT",
+            f"Allowed UNC roots updated by {current_user()['username']}: {cleaned or 'none'}",
+            level="WARN",
+        )
+        return jsonify({"success": True, "allowed_unc_roots": cleaned})
+
     @app.route("/api/management/operations/maintenance", methods=["POST"])
     def toggle_maintenance_mode():
         data = _json_dict()
@@ -1635,11 +1674,17 @@ def register_management_routes(app):
             limit = max(1, min(int(request.args.get("limit", 200)), 1000))
         except (TypeError, ValueError):
             limit = 200
+        from db.models import SystemAuditLog
         with get_session() as session:
             finding_entries = [
                 {"timestamp": r.timestamp, "iso_timestamp": r.timestamp, "actor": r.actor, "action": r.action,
                  "reason": r.reason, "source": "finding", "context": r.finding_id}
                 for r in session.query(AuditLogEntry).order_by(AuditLogEntry.id.desc()).limit(limit).all()
+            ]
+            system_entries = [
+                {"timestamp": r.timestamp, "iso_timestamp": r.timestamp, "actor": r.actor, "action": r.category,
+                 "reason": r.detail, "source": "system", "context": None}
+                for r in session.query(SystemAuditLog).order_by(SystemAuditLog.id.desc()).limit(limit).all()
             ]
         with bridge._lock:
             logs_snapshot = list(bridge.logs)[-limit:]
@@ -1650,7 +1695,7 @@ def register_management_routes(app):
             for e in logs_snapshot
         ]
         combined = sorted(
-            finding_entries + pipeline_entries,
+            finding_entries + system_entries + pipeline_entries,
             key=lambda e: e.get("iso_timestamp") or e.get("timestamp") or "",
             reverse=True,
         )
@@ -1819,8 +1864,43 @@ def register_management_routes(app):
         return jsonify({"success": True})
 
     # ==========================================================================
-    # VOLATILITY 3 OFFLINE SYMBOLS MANAGER (AIR-GAPPED MEMORY ANALYSIS)
+    # VOLATILITY 3 SETTINGS (plugin timeout) + OFFLINE SYMBOLS MANAGER
     # ==========================================================================
+
+    @app.route("/api/management/volatility-settings", methods=["GET"])
+    def get_volatility_settings():
+        from core.utils import get_volatility_timeout, DEFAULT_VOLATILITY_TIMEOUT_SECONDS
+        return jsonify({
+            "success": True,
+            "volatility_timeout_seconds": get_volatility_timeout(),
+            "default_volatility_timeout_seconds": DEFAULT_VOLATILITY_TIMEOUT_SECONDS,
+        })
+
+    @app.route("/api/management/volatility-settings", methods=["POST"])
+    def update_volatility_settings():
+        from db.models import SystemSetting
+        data = _json_dict()
+        try:
+            timeout_s = int(data.get("volatility_timeout_seconds", 300))
+            if timeout_s < 1:
+                return jsonify({"success": False, "error": "volatility_timeout_seconds must be a positive integer (seconds)."}), 400
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "volatility_timeout_seconds must be an integer."}), 400
+
+        now = datetime.now(timezone.utc).isoformat()
+        with get_session() as session:
+            row = session.get(SystemSetting, "volatility_timeout_seconds")
+            if row is None:
+                session.add(SystemSetting(key="volatility_timeout_seconds", value=str(timeout_s), updated_at=now))
+            else:
+                row.value = str(timeout_s)
+                row.updated_at = now
+        bridge.log_event(
+            "MANAGEMENT",
+            f"Volatility plugin timeout updated by {current_user()['username']}: {timeout_s}s",
+            level="WARN",
+        )
+        return jsonify({"success": True, "volatility_timeout_seconds": timeout_s})
 
     @app.route("/api/management/vol-symbols", methods=["GET"])
     def get_vol_symbols():

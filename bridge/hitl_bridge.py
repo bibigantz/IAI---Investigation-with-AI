@@ -15,7 +15,7 @@ from core.finding_utils import compute_finding_id, compute_cluster_key, default_
 
 DASHBOARD_STATE_FILENAME = "dashboard_state.json"
 _STAGING_DIR_RE = re.compile(r"^investigation_staging_[A-Za-z0-9_.-]+$")
-_VALID_NODE_STATES = {"GRAY", "GREEN", "YELLOW", "BLUE", "RED"}
+_VALID_NODE_STATES = {"GRAY", "GREEN", "YELLOW", "BLUE", "RED", "SKIPPED"}
 _VALID_HITL_ACTIONS = {"APPROVE", "REVISE"}
 
 
@@ -38,6 +38,10 @@ class WebHITLBridge:
         self.agent_states: Dict[str, Dict[str, Any]] = {}
         self.prompt_overrides: Dict[str, str] = {}
         self.logs: List[Dict[str, Any]] = []
+        # IAI Copilot conversation history, server-side so it survives page
+        # navigation (a plain JS variable is wiped on every full page load in
+        # this server-rendered, non-SPA app) and investigation resume/restart.
+        self.copilot_history: List[Dict[str, str]] = []
         self._last_snapshot_save = 0.0
         self._init_topology_nodes()
 
@@ -275,11 +279,27 @@ class WebHITLBridge:
             self.agent_states = {}
             self.pending_approvals = {}
             self.logs = []
+            self.copilot_history = []
 
     def clear_logs(self):
         """Clear in-memory dashboard logs in a thread-safe manner and persist."""
         with self._lock:
             self.logs = []
+            self.save_snapshot(force=True)
+
+    def append_copilot_turn(self, user_message: str, assistant_reply: str) -> None:
+        """Append one IAI Copilot exchange and cap history length, same
+        pattern as the 2000-entry cap on self.logs."""
+        with self._lock:
+            self.copilot_history.append({"role": "user", "content": user_message})
+            self.copilot_history.append({"role": "assistant", "content": assistant_reply})
+            if len(self.copilot_history) > 40:
+                self.copilot_history = self.copilot_history[-40:]
+            self.save_snapshot(force=True)
+
+    def clear_copilot_history(self) -> None:
+        with self._lock:
+            self.copilot_history = []
             self.save_snapshot(force=True)
 
     def _snapshot_path(self, staging_dir: str) -> Optional[str]:
@@ -313,6 +333,7 @@ class WebHITLBridge:
                 "nodes": self.nodes,
                 "agent_states": self.agent_states,
                 "logs": self.logs,
+                "copilot_history": self.copilot_history,
             }
             # Write to a unique temp file in the same directory and atomically
             # swap it in, so concurrent saves or crashes can never leave a
@@ -372,6 +393,10 @@ class WebHITLBridge:
                 if raw_logs is not None and not isinstance(raw_logs, list):
                     raise ValueError("Snapshot 'logs' must be a JSON list")
 
+                raw_copilot_history = data.get("copilot_history")
+                if raw_copilot_history is not None and not isinstance(raw_copilot_history, list):
+                    raise ValueError("Snapshot 'copilot_history' must be a JSON list")
+
                 self._init_topology_nodes()
                 if isinstance(raw_nodes, dict):
                     for node_id, node_val in raw_nodes.items():
@@ -397,6 +422,10 @@ class WebHITLBridge:
                     else {}
                 )
                 self.logs = [entry for entry in raw_logs if isinstance(entry, dict)] if isinstance(raw_logs, list) else []
+                self.copilot_history = (
+                    [entry for entry in raw_copilot_history if isinstance(entry, dict)]
+                    if isinstance(raw_copilot_history, list) else []
+                )
                 self.pending_approvals = {}
                 self.cancel_event.clear()
             except Exception as e:
@@ -428,10 +457,16 @@ class WebHITLBridge:
             return self.pending_approvals.pop(agent_name, {})
 
     def log_event(self, source: str, message: str, level: str = "INFO", raw_data: Optional[Any] = None):
+        # Resolve to the same human-readable label topology/findings already
+        # show (e.g. "Artifacts Sub-Master" instead of the raw internal id
+        # "Master_Execution_Artifacts_Analyzer") -- non-agent sources like
+        # "SYSTEM"/"RETENTION" have no node and just pass through unchanged.
+        source_label = self.nodes.get(source, {}).get("label", source)
         entry = {
             "timestamp": time.strftime("%H:%M:%S"),
             "iso_timestamp": datetime.now(timezone.utc).isoformat(),
             "source": source,
+            "source_label": source_label,
             "message": message,
             "level": level,
             "raw_data": raw_data
@@ -464,6 +499,34 @@ class WebHITLBridge:
                                 self.nodes[ancestor_id]["state"] = "GREEN"
                             ancestor_id = self.nodes[ancestor_id].get("parent")
                 self.save_snapshot(force=True)
+
+    def mark_subtree_skipped(self, root_agent_name: str) -> None:
+        """Mark root_agent_name and every descendant (via the 'parent' chain)
+        as SKIPPED, but only nodes still at the default GRAY state -- used
+        when an investigation's scope (MEMORY/WINDOWS/FILE) excludes a whole
+        father-agent subtree, so the live progress percentage (which counts
+        SKIPPED as finished, same as BLUE/RED) reflects real completion
+        instead of permanently counting untouched out-of-scope nodes against
+        the denominator."""
+        with self._lock:
+            if root_agent_name not in self.nodes:
+                return
+            children_by_parent: Dict[str, List[str]] = {}
+            for node_id, node in self.nodes.items():
+                parent_id = node.get("parent")
+                if parent_id:
+                    children_by_parent.setdefault(parent_id, []).append(node_id)
+
+            stack = [root_agent_name]
+            while stack:
+                node_id = stack.pop()
+                node = self.nodes.get(node_id)
+                if node is None:
+                    continue
+                if node.get("state") == "GRAY":
+                    node["state"] = "SKIPPED"
+                stack.extend(children_by_parent.get(node_id, []))
+            self.save_snapshot(force=True)
 
     def register_hitl_pause(self, agent_name: str, raw_data_parsed: Any, ai_analysis: Dict) -> asyncio.Event:
         loop = asyncio.get_running_loop()

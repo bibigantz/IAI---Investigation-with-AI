@@ -281,6 +281,99 @@ def get_upload_limits() -> dict:
     }
 
 
+_UNSAFE_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def safe_unicode_filename(name: str, fallback: str = "file") -> str:
+    """Sanitize a filename for safe on-disk use while PRESERVING non-ASCII
+    characters (Hebrew, etc.). Unlike werkzeug.secure_filename() -- which is
+    ASCII-only by design and silently destroys non-Latin names, leaving only
+    the extension -- this keeps the real name intact and only strips what's
+    actually unsafe: path separators (so an embedded '/' or '\\' can't smuggle
+    directory traversal), NUL/control bytes, and Windows-reserved characters.
+    Always use this instead of secure_filename() wherever the analyst-visible
+    original filename matters (ZIP members, uploads, generated reports)."""
+    if not isinstance(name, str):
+        return fallback
+    # Keep only the final path component regardless of which OS's separator
+    # convention the input uses.
+    candidate = name.replace("\\", "/").split("/")[-1]
+    candidate = _UNSAFE_FILENAME_CHARS_RE.sub("_", candidate)
+    candidate = candidate.strip(" .")
+    if not candidate or candidate in (".", ".."):
+        return fallback
+    return candidate[:255]
+
+
+def get_allowed_unc_roots() -> List[str]:
+    """Admin-configured allow-list of trusted UNC roots (e.g. \\\\nas01\\evidence)
+    analysts may point folder-browse/investigation-start/collection-resume at.
+    Empty by default -- UNC paths are blocked entirely until an admin
+    explicitly trusts a specific root (System Management -> Upload & Archive
+    Limits). This is intentionally narrower than "any UNC path": the
+    SSRF/exfiltration-style protection that blocks an arbitrary network share
+    stays in force for anything not on this list."""
+    roots: List[str] = []
+    try:
+        from db.database import get_session
+        from db.models import SystemSetting
+        with get_session() as session:
+            row = session.get(SystemSetting, "allowed_unc_roots")
+            if row and row.value:
+                roots = [r.strip() for r in row.value.splitlines() if r.strip()]
+    except Exception:
+        pass
+    return roots
+
+
+def is_unc_root_allowed(path: str) -> bool:
+    """True only if `path` is a UNC path that lives under one of the
+    admin-configured trusted roots from get_allowed_unc_roots(). Callers must
+    still block the raw path if this returns False -- it never vouches for a
+    non-UNC path or an untrusted UNC path."""
+    if not path or not isinstance(path, str):
+        return False
+    try:
+        norm_path = os.path.normcase(os.path.abspath(path.replace("/", "\\")))
+    except Exception:
+        return False
+    for root in get_allowed_unc_roots():
+        try:
+            norm_root = os.path.normcase(os.path.abspath(root.replace("/", "\\")).rstrip("\\"))
+        except Exception:
+            continue
+        if not norm_root.startswith("\\\\"):
+            continue  # ignore a misconfigured non-UNC entry
+        if norm_path == norm_root or norm_path.startswith(norm_root + "\\"):
+            return True
+    return False
+
+
+DEFAULT_VOLATILITY_TIMEOUT_SECONDS = 300
+
+
+def get_volatility_timeout() -> int:
+    """Return the admin-configured Volatility 3 plugin timeout (seconds).
+    Falls back to DEFAULT_VOLATILITY_TIMEOUT_SECONDS if unset/invalid."""
+    timeout = DEFAULT_VOLATILITY_TIMEOUT_SECONDS
+    try:
+        env_timeout = os.environ.get("IAI_VOLATILITY_TIMEOUT_SECONDS")
+        if env_timeout is not None and env_timeout.strip() != "":
+            timeout = max(1, int(env_timeout))
+    except ValueError:
+        pass
+    try:
+        from db.database import get_session
+        from db.models import SystemSetting
+        with get_session() as session:
+            row = session.get(SystemSetting, "volatility_timeout_seconds")
+            if row is not None:
+                timeout = max(1, int(row.value))
+    except Exception:
+        pass
+    return timeout
+
+
 def _resolve_within_script_dir(filename: str) -> Optional[Path]:
     if not filename:
         return None

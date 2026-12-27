@@ -96,6 +96,12 @@
                     </div>
                     <button type="button" class="btn btn-primary btn-sm" onclick="saveUploadLimits()">Save Limits</button>
                 </div>
+                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                    <div style="font-weight:600; margin-bottom:0.35rem;">Allowed Network Shares (UNC)</div>
+                    <p class="form-hint" style="margin-bottom:0.55rem;">Network (<code>\\server\share</code>) paths are blocked everywhere by default. List trusted roots here (one per line) to let analysts point folder-browse/investigation-start at a specific NAS/evidence share -- anything not under a listed root stays blocked.</p>
+                    <textarea id="mgmt-unc-allowlist" class="form-input" rows="3" style="font-family:monospace; margin-bottom:0.55rem;" placeholder="\\nas01\evidence"></textarea>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveUncAllowlist()">Save Allowed Shares</button>
+                </div>
             </div>
         </div>
 
@@ -431,6 +437,19 @@
             </table>
         </div>
         {% elif active_tab == 'symbols' %}
+        <!-- VOLATILITY 3 SETTINGS (plugin execution timeout) -->
+        <div class="panel" id="mgmt-volatility-settings-panel" style="margin-bottom:var(--sp-3);">
+            <div style="font-weight:600; margin-bottom:0.35rem;">Volatility Settings</div>
+            <p class="form-hint" style="margin-bottom:0.55rem;">Per-plugin execution timeout. Raise this for large memory images that need more time than the default.</p>
+            <div class="flex gap-2" style="margin-bottom:0.55rem; flex-wrap:wrap; align-items:flex-end;">
+                <div style="flex:1; min-width:160px;">
+                    <label class="form-label" for="mgmt-vol-timeout-seconds" style="font-size:0.76rem;">Plugin timeout (seconds)</label>
+                    <input type="number" min="1" id="mgmt-vol-timeout-seconds" class="form-input" value="300">
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveVolatilitySettings()">Save</button>
+            </div>
+        </div>
+
         <!-- MISSING SYMBOLS ALERT (Auto-populated whenever Volatility 3 hits an offline symbol error) -->
         <div class="panel vol-missing-panel" id="vol-missing-symbols-panel" style="display:none;">
             <div class="panel-header">

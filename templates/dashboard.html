@@ -328,7 +328,15 @@
             </button>
             <button class="btn btn-outline" id="btn-download-report" style="display:none;" onclick="downloadActiveReport()">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                Download Report
+                Download Report (Raw)
+            </button>
+            <button class="btn btn-outline" id="btn-download-ai-summary-html" style="display:none;" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                AI Summary (HTML)
+            </button>
+            <button class="btn btn-outline" id="btn-download-ai-summary-pdf" style="display:none;" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                AI Summary (PDF)
             </button>
         </div>
 
@@ -340,7 +348,7 @@
             <input type="file" id="add-file-input" style="display:none;" multiple>
             <button class="btn btn-outline" title="Add a file to this running investigation" onclick="document.getElementById('add-file-input').click()">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><line x1="12" y1="10" x2="12" y2="16"/><line x1="9" y1="13" x2="15" y2="13"/></svg>
-                Add File
+                Add File to Investigate
             </button>
         </div>
         {% else %}
@@ -348,7 +356,15 @@
             <span class="form-hint">Read-only mode (viewer) &mdash; pipeline steering controls are disabled.</span>
             <button class="btn btn-outline" id="btn-download-report" style="display:none;" onclick="downloadActiveReport()">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                Download Report
+                Download Report (Raw)
+            </button>
+            <button class="btn btn-outline" id="btn-download-ai-summary-html" style="display:none;" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                AI Summary (HTML)
+            </button>
+            <button class="btn btn-outline" id="btn-download-ai-summary-pdf" style="display:none;" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                AI Summary (PDF)
             </button>
         </div>
         {% endif %}
@@ -362,9 +378,9 @@
                     Live Investigation Log Stream
                 </div>
                 <div class="flex gap-2">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-log-copilot" onclick="toggleLogCopilot()" title="Show or hide AI Log Copilot">
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-log-copilot" onclick="toggleLogCopilot()" title="Show or hide IAI Copilot">
                         <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 1 4 4v2h2a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3l-3 3-3-3H6a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3h2V6a4 4 0 0 1 4-4z"/></svg>
-                        AI Copilot
+                        IAI Copilot
                     </button>
                     <button class="btn btn-ghost btn-sm" onclick="clearLogs()">Clear console</button>
                 </div>
@@ -379,19 +395,19 @@
                 <div>
                     <div class="panel-title" style="color: var(--brand);">
                         <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                        AI Copilot
+                        IAI Copilot
                     </div>
                     <div class="form-hint" id="log-copilot-context-pill" style="margin-top:0.15rem;">Knows the full guide, management console, live logs &amp; findings</div>
                 </div>
                 <div class="flex gap-2">
                     <button type="button" class="btn btn-ghost btn-sm" onclick="clearLogCopilot()" title="Clear chat history">Clear</button>
-                    <button type="button" class="btn btn-ghost btn-sm" id="btn-minimize-log-copilot" onclick="minimizeLogCopilot()" title="Minimize AI Copilot">&minus; Minimize</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-minimize-log-copilot" onclick="minimizeLogCopilot()" title="Minimize IAI Copilot">&minus; Minimize</button>
                 </div>
             </div>
 
             <div class="log-copilot-messages" id="log-copilot-messages" aria-live="polite">
                 <div class="log-copilot-welcome" id="log-copilot-welcome">
-                    <div style="font-weight:600; color: var(--text-primary); margin-bottom:0.35rem;">Your All-in-One IAI Investigation Copilot</div>
+                    <div style="font-weight:600; color: var(--text-primary); margin-bottom:0.35rem;">Your All-in-One IAI Copilot</div>
                     <div class="form-hint" style="margin-bottom:0.75rem;">Ask me about the live logs, any specific finding, how to use any Management page, Collector modes, Volatility 3 symbols, or Smart Search.</div>
                     <div class="log-copilot-chips">
                         <button type="button" class="log-copilot-chip" onclick="askLogCopilotQuick('Summarize what is happening in the investigation right now.')">Summarize current status</button>

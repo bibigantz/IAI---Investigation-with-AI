@@ -15,6 +15,7 @@ this module only builds the latter.
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Dict, Optional
 
 _last_flagged_counts: Dict[str, int] = {}
@@ -58,13 +59,28 @@ def check_policies_once(project_root: str) -> Dict[str, int]:
             _last_flagged_counts[category] = count
 
     for category, count, total_gb in to_log:
-        bridge.log_event(
-            "RETENTION",
+        message = (
             f"Auto-flag: {count} file(s) in '{category}' now violate the active retention policy "
             f"({total_gb:.2f} GB total). Review and confirm deletion from "
-            f"Management -> Data Lifecycle & Retention -- nothing is deleted automatically.",
-            level="WARN",
+            f"Management -> Data Lifecycle & Retention -- nothing is deleted automatically."
         )
+        bridge.log_event("RETENTION", message, level="WARN")
+        # Also persist durably: bridge.log_event's buffer is in-memory, wiped
+        # on reset_state()/restart and capped at 2000 entries -- retention
+        # activity needs to survive both to show up under Management ->
+        # Global Audit Log after the fact.
+        try:
+            from db.database import get_session
+            from db.models import SystemAuditLog
+            with get_session() as session:
+                session.add(SystemAuditLog(
+                    category="RETENTION",
+                    actor="system",
+                    detail=message,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                ))
+        except Exception as exc:
+            print(f"[RETENTION_SCHEDULER][ERROR] Failed to persist audit entry: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
     return newly_logged
 
 

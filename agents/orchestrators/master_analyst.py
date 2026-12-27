@@ -75,17 +75,32 @@ class MasterAnalystAgent:
         except Exception as e:
             investigation_summary["father_agent_errors"]["generic_evidence_router"] = str(e)
 
+        def _skip_out_of_scope(agent_id: str) -> None:
+            # Out-of-scope father subtrees are never touched this run -- mark
+            # them SKIPPED (not left GRAY) so the live progress percentage
+            # reflects real completion instead of counting untouched nodes
+            # against the denominator forever.
+            try:
+                from bridge.hitl_bridge import bridge
+                bridge.mark_subtree_skipped(agent_id)
+            except Exception:
+                pass
+
         _check_cancelled()
         if scope in ("ALL", "MEMORY"):
             await self._run_father(
                 "memory_analysis", self.memory_analysis_father, staging_root, investigation_summary
             )
+        else:
+            _skip_out_of_scope("Memory_Analysis_Father_Agent")
 
         _check_cancelled()
         if scope in ("ALL", "WINDOWS"):
             await self._run_father(
                 "windows_forensics", self.windows_forensics_father, staging_root, investigation_summary
             )
+        else:
+            _skip_out_of_scope("Windows_Forensics_Father_Agent")
 
         _check_cancelled()
         if scope in ("ALL", "FILE"):
@@ -94,6 +109,8 @@ class MasterAnalystAgent:
             await self._run_father(
                 "file_analysis", self.file_analysis_father, staging_root, investigation_summary
             )
+        else:
+            _skip_out_of_scope("File_Analysis_Father_Agent")
 
         # Stage 4: Generic Cyber Expert -- investigates any unknown / non-standard
         # evidence folder that no specialized agent handled.

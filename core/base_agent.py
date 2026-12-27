@@ -6,6 +6,7 @@ import io
 import hashlib
 import subprocess
 import asyncio
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -82,6 +83,7 @@ class BaseHITLAgent:
             self._llm_client = AsyncOpenAI(
                 api_key=self._llm_api_key,
                 base_url=self._llm_base_url,
+                timeout=180.0,
             )
         return self._llm_client
 
@@ -167,6 +169,16 @@ class BaseHITLAgent:
                 return True
             if b"\x00" in chunk:
                 return True
+            # A valid UTF-8 decode (even with a truncated trailing multi-byte
+            # sequence at the sniff boundary) means this is real text --
+            # non-ASCII scripts like Hebrew are 2+ bytes/char with every byte
+            # > 0x7E, which previously tripped the byte-ratio heuristic below
+            # and misclassified Hebrew-heavy text files as binary.
+            try:
+                chunk.decode("utf-8")
+                return False
+            except UnicodeDecodeError:
+                pass
             nontext = sum(1 for b in chunk if b < 9 or (13 < b < 32) or b > 126)
             return (nontext / len(chunk)) > 0.30
         except Exception:
@@ -414,7 +426,7 @@ class BaseHITLAgent:
         elif not raw_dir.exists():
             payload["raw_inventory_note"] = f"No raw/ folder present under {category_path}"
 
-        return self._truncate_payload(json.dumps(payload, default=str))
+        return self._truncate_payload(json.dumps(payload, default=str, ensure_ascii=False))
 
     @staticmethod
     def _metadata_row_matches(row: Dict[str, Any], metadata_row_filter: Dict[str, List[str]]) -> bool:
@@ -512,7 +524,7 @@ class BaseHITLAgent:
 
         if not category_path.exists():
             result["error"] = f"Category folder not found: {category_path}"
-            return self._truncate_payload(json.dumps(result))
+            return self._truncate_payload(json.dumps(result, ensure_ascii=False))
 
         if raw_dir.exists() and not raw_dir.is_symlink():
             raw_resolved = raw_dir.resolve()
@@ -531,11 +543,11 @@ class BaseHITLAgent:
         else:
             result["metadata_note"] = f"No metadata/ folder present under {category_path}"
 
-        return self._truncate_payload(json.dumps(result))
+        return self._truncate_payload(json.dumps(result, ensure_ascii=False))
 
     def parse_directory_to_json(self, target_path: Path, include_hashes: bool = False) -> str:
         if not target_path.exists() or not target_path.is_dir() or target_path.is_symlink():
-            return json.dumps({"error": f"Directory not found or is not a folder: {target_path}"})
+            return json.dumps({"error": f"Directory not found or is not a folder: {target_path}"}, ensure_ascii=False)
 
         target_resolved = target_path.resolve()
         extracted_files = []
@@ -559,14 +571,14 @@ class BaseHITLAgent:
                 except Exception as e:
                     extracted_files.append({"filename": file, "error": str(e)})
 
-        payload = json.dumps({"target_path": str(target_path), "files": extracted_files})
+        payload = json.dumps({"target_path": str(target_path), "files": extracted_files}, ensure_ascii=False)
         return self._truncate_payload(payload)
 
     def parse_csv_to_json(self, csv_path: Path) -> str:
         if not csv_path.exists() or csv_path.is_symlink() or not csv_path.is_file():
-            return json.dumps({"error": f"CSV file not found: {csv_path}"})
+            return json.dumps({"error": f"CSV file not found: {csv_path}"}, ensure_ascii=False)
         if not self._is_safe_staged_file(csv_path, csv_path.parent.resolve()):
-            return json.dumps({"error": f"CSV file rejected (unsafe path): {csv_path}"})
+            return json.dumps({"error": f"CSV file rejected (unsafe path): {csv_path}"}, ensure_ascii=False)
 
         data = []
         try:
@@ -575,14 +587,14 @@ class BaseHITLAgent:
                 for row in reader:
                     data.append(row)
         except Exception as e:
-            return json.dumps({"error": f"CSV Parse error: {e}"})
+            return json.dumps({"error": f"CSV Parse error: {e}"}, ensure_ascii=False)
 
-        payload = json.dumps({"source_csv": csv_path.name, "rows": data})
+        payload = json.dumps({"source_csv": csv_path.name, "rows": data}, ensure_ascii=False)
         return self._truncate_payload(payload)
 
     def parse_xml_tasks_to_json(self, tasks_dir: Path) -> str:
         if not tasks_dir.exists() or not tasks_dir.is_dir() or tasks_dir.is_symlink():
-            return json.dumps({"error": f"Tasks directory not found: {tasks_dir}"})
+            return json.dumps({"error": f"Tasks directory not found: {tasks_dir}"}, ensure_ascii=False)
 
         tasks_resolved = tasks_dir.resolve()
         tasks_data = []
@@ -628,7 +640,7 @@ class BaseHITLAgent:
                 except Exception as e:
                     tasks_data.append({"task_name": xml_file.name, "error": str(e)})
 
-        payload = json.dumps({"scheduled_tasks": tasks_data})
+        payload = json.dumps({"scheduled_tasks": tasks_data}, ensure_ascii=False)
         return self._truncate_payload(payload)
 
     def _truncate_payload(self, payload: str) -> str:
@@ -746,7 +758,26 @@ class BaseHITLAgent:
                 ai_analysis=response_payload.ai_analysis
             )
 
-            await event.wait()
+            # Don't hard-timeout a legitimate human review -- an analyst may
+            # legitimately be away for a while. Instead, wait in bounded
+            # slices and log a periodic heartbeat so a stuck/lost approval
+            # (e.g. a UI bug, or an analyst who never saw the notification)
+            # is visible in the live log instead of silently hanging the
+            # whole investigation forever with no trace of why.
+            _wait_started = time.monotonic()
+            _heartbeat_seconds = 300
+            while True:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=_heartbeat_seconds)
+                    break
+                except asyncio.TimeoutError:
+                    elapsed_min = int((time.monotonic() - _wait_started) / 60)
+                    bridge.log_event(
+                        self.agent_name,
+                        f"Still awaiting HITL approval for {self.agent_name} ({elapsed_min}m elapsed) -- "
+                        f"the investigation is paused here until an analyst approves or revises this finding.",
+                        level="WARN",
+                    )
 
             record = bridge.pop_pending_approval(self.agent_name)
             decision = record.get("decision") or {"action": "APPROVE"}
@@ -807,7 +838,7 @@ class BaseHITLAgent:
                 if not llm_failed:
                     # Don't feed the error dict back to the LLM as if it had
                     # been its own answer; REVISE on a failure is just a retry.
-                    self.conversation_history.append({"role": "assistant", "content": json.dumps(ai_conclusion_dict)})
+                    self.conversation_history.append({"role": "assistant", "content": json.dumps(ai_conclusion_dict, ensure_ascii=False)})
                 self.conversation_history.append({
                     "role": "user",
                     "content": f"Human Analyst Override: {human_decision.feedback}. Fix your analysis and return updated JSON."
@@ -960,7 +991,7 @@ class BaseHITLAgent:
                 return current_state
 
             if not llm_failed:
-                self.conversation_history.append({"role": "assistant", "content": json.dumps(llm_result, default=str)})
+                self.conversation_history.append({"role": "assistant", "content": json.dumps(llm_result, default=str, ensure_ascii=False)})
             self.conversation_history.append({
                 "role": "user",
                 "content": f"Human Analyst Override: {human_decision.feedback}. Fix your analysis and return updated JSON.",

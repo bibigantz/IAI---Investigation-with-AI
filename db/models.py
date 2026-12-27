@@ -80,6 +80,21 @@ class AuditLogEntry(Base):
     details = Column(JSON, nullable=True)
 
 
+class SystemAuditLog(Base):
+    """Durable audit trail for system/pipeline-level events (retention
+    sweeps, etc.) that aren't scoped to one finding, so they're not lost
+    like bridge.log_event()'s in-memory buffer (wiped on reset_state() /
+    capped at 2000 entries). Unioned with AuditLogEntry under Management ->
+    Global Audit Log."""
+    __tablename__ = "system_audit_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    category = Column(String, nullable=False)
+    actor = Column(String, nullable=False)
+    detail = Column(String, nullable=True)
+    timestamp = Column(String, nullable=False)
+
+
 class EnrichmentJob(Base):
     """One 'Deep Analyze with Agent' run. Executed the same way investigations
     already are -- a background threading.Thread, polled for status -- since

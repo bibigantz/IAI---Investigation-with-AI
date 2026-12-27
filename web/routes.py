@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from flask import render_template, jsonify, request, send_from_directory, send_file, Response
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
+from core.utils import safe_unicode_filename
 from bridge.hitl_bridge import bridge
 from core import finding_utils
 from db.database import get_session, get_project_root
@@ -82,6 +83,18 @@ def _is_unc_path(path: str) -> bool:
         return os.path.splitdrive(os.path.abspath(path))[0].startswith("\\\\")
     except Exception:
         return False
+
+
+def _unc_path_allowed(path: str) -> bool:
+    """Gate for analyst-directed 'pick an investigation target' entry points
+    (folder browse, investigation start/resume) only -- NOT for paths merely
+    referenced inside untrusted data (findings/handoff), which must stay
+    blocked unconditionally regardless of this allow-list. True if path isn't
+    UNC at all, or is UNC but under an admin-configured trusted root."""
+    if not _is_unc_path(path):
+        return True
+    from core.utils import is_unc_root_allowed
+    return is_unc_root_allowed(path)
 
 
 def cancel_active_pipeline():
@@ -186,7 +199,12 @@ def register_routes(app):
                 parts = [p for p in raw_name.split("/") if p not in ("", ".", "..")]
                 if not parts:
                     continue
-                safe_parts = [secure_filename(p) or f"item_{len(extracted)}" for p in parts]
+                # safe_unicode_filename (not secure_filename, which is
+                # ASCII-only and destroys Hebrew/non-Latin member names) --
+                # traversal is already blocked above (".."/"." stripped from
+                # parts) and by the commonpath check below, so this only
+                # needs to strip genuinely unsafe characters.
+                safe_parts = [safe_unicode_filename(p, fallback=f"item_{len(extracted)}") for p in parts]
                 rel_out = os.path.join(*safe_parts)
                 out_path = os.path.realpath(os.path.join(real_dest, rel_out))
                 try:
@@ -356,6 +374,17 @@ def register_routes(app):
         if new_mode in ["SUPERVISED", "AUTOMATIC"]:
             bridge.execution_mode = new_mode
             bridge.log_event("SYSTEM", f"Global execution mode switched to: {new_mode}", level="WARN")
+            if new_mode == "AUTOMATIC":
+                # An agent already parked in send_to_dashboard_and_wait's
+                # await event.wait() never re-checks execution_mode -- only
+                # agents that haven't yet reached their HITL checkpoint see
+                # the new flag. Auto-resolve every currently-pending approval
+                # too, so switching to AUTOMATIC doesn't leave an in-flight
+                # agent stuck waiting forever for a click that will never come.
+                with bridge._lock:
+                    pending_agent_names = list(bridge.pending_approvals.keys())
+                for agent_name in pending_agent_names:
+                    bridge.submit_hitl_decision(agent_name, "APPROVE")
             return jsonify({"success": True, "execution_mode": bridge.execution_mode})
         return jsonify({"success": False, "error": "Invalid mode"}), 400
 
@@ -377,8 +406,8 @@ def register_routes(app):
             entries = [{"name": f"{d['letter']}:\\", "path": f"{d['letter']}:\\"} for d in drives]
             return jsonify({"success": True, "path": "", "parent": None, "entries": entries})
 
-        if _is_unc_path(path):
-            return jsonify({"success": False, "error": "Network (UNC) paths are not permitted."}), 400
+        if not _unc_path_allowed(path):
+            return jsonify({"success": False, "error": "Network (UNC) paths are not permitted unless pre-approved in System Management -> Upload & Archive Limits."}), 400
 
         if len(path) == 2 and path[1] == ":":
             path += "\\"
@@ -595,6 +624,51 @@ def register_routes(app):
         threading.Thread(target=_worker, daemon=True).start()
         return {"started": True, "already_running": False}
 
+    def _trigger_yara_rerun_background(staging_dir: str, reason_label: str = "Manual re-run") -> dict:
+        """Re-run just the YARA Signature Scanner against already-staged
+        files, without re-running the rest of File & Malware Analysis (static
+        triage, reverse engineering, sandbox, ...). There's no other 're-run'
+        entry point for YARA specifically -- this is useful, for example,
+        after an analyst fixes/re-uploads a file that originally lost its
+        real (Hebrew/non-ASCII) name during staging."""
+        from pathlib import Path as _Path
+        staging_abs = resolve_staging_dir(staging_dir)
+        if not staging_abs:
+            return {"started": False, "error": "Invalid staging directory"}
+
+        with _file_analysis_bg_lock:
+            if _file_analysis_running["active"]:
+                return {"started": False, "error": "File & Malware Analysis is already running -- try again once it finishes."}
+            _file_analysis_running["active"] = True
+
+        bridge.log_event("YARA_Signature_Scanner", f"Re-running YARA scan ({reason_label}) on {staging_dir}...", level="INFO")
+
+        def _worker():
+            try:
+                from agents.file_analysis.yara_scanner import YaraSignatureScannerAgent
+                asyncio.run(YaraSignatureScannerAgent().process_task(_Path(staging_abs)))
+                bridge.save_snapshot(force=True)
+                bridge.log_event("YARA_Signature_Scanner", f"YARA re-scan completed ({reason_label}) -- check Findings for results.", level="INFO")
+            except Exception as exc:
+                bridge.log_event("YARA_Signature_Scanner", f"YARA re-scan failed ({reason_label}): {exc}", level="ERROR")
+            finally:
+                with _file_analysis_bg_lock:
+                    _file_analysis_running["active"] = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"started": True}
+
+    @app.route("/api/investigation/rerun-yara", methods=["POST"])
+    def rerun_yara_endpoint():
+        data = _json_dict()
+        staging_dir = _str_strip(data.get("staging_dir")) or bridge.active_investigation_id
+        if not staging_dir or not resolve_staging_dir(staging_dir):
+            return jsonify({"success": False, "error": "Invalid or unknown staging directory."}), 400
+        res = _trigger_yara_rerun_background(staging_dir, reason_label=f"Requested by {_actor()}")
+        if not res.get("started"):
+            return jsonify({"success": False, "error": res.get("error", "Could not start YARA re-scan.")}), 409
+        return jsonify({"success": True, "started": True})
+
     @app.route("/api/findings", methods=["GET"])
     def get_findings():
         include_dismissed = request.args.get("include_dismissed", "false").lower() == "true"
@@ -659,7 +733,7 @@ def register_routes(app):
 
         analysis_raw_dir = os.path.join(staging_abs, "ProgramDataList", "raw")
         os.makedirs(analysis_raw_dir, exist_ok=True)
-        safe_name = secure_filename(os.path.basename(located)) or secure_filename(filename) or "suspicious_file.bin"
+        safe_name = safe_unicode_filename(os.path.basename(located), fallback="") or safe_unicode_filename(filename, fallback="suspicious_file.bin")
         dst_path = os.path.join(analysis_raw_dir, safe_name)
         if os.path.normcase(os.path.realpath(located)) != os.path.normcase(os.path.realpath(dst_path)):
             shutil.copy2(located, dst_path)
@@ -1223,6 +1297,43 @@ def register_routes(app):
         return Response(body, mimetype="text/markdown",
                          headers={"Content-Disposition": "attachment; filename=findings_report.md"})
 
+    @app.route("/api/findings/ai-summary", methods=["POST"])
+    def generate_findings_ai_summary():
+        """Findings page 'Generate Summary': an LLM-grounded summary of the
+        current findings + any log errors/warnings, cleanly reformatted."""
+        from core.ai_summary import generate_ai_summary_markdown
+        try:
+            summary_md = asyncio.run(generate_ai_summary_markdown(bridge))
+            return jsonify({"success": True, "summary_markdown": summary_md})
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)}), 502
+
+    @app.route("/api/investigation/report/ai-summary", methods=["GET"])
+    def download_ai_summary_report():
+        """Dashboard 'Download Report': the AI-Prettified / Analyzed Summary
+        export, alongside the existing raw JSON download -- rendered as
+        clean HTML or converted to PDF."""
+        from core.ai_summary import generate_ai_summary_markdown, render_summary_html, render_summary_pdf
+        fmt = (request.args.get("format") or "html").strip().lower()
+        if fmt not in ("html", "pdf"):
+            return jsonify({"success": False, "error": "format must be 'html' or 'pdf'."}), 400
+        try:
+            summary_md = asyncio.run(generate_ai_summary_markdown(bridge))
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)}), 502
+
+        case_label = bridge.active_investigation_id or "Unknown investigation"
+        html_str = render_summary_html(summary_md, title=f"AI Investigation Summary -- {case_label}")
+        if fmt == "html":
+            return Response(html_str, mimetype="text/html",
+                             headers={"Content-Disposition": "attachment; filename=ai_investigation_summary.html"})
+        try:
+            pdf_bytes = render_summary_pdf(html_str)
+        except Exception as exc:
+            return jsonify({"success": False, "error": f"PDF rendering failed: {exc}"}), 500
+        return Response(pdf_bytes, mimetype="application/pdf",
+                         headers={"Content-Disposition": "attachment; filename=ai_investigation_summary.pdf"})
+
     # ==========================================================================
     # FINDINGS -- agent enrichment ("Deep Analyze with Agent")
     # ==========================================================================
@@ -1448,6 +1559,11 @@ def register_routes(app):
         try:
             raw_reply = asyncio.run(_call_copilot())
             clean_reply = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL | re.IGNORECASE).strip() or raw_reply
+            # Persist server-side (not just returned to this request) so the
+            # conversation survives a page navigation/reload -- a plain JS
+            # variable doesn't, since this is a server-rendered multi-page
+            # app, not an SPA.
+            bridge.append_copilot_turn(user_message, clean_reply)
             return jsonify({
                 "success": True,
                 "reply": clean_reply,
@@ -1457,8 +1573,19 @@ def register_routes(app):
         except Exception as exc:
             return jsonify({
                 "success": False,
-                "error": f"AI Copilot could not reach the LLM ({type(exc).__name__}: {str(exc)[:220]}). Check System Management -> LLM Provider Configuration.",
+                "error": f"IAI Copilot could not reach the LLM ({type(exc).__name__}: {str(exc)[:220]}). Check System Management -> LLM Provider Configuration.",
             }), 502
+
+    @app.route("/api/investigation/log-chat/history", methods=["GET"])
+    def investigation_log_chat_history():
+        with bridge._lock:
+            history_copy = list(bridge.copilot_history)
+        return jsonify({"success": True, "history": history_copy})
+
+    @app.route("/api/investigation/log-chat/clear", methods=["POST"])
+    def investigation_log_chat_clear():
+        bridge.clear_copilot_history()
+        return jsonify({"success": True})
 
     @app.route("/api/hitl/pending", methods=["GET"])
     def get_pending_hitl():
@@ -1569,35 +1696,42 @@ def register_routes(app):
             if file.filename == '':
                 continue
 
-            filename = secure_filename(file.filename)
+            filename = safe_unicode_filename(file.filename, fallback="")
             if not filename:
                 results.append({"filename": file.filename, "error": "Invalid filename"})
                 continue
-            target_dir = os.path.join(staging_path, category, "raw")
-            os.makedirs(target_dir, exist_ok=True)
-            target_path = os.path.join(target_dir, filename)
+            # Each file is isolated in its own try/except: a single bad file
+            # (e.g. an overly long path raising Errno 2) must not abort the
+            # rest of the batch -- it's recorded as a per-file error instead.
+            try:
+                target_dir = os.path.join(staging_path, category, "raw")
+                os.makedirs(target_dir, exist_ok=True)
+                target_path = os.path.join(target_dir, filename)
 
-            file.save(target_path)
-            bridge.log_event("SYSTEM", f"Uploaded forensic file: {filename} into {category}/raw", level="INFO")
+                file.save(target_path)
+                bridge.log_event("SYSTEM", f"Uploaded forensic file: {filename} into {category}/raw", level="INFO")
 
-            if filename.lower().endswith('.zip'):
-                try:
-                    extracted_names = _safe_extract_zip(target_path, target_dir, pwd=b'infected')
-                    bridge.log_event("SYSTEM", f"Auto-extracted ZIP '{filename}' ({len(extracted_names)} files) with password 'infected'", level="INFO")
-                    results.append({"filename": filename, "extracted": extracted_names})
-                except RuntimeError:
+                if filename.lower().endswith('.zip'):
                     try:
-                        extracted_names = _safe_extract_zip(target_path, target_dir, pwd=None)
-                        bridge.log_event("SYSTEM", f"Auto-extracted ZIP '{filename}' ({len(extracted_names)} files) without password", level="INFO")
+                        extracted_names = _safe_extract_zip(target_path, target_dir, pwd=b'infected')
+                        bridge.log_event("SYSTEM", f"Auto-extracted ZIP '{filename}' ({len(extracted_names)} files) with password 'infected'", level="INFO")
                         results.append({"filename": filename, "extracted": extracted_names})
-                    except Exception as e2:
-                        bridge.log_event("SYSTEM", f"ZIP extraction failed for '{filename}': {e2}", level="ERROR")
-                        results.append({"filename": filename, "error": "ZIP extraction failed or exceeded limits."})
-                except Exception as e:
-                    bridge.log_event("SYSTEM", f"ZIP extraction refused for '{filename}': {e}", level="ERROR")
-                    results.append({"filename": filename, "error": str(e)})
-            else:
-                results.append({"filename": filename, "path": target_path})
+                    except RuntimeError:
+                        try:
+                            extracted_names = _safe_extract_zip(target_path, target_dir, pwd=None)
+                            bridge.log_event("SYSTEM", f"Auto-extracted ZIP '{filename}' ({len(extracted_names)} files) without password", level="INFO")
+                            results.append({"filename": filename, "extracted": extracted_names})
+                        except Exception as e2:
+                            bridge.log_event("SYSTEM", f"ZIP extraction failed for '{filename}': {e2}", level="ERROR")
+                            results.append({"filename": filename, "error": "ZIP extraction failed or exceeded limits."})
+                    except Exception as e:
+                        bridge.log_event("SYSTEM", f"ZIP extraction refused for '{filename}': {e}", level="ERROR")
+                        results.append({"filename": filename, "error": str(e)})
+                else:
+                    results.append({"filename": filename, "path": target_path})
+            except Exception as e:
+                bridge.log_event("SYSTEM", f"Failed to save uploaded file '{filename}': {e}", level="ERROR")
+                results.append({"filename": filename, "error": str(e)})
 
         return jsonify({"success": True, "results": results})
 
@@ -1623,42 +1757,49 @@ def register_routes(app):
         for file in uploaded_files:
             if file.filename == '':
                 continue
-            filename = secure_filename(file.filename)
+            filename = safe_unicode_filename(file.filename, fallback="")
             if not filename:
                 results.append({"filename": file.filename, "error": "Invalid filename"})
                 continue
-            dest_path = os.path.join(extracted_dir, filename)
-            file.save(dest_path)
+            # Each file is isolated in its own try/except: a single bad file
+            # (e.g. an overly long path raising Errno 2) must not abort the
+            # rest of the batch -- it's recorded as a per-file error instead.
+            try:
+                dest_path = os.path.join(extracted_dir, filename)
+                file.save(dest_path)
 
-            if filename.lower().endswith('.zip'):
-                try:
+                if filename.lower().endswith('.zip'):
                     try:
-                        extracted_names = _safe_extract_zip(dest_path, extracted_dir, pwd=b'infected')
-                    except RuntimeError:
-                        extracted_names = _safe_extract_zip(dest_path, extracted_dir, pwd=None)
-                    bridge.log_event("FILE_EXTRACTOR", f"Extracted malware ZIP '{filename}': {len(extracted_names)} file(s)", level="WARN")
-                    real_ext = os.path.normcase(os.path.realpath(extracted_dir))
-                    for idx, name in enumerate(extracted_names):
-                        src = os.path.realpath(os.path.join(extracted_dir, name))
                         try:
-                            if os.path.commonpath([real_ext, os.path.normcase(src)]) != real_ext:
+                            extracted_names = _safe_extract_zip(dest_path, extracted_dir, pwd=b'infected')
+                        except RuntimeError:
+                            extracted_names = _safe_extract_zip(dest_path, extracted_dir, pwd=None)
+                        bridge.log_event("FILE_EXTRACTOR", f"Extracted malware ZIP '{filename}': {len(extracted_names)} file(s)", level="WARN")
+                        real_ext = os.path.normcase(os.path.realpath(extracted_dir))
+                        for idx, name in enumerate(extracted_names):
+                            src = os.path.realpath(os.path.join(extracted_dir, name))
+                            try:
+                                if os.path.commonpath([real_ext, os.path.normcase(src)]) != real_ext:
+                                    continue
+                            except ValueError:
                                 continue
-                        except ValueError:
-                            continue
-                        if os.path.isfile(src):
-                            safe_base = secure_filename(os.path.basename(name)) or f"extracted_{idx}"
-                            dst = os.path.join(analysis_raw_dir, safe_base)
-                            if os.path.exists(dst):
-                                dst = os.path.join(analysis_raw_dir, f"{idx:03d}_{safe_base}")
-                            shutil.copy2(src, dst)
-                    results.append({"filename": filename, "extracted": extracted_names, "staged_for_analysis": True})
-                except Exception as e:
-                    bridge.log_event("FILE_EXTRACTOR", f"Failed to extract '{filename}': {e}", level="ERROR")
-                    results.append({"filename": filename, "error": str(e)})
-            else:
-                shutil.copy2(dest_path, os.path.join(analysis_raw_dir, filename))
-                bridge.log_event("FILE_EXTRACTOR", f"Staged '{filename}' for File Analysis pipeline", level="INFO")
-                results.append({"filename": filename, "path": dest_path, "staged_for_analysis": True})
+                            if os.path.isfile(src):
+                                safe_base = safe_unicode_filename(os.path.basename(name), fallback=f"extracted_{idx}")
+                                dst = os.path.join(analysis_raw_dir, safe_base)
+                                if os.path.exists(dst):
+                                    dst = os.path.join(analysis_raw_dir, f"{idx:03d}_{safe_base}")
+                                shutil.copy2(src, dst)
+                        results.append({"filename": filename, "extracted": extracted_names, "staged_for_analysis": True})
+                    except Exception as e:
+                        bridge.log_event("FILE_EXTRACTOR", f"Failed to extract '{filename}': {e}", level="ERROR")
+                        results.append({"filename": filename, "error": str(e)})
+                else:
+                    shutil.copy2(dest_path, os.path.join(analysis_raw_dir, filename))
+                    bridge.log_event("FILE_EXTRACTOR", f"Staged '{filename}' for File Analysis pipeline", level="INFO")
+                    results.append({"filename": filename, "path": dest_path, "staged_for_analysis": True})
+            except Exception as e:
+                bridge.log_event("FILE_EXTRACTOR", f"Failed to save uploaded file '{filename}': {e}", level="ERROR")
+                results.append({"filename": filename, "error": str(e)})
 
         return jsonify({"success": True, "results": results})
 
@@ -1859,8 +2000,8 @@ def register_routes(app):
             return jsonify({"success": False, "error": f"Invalid scope: {scope!r}"}), 400
         if drive_letter != "SKIP" and not _DRIVE_LETTER_RE.fullmatch(drive_letter):
             return jsonify({"success": False, "error": f"Invalid drive_letter: {drive_letter!r} (expected e.g. 'D:' or 'SKIP')"}), 400
-        if target_folder and _is_unc_path(target_folder):
-            return jsonify({"success": False, "error": "Network (UNC) folder paths are not permitted."}), 400
+        if target_folder and not _unc_path_allowed(target_folder):
+            return jsonify({"success": False, "error": "Network (UNC) folder paths are not permitted unless pre-approved in System Management -> Upload & Archive Limits."}), 400
 
         if bridge.pipeline_status in BUSY_PIPELINE_STATUSES:
             return jsonify({"success": False, "error": "Investigation is already running"}), 400
@@ -2072,7 +2213,7 @@ def register_routes(app):
         if scope not in _VALID_SCOPES:
             scope = "ALL"
         if folder_path:
-            if _is_unc_path(str(folder_path)) or not os.path.isdir(folder_path):
+            if not _unc_path_allowed(str(folder_path)) or not os.path.isdir(folder_path):
                 return jsonify({"success": False, "error": "Recorded target folder is invalid or inaccessible."}), 400
         elif not drive_letter or not _DRIVE_LETTER_RE.fullmatch(drive_letter):
             return jsonify({"success": False, "error": "No valid drive letter or folder recorded for this collection."}), 400
@@ -2396,7 +2537,11 @@ def register_routes(app):
 
             meta = {
                 "source": "host_zip_upload",
-                "original_filename": secure_filename(orig_name),
+                # The real original filename (not run through secure_filename,
+                # which is ASCII-only and would destroy a Hebrew/non-Latin
+                # archive name) -- this is metadata text, never a filesystem
+                # path, so there's no traversal/unsafe-character concern here.
+                "original_filename": orig_name,
                 "uploaded_by": _actor(),
                 "uploaded_at": datetime.now(timezone.utc).isoformat(),
                 "scope": scope,
@@ -2405,11 +2550,11 @@ def register_routes(app):
                 "categories": categories,
             }
             with open(os.path.join(staging_abs, "host_zip_metadata.json"), "w", encoding="utf-8") as f:
-                json.dump(meta, f, indent=2)
+                json.dump(meta, f, indent=2, ensure_ascii=False)
 
             bridge.log_event(
                 "HOST_UPLOAD",
-                f"Host investigation ZIP '{secure_filename(orig_name)}' extracted into {staging_dir} "
+                f"Host investigation ZIP '{orig_name}' extracted into {staging_dir} "
                 f"({len(extracted_files)} file(s), {round(total_bytes / (1024 * 1024), 2)} MB) by {_actor()}",
                 level="INFO",
             )
