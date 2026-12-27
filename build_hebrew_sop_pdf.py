@@ -274,12 +274,12 @@ def _build_html() -> str:
 
 <!-- CH 5 & 6 -->
 <div class="chapter chapter-break">
-  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת, AI Copilot, סרגלי התקדמות ו-HITL</div>
+  <div class="ch-title"><span class="ch-num">פרק 5</span> שליטה בחקירה בזמן אמת, IAI Copilot, סרגלי התקדמות ו-HITL</div>
   <ul>
     <li><strong>SUPERVISED (ברירת מחדל):</strong> כל סוכן עוצר במצב <strong>YELLOW</strong> וממתין לאישור האנליסט (<code>Approve</code> / <code>Revise</code>).</li>
     <li><strong>AUTOMATIC:</strong> ריצה רציפה ללא עצירות עד להפקת הדוח הניהולי המסכם (<code>Master_Executive_Intelligence_Report.json</code>).</li>
-    <li><strong>סרגלי התקדמות חיים ו-AI Copilot כולל:</strong> סרגל התקדמות מונפש לכל תהליך + הזרמת לוגים חיה בצבעי חומרה, ולצדו <strong>AI Copilot</strong> (ניתן למזעור עם <strong>&minus; Minimize</strong>) המכיר את כל המדריך ו-10 לשוניות ה-Management, קורא את הלוגים החיים ושולף פרטי ממצאים וסוכנים ספציפיים.</li>
-    <li><strong>בקרי ריצה:</strong> Pause / Resume, Stop / Continue Collecting, Stop Swarm, Quick Context Injection, <strong>Add File</strong> (מפעיל אוטומטית את סוכן ה-File &amp; Malware Analysis) ו-Download Report.</li>
+    <li><strong>סרגלי התקדמות חיים ו-IAI Copilot כולל:</strong> סרגל התקדמות מונפש לכל תהליך + הזרמת לוגים חיה בצבעי חומרה, ולצדו <strong>IAI Copilot</strong> (ניתן למזעור עם <strong>&minus; Minimize</strong>, והשיחה נשמרת גם בין מעברי דף) המכיר את כל המדריך ולשוניות ה-Management, קורא את הלוגים החיים ושולף פרטי ממצאים וסוכנים ספציפיים.</li>
+    <li><strong>בקרי ריצה:</strong> Pause / Resume, Stop / Continue Collecting, Stop Swarm, Quick Context Injection, <strong>Add File to Investigate</strong> (מפעיל אוטומטית את סוכן ה-File &amp; Malware Analysis) ו-Download Report (גולמי או סיכום AI מעוצב כ-HTML/PDF).</li>
   </ul>
 </div>
 
@@ -294,7 +294,7 @@ def _build_html() -> str:
   </div>
   <div class="figure">
     <img src="{imgs['img3']}" alt="טופולוגיה דינמית">
-    <div class="figcaption">איור 3: מסך Dynamic Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית (כולל מסך מלא ו-<code>Esc</code>) של היררכיית 38 סוכני החקירה.</div>
+    <div class="figcaption">איור 3: מסך Dynamic AI Agent Topology (<code dir="ltr">/topology</code>) &mdash; תצוגה חיה ואינטראקטיבית (כולל מסך מלא ו-<code>Esc</code>) של היררכיית 38 סוכני החקירה, עם כפתור למעבר למרכז בקרת הסוכנים.</div>
   </div>
   <div class="figure" style="margin-top:8px;">
     <img src="{imgs['img4']}" alt="מרכז בקרת סוכנים">
