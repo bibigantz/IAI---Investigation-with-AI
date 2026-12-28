@@ -3207,7 +3207,7 @@ html[data-theme="dark"] mark.smart-hl {
     gap: 0.75rem;
     flex-wrap: wrap;
     padding: 0.7rem 1rem;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--domain-color, #0d9488) 14%, transparent), transparent 65%);
+    background: color-mix(in srgb, var(--domain-color, #0d9488) 10%, var(--surface));
     border-bottom: 1px solid var(--border);
     cursor: pointer;
 }
