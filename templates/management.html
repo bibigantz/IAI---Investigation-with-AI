@@ -51,33 +51,33 @@
             <div class="panel-title">Operational Controls</div>
             <p class="panel-meta">Direct server-side controls for offline operations, maintenance windows, pipeline recovery, and backups.</p>
             <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3);">
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Maintenance Mode</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Blocks non-admin users with a 503 maintenance notice while keeping the admin console active.</p>
                     <button class="btn btn-outline btn-sm" id="btn-toggle-maintenance" onclick="toggleMaintenanceMode()">Toggle Maintenance Mode</button>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Pipeline Recovery</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Force-reset a stuck or interrupted investigation pipeline back to IDLE.</p>
                     <button class="btn btn-danger btn-sm" onclick="forceResetPipeline()">Force Reset Pipeline</button>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Database Backup</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Download a consistent SQLite online backup of users, rules, IOCs, and audit logs.</p>
                     <a href="/api/management/operations/backup-db" class="btn btn-primary btn-sm">Download DB Backup</a>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Temporary Uploads Cleanup</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Purge temporary files in the <code>uploads/</code> buffer without touching staged cases.</p>
                     <button class="btn btn-outline btn-sm" onclick="clearTempUploads()">Clear Temp Uploads</button>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Host Collector Binary (.exe)</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Download the pre-built standalone <code>IAI_Collector.exe</code> (auto-ZIPs triage output) for remote hosts.</p>
                     <a href="/api/collector/download" class="btn btn-primary btn-sm">Download IAI_Collector.exe</a>
                     <a href="/sop" class="btn btn-outline btn-sm" style="margin-left:0.35rem;">Hebrew SOP</a>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Upload &amp; Archive Limits</div>
                     <p class="form-hint" style="margin-bottom:0.55rem;">Configure ZIP extraction caps (<code>0</code> = Unlimited). Zip-Slip and symlink guards always stay active.</p>
                     <div class="flex gap-2" style="margin-bottom:0.55rem; flex-wrap:wrap;">
@@ -92,13 +92,13 @@
                     </div>
                     <button type="button" class="btn btn-primary btn-sm" onclick="saveUploadLimits()">Save Limits</button>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Allowed Network Shares (UNC)</div>
                     <p class="form-hint" style="margin-bottom:0.55rem;">Network (<code>\\server\share</code>) paths are blocked everywhere by default. List trusted roots here (one per line) to let analysts point folder-browse/investigation-start at a specific NAS/evidence share -- anything not under a listed root stays blocked.</p>
                     <textarea id="mgmt-unc-allowlist" class="form-input" rows="3" style="font-family:monospace; margin-bottom:0.55rem;" placeholder="\\nas01\evidence"></textarea>
                     <button type="button" class="btn btn-primary btn-sm" onclick="saveUncAllowlist()">Save Allowed Shares</button>
                 </div>
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Runtime Timeouts &amp; Limits</div>
                     <p class="form-hint" style="margin-bottom:0.55rem;">Per-tool timeouts (seconds) that scale with evidence size -- raise these for large drives, registries, or slow RAM captures. (Volatility's own plugin timeout lives on the Volatility 3 Symbols tab.)</p>
                     <div class="flex gap-2" style="margin-bottom:0.55rem; flex-wrap:wrap;">
@@ -241,7 +241,7 @@
             <p class="panel-meta">Add individual IOCs manually or upload threat-intel feeds (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1 bundles) to keep your air-gapped server up to date.</p>
 
             <div class="mgmt-two-col-grid">
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:700; margin-bottom:0.6rem;">Add IOC Manually</div>
                     <div class="form-group">
                         <label class="form-label" for="mgmt-ioc-value">Indicator value (Hash / IP / Domain / Path)</label>
@@ -276,7 +276,7 @@
                     <button class="btn btn-primary btn-sm" onclick="submitManualMgmtIoc()">+ Add IOC</button>
                 </div>
 
-                <div class="panel" style="margin:0; padding: var(--sp-3);">
+                <div class="panel-nested" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:700; margin-bottom:0.6rem;">Upload IOC Feed File</div>
                     <div class="form-group">
                         <label class="form-label" for="mgmt-ioc-file">Feed file (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1)</label>
