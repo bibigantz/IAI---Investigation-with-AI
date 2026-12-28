@@ -165,7 +165,7 @@
                 <input type="text" id="mgmt-logs-search" class="form-input" style="flex:1; min-width:200px;" placeholder="Filter log messages..." oninput="loadMgmtLogs()">
             </div>
             <div class="form-hint" id="mgmt-logs-count" style="margin-bottom:0.5rem;"></div>
-            <div id="mgmt-logs-viewer" class="mono"></div>
+            <div id="mgmt-logs-viewer" class="mono" role="region" aria-label="Filtered server and pipeline logs"></div>
         </div>
 
         {% elif active_tab == 'exclusions' %}

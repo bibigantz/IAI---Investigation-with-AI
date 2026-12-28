@@ -19,7 +19,7 @@
     </div>
 </div>
 
-<div class="agent-layout">
+<div class="agent-layout" id="agent-layout">
     <!-- LEFT SIDEBAR: AGENT LIST -->
     <div class="panel" style="padding: var(--sp-4);">
         <div class="panel-title-sm text-dim" style="margin-bottom: var(--sp-3);">
@@ -28,6 +28,10 @@
         </div>
         <div class="agent-list" id="agent-sidebar-list"></div>
     </div>
+
+    <!-- Drag left/right to resize the sidebar vs. the main panel, like
+         resizing a split pane in a Windows app -- no button, just grab and drag. -->
+    <div class="agent-resize-handle" id="agent-layout-resize-handle" title="Drag to resize"></div>
 
     <!-- MAIN PANEL: AGENT CONTROL CENTER -->
     <div>

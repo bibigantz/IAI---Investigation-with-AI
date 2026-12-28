@@ -37,8 +37,8 @@ this is the actual point of collecting all three. Prefetch has a rolling
 an executable that shows up in Amcache but never in Prefetch is a real
 signal that execution evidence was lost or removed.
 
-![Cross-reference finding showing an Amcache entry with no matching Prefetch record](placeholder-execution-artifacts-crossref.png)
-*Figure 1: A finding titled "Amcache entry without matching Prefetch record: suspicious_updater.exe" — the actual value-add of running all three agents together.*
+![Cross-reference finding showing an Amcache entry with no matching Prefetch record](/static/img/help/execution-artifacts-crossref.png)
+*Figure 1: A finding titled "Amcache Entry Without Matching Prefetch Record" for `suspicious_updater.exe` — the actual value-add of running all three agents together.*
 
 ---
 
@@ -87,8 +87,8 @@ four persistence categories, each mapped to a MITRE ATT&CK technique:
   live-registry symlink that doesn't exist in an offline hive file) →
   **T1543.003**
 
-![Registry Hive Miner finding showing a Run key value mapped to T1547.001](placeholder-registry-miner.png)
-*Figure 2: A Run-key persistence finding with `mitre_technique: T1547.001` visible in its raw data view.*
+![Registry Hive Miner finding showing a Run key value mapped to T1547.001](/static/img/help/registry-miner.png)
+*Figure 2: A Run-key persistence finding with `mitre_technique: T1547.001` spelled out directly in its justification text.*
 
 ---
 
@@ -129,7 +129,7 @@ find the busiest 15-minute window in the timeline instead.
 > `Timeline/raw/` and `MFT/metadata/` files are in a format it actually
 > recognizes before assuming your host has no timeline anomalies.
 
-![Timeline Anomaly Detector finding showing a staging-cluster detection around a zip file](placeholder-timeline-staging-cluster.png)
+![Timeline Anomaly Detector finding showing a staging-cluster detection around a zip file](/static/img/help/timeline-staging-cluster.png)
 *Figure 3: A "Staging Cluster Detected" finding: `exfil_data.zip created 14:32:07, alongside 7 other files created within 90 seconds in the same directory.`*
 
 ---
@@ -157,5 +157,5 @@ suspicious found here happens downstream in File/Malware Analysis.
 > you'll see very similar-looking findings from four different agent names
 > if Autoruns flagged something that matches multiple categories.
 
-![Downloads Folder Analyzer finding flagging a double-extension file](placeholder-downloads-double-extension.png)
+![Downloads Folder Analyzer finding flagging a double-extension file](/static/img/help/downloads-double-extension.png)
 *Figure 4: A Downloads Folder finding: `invoice_Q3_2026.pdf.exe` flagged for a double extension masquerading as a PDF.*

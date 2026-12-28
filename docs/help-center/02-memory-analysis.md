@@ -21,8 +21,8 @@ main Findings dashboard. It only activates when the investigation scope is
 > If more than one file lands in that folder, the largest one is used;
 > avoid leaving stray files alongside a real image.
 
-![Launch Hub with MEMORY scope selected and a .raw file staged in the memory-dump uploader](placeholder-memory-launch.png)
-*Figure 1: The Launch Hub's scope selector set to "Volatility memory analysis only," with the memory-dump uploader showing one staged `.raw` file before clicking "Launch AI Swarm Pipeline."*
+![Launch Hub with MEMORY scope selected and a .raw file staged in the memory-dump uploader](/static/img/help/memory-launch.png)
+*Figure 1: The Launch Hub's scope selector set to "Volatility memory analysis only," with the memory-dump uploader showing one staged `.raw` file ("1 file selected") before clicking "Launch AI Swarm Pipeline."*
 
 Under the hood, `run_plugin()` runs Volatility 3 in strict **`--offline`**
 mode (via the bundled `--run-vol3` engine or `vol`/`python -m volatility3.cli`
@@ -106,7 +106,7 @@ the deterministic pass can't catch.
    services). Check the process name against known software before
    escalating.
 
-![Findings page filtered to PsTree_Process_Mapper, showing a Hidden From PsList badge](placeholder-pstree-findings.png)
+![Findings page filtered to PsTree_Process_Mapper, showing a Hidden From PsList badge](/static/img/help/pstree-findings.png)
 *Figure 2: A "Hidden From PsList" finding in the Findings list — note the `PID 4172 (svchost.exe)` identifier format in place of a filesystem path.*
 
 > ✅ **Best Practice:** Cross-reference an "Unexpected Parent" finding against
@@ -150,8 +150,8 @@ may have silently cleared it as a known-benign pattern.
    Triage pass picks up **on the same run** — memory-to-malware handoff is
    same-session, not something you trigger separately.
 
-![Finding detail drawer for an injected-code finding, with the handoff note visible in the audit log](placeholder-injected-code-handoff.png)
-*Figure 3: The finding detail drawer after approval — the audit log entry confirms the dumped region was copied into `ProgramDataList/raw/` for the next stage.*
+![An injected-code finding's card showing the inline "Send this file to File & Malware Analysis?" handoff prompt](/static/img/help/malfind-score.png)
+*Figure 3: An injected-code finding for `PID 2884 (explorer.exe) @ 0x7ffe0000`, with the inline "Suspicious file explorer.exe — send to File & Malware Analysis?" prompt that appears on suspicious-file findings (see [Findings Management](05-findings-management.md#send-to-file-analysis)) — clicking Approve on the underlying finding is what triggers the real handoff.*
 
 > 🔧 **Troubleshooting:** If you approved an injection finding but never see
 > a corresponding Static Triage finding referencing the same process name,
@@ -205,8 +205,8 @@ update-service-cdn.net
 > that's the separate "pivot & hunt" feature on the Findings page — see
 > [Findings Management](05-findings-management.md#pivot-and-hunt-links).
 
-![ioc_list.txt open in an editor next to a Network Socket Correlator finding it triggered](placeholder-network-ioc.png)
-*Figure 4: A local `ioc_list.txt` entry and the resulting High-severity finding it produced on the Network Socket Correlator's output.*
+![A High-severity Network Socket Correlator finding triggered by a local ioc_list.txt entry](/static/img/help/network-ioc.png)
+*Figure 4: The resulting High-severity finding on the Network Socket Correlator's output — the foreign address matched an entry in the local `ioc_list.txt`.*
 
 ---
 
@@ -243,5 +243,5 @@ threshold entirely).
 > injection. Don't override a Low/dismissed verdict here without checking
 > whether that penalty is why the score dropped.
 
-![Malfind Correlator finding detail showing the confidence score breakdown in the justification text](placeholder-malfind-score.png)
-*Figure 5: A finding's justification text spelling out which scoring rules fired — e.g. "unbacked VAD (+30), thread start in region (+30), remote handle from PID 2201 with VM_WRITE (+25+10) = 95/100, Critical."*
+![Malfind Correlator finding detail showing the confidence score breakdown in the justification text](/static/img/help/malfind-score.png)
+*Figure 5: A finding's justification text spelling out which scoring rules fired — "unbacked VAD region (+30), thread start address falls inside region (+30), remote handle from PID 2201 with VM_WRITE/CREATE_THREAD access (+25+10) = 95/100, Critical."*

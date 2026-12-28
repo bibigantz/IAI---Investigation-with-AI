@@ -229,10 +229,12 @@
             <div class="metric-value accent-yellow" id="kpi-mode">SUPERVISED</div>
             <div class="metric-sub">Human-in-the-loop active</div>
         </div>
-        <div class="metric-card" style="--metric-tint: rgba(242,169,59,0.14);" id="metric-card-pending">
+        <div class="metric-card metric-card-clickable" style="--metric-tint: rgba(242,169,59,0.14);" id="metric-card-pending"
+             role="button" tabindex="0" aria-label="Pending HITL approvals -- go to the oldest agent awaiting approval"
+             onclick="goToPendingHitl()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goToPendingHitl();}">
             <div class="metric-label">Pending HITL approvals</div>
             <div class="metric-value accent-yellow" id="kpi-pending">0</div>
-            <div class="metric-sub">Paused sub-agents</div>
+            <div class="metric-sub">Paused sub-agents -- click to review</div>
         </div>
         <div class="metric-card" style="--metric-tint: rgba(52,211,153,0.14);">
             <div class="metric-label">Total swarm nodes</div>
@@ -308,36 +310,50 @@
             </button>
         </div>
 
-        <!-- Agent-phase controls -- shown for RUNNING/PAUSED/COMPLETED/ERROR, hidden during COLLECTING/COLLECTION_STOPPED -->
-        <div class="btn-row" id="agent-phase-controls">
-            <button class="btn btn-warning" id="btn-pause-pipeline" onclick="pausePipeline()">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
-                Pause
-            </button>
-            <button class="btn btn-success" id="btn-resume-pipeline" style="display: none;" onclick="resumePipeline()">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                Resume
-            </button>
+        <!-- Agent-phase controls -- shown for RUNNING/PAUSED/COMPLETED/ERROR, hidden during COLLECTING/COLLECTION_STOPPED.
+             Grouped into 3 visual clusters (pipeline state / leave-run actions / report export) instead of
+             7 same-weight buttons in one row, with the 3 separate report buttons collapsed into one dropdown. -->
+        <div class="btn-row btn-row-grouped" id="agent-phase-controls">
+            <div class="btn-group">
+                <button class="btn btn-warning" id="btn-pause-pipeline" onclick="pausePipeline()">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                    Pause
+                </button>
+                <button class="btn btn-success" id="btn-resume-pipeline" style="display: none;" onclick="resumePipeline()">
+                    <svg class="icon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    Resume
+                </button>
+            </div>
+            <div class="btn-group-divider"></div>
+            <!-- Stop Swarm and the old "Return to Hub" button here both just called
+                 /api/investigation/stop and reloaded the page -- genuinely the same
+                 action twice. Kept the one that actually describes what it does. -->
             <button class="btn btn-outline" onclick="stopPipeline()">
                 <svg class="icon" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
                 Stop Swarm
             </button>
-            <button class="btn btn-outline accent-indigo" style="border-color: rgba(143,151,245,0.4); color: var(--indigo);" onclick="returnToHub()">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9a1 1 0 0 0 1 1h4v-6h2v6h4a1 1 0 0 0 1-1v-9"/></svg>
-                Return to Hub
-            </button>
-            <button class="btn btn-outline" id="btn-download-report" style="display:none;" onclick="downloadActiveReport()">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                Download Report (Raw)
-            </button>
-            <button class="btn btn-outline" id="btn-download-ai-summary-html" style="display:none;" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                AI Summary (HTML)
-            </button>
-            <button class="btn btn-outline" id="btn-download-ai-summary-pdf" style="display:none;" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                AI Summary (PDF)
-            </button>
+            <div class="btn-group-divider"></div>
+            <div class="btn-dropdown" id="report-export-dropdown">
+                <button class="btn btn-outline" id="btn-export-report-trigger" style="display:none;" onclick="toggleReportExportMenu(event)" aria-haspopup="true" aria-expanded="false">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                    Export Report
+                    <svg class="icon chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="btn-dropdown-menu" id="report-export-menu">
+                    <button class="btn-dropdown-item" id="btn-download-report" onclick="downloadActiveReport()">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>
+                        Raw Report (JSON)
+                    </button>
+                    <button class="btn-dropdown-item" id="btn-download-ai-summary-html" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        AI Summary (HTML)
+                    </button>
+                    <button class="btn-dropdown-item" id="btn-download-ai-summary-pdf" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        AI Summary (PDF)
+                    </button>
+                </div>
+            </div>
         </div>
 
         <div class="flex gap-3" style="align-items: center; flex-wrap: wrap;">
@@ -354,18 +370,27 @@
         {% else %}
         <div class="btn-row" id="agent-phase-controls">
             <span class="form-hint">Read-only mode (viewer) &mdash; pipeline steering controls are disabled.</span>
-            <button class="btn btn-outline" id="btn-download-report" style="display:none;" onclick="downloadActiveReport()">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
-                Download Report (Raw)
-            </button>
-            <button class="btn btn-outline" id="btn-download-ai-summary-html" style="display:none;" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                AI Summary (HTML)
-            </button>
-            <button class="btn btn-outline" id="btn-download-ai-summary-pdf" style="display:none;" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                AI Summary (PDF)
-            </button>
+            <div class="btn-dropdown" id="report-export-dropdown">
+                <button class="btn btn-outline" id="btn-export-report-trigger" style="display:none;" onclick="toggleReportExportMenu(event)" aria-haspopup="true" aria-expanded="false">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
+                    Export Report
+                    <svg class="icon chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="btn-dropdown-menu" id="report-export-menu">
+                    <button class="btn-dropdown-item" id="btn-download-report" onclick="downloadActiveReport()">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></svg>
+                        Raw Report (JSON)
+                    </button>
+                    <button class="btn-dropdown-item" id="btn-download-ai-summary-html" onclick="downloadAiSummaryReport('html')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        AI Summary (HTML)
+                    </button>
+                    <button class="btn-dropdown-item" id="btn-download-ai-summary-pdf" onclick="downloadAiSummaryReport('pdf')" title="AI-prettified investigation summary, grounded in current findings + log errors/warnings">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        AI Summary (PDF)
+                    </button>
+                </div>
+            </div>
         </div>
         {% endif %}
     </div>
@@ -386,7 +411,7 @@
                 </div>
             </div>
 
-            <div class="terminal-box" id="terminal-stream"></div>
+            <div class="terminal-box" id="terminal-stream" role="log" aria-label="Live investigation log stream"></div>
         </div>
 
         <!-- LIVE AI INVESTIGATION ALL-COPILOT -->

@@ -119,6 +119,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const hasFindingsBadge = !!document.getElementById("nav-findings-badge");
     const hasSetup = !!document.getElementById("drive-selector") || !!document.getElementById("existing-sessions-list");
 
+    // role="button" on a <div> doesn't get native keyboard activation for
+    // free (Enter/Space) -- wire it up explicitly, same pattern as the
+    // Volatility symbols dropzone's own keydown handler.
+    const pendingChipEl = document.getElementById("pending-chip");
+    if (pendingChipEl) {
+        pendingChipEl.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                goToPendingHitl();
+            }
+        });
+    }
+
     fetchStatus();
     if (hasLogs) fetchLogs();
     if (hasTopology) fetchTopology();
@@ -267,9 +280,20 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("click", (e) => {
         const trigger = document.getElementById("nav-user-trigger");
         const dropdown = document.getElementById("nav-user-dropdown");
-        if (!trigger || !dropdown) return;
-        if (!trigger.contains(e.target) && !dropdown.contains(e.target)) {
+        if (trigger && dropdown && !trigger.contains(e.target) && !dropdown.contains(e.target)) {
             closeUserMenu();
+        }
+
+        const reportTrigger = document.getElementById("btn-export-report-trigger");
+        const reportMenu = document.getElementById("report-export-menu");
+        if (reportTrigger && reportMenu && !reportTrigger.contains(e.target) && !reportMenu.contains(e.target)) {
+            closeReportExportMenu();
+        }
+
+        const findingsActionsTrigger = document.getElementById("btn-findings-actions-trigger");
+        const findingsActionsMenu = document.getElementById("findings-actions-menu");
+        if (findingsActionsTrigger && findingsActionsMenu && !findingsActionsTrigger.contains(e.target) && !findingsActionsMenu.contains(e.target)) {
+            closeFindingsActionsMenu();
         }
     });
     document.addEventListener("keydown", handleGlobalEscape);
@@ -334,9 +358,74 @@ function handleGlobalEscape(e) {
         return;
     }
 
-    // 6. Navbar user dropdown
+    // 6. Navbar user dropdown / dashboard report-export dropdown / findings actions dropdown
     closeUserMenu();
+    closeReportExportMenu();
+    closeFindingsActionsMenu();
 }
+
+// Generic focus management for every dialog surface in the app (modals,
+// drawers, the confirm dialog, the folder browser) -- moves keyboard focus
+// into the surface when it opens and restores it to whatever element
+// triggered it when it closes, instead of leaving focus wherever it was
+// (often lost to <body>). Implemented once, generically, via a
+// MutationObserver on the shared "open" class convention every one of
+// these surfaces already uses (the same convention handleGlobalEscape()
+// above relies on) -- so it covers all ~19 modal/drawer overlays without
+// editing each of their individual open()/close() functions.
+(function () {
+    const DIALOG_SELECTOR = ".modal-overlay, .confirm-overlay, .drawer";
+    let lastFocusedTrigger = null;
+
+    function isVisible(el) {
+        return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    }
+
+    function getFocusable(container) {
+        return Array.from(container.querySelectorAll(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )).filter(isVisible);
+    }
+
+    function onDialogOpened(dialog) {
+        lastFocusedTrigger = document.activeElement;
+        const focusable = getFocusable(dialog);
+        if (focusable.length > 0) {
+            focusable[0].focus();
+        } else {
+            // Content may still be loading asynchronously (e.g. the folder
+            // browser's first fetch) -- focus the dialog container itself
+            // so keyboard focus is at least inside it, not lost to <body>.
+            if (!dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
+            dialog.focus();
+        }
+    }
+
+    function onDialogClosed() {
+        if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function" && document.body.contains(lastFocusedTrigger)) {
+            lastFocusedTrigger.focus();
+        }
+        lastFocusedTrigger = null;
+    }
+
+    const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            if (m.type !== "attributes" || m.attributeName !== "class") continue;
+            const el = m.target;
+            if (!(el instanceof Element) || !el.matches(DIALOG_SELECTOR)) continue;
+            const isOpen = el.classList.contains("open");
+            const wasOpen = typeof m.oldValue === "string" && m.oldValue.split(/\s+/).includes("open");
+            if (isOpen && !wasOpen) onDialogOpened(el);
+            else if (!isOpen && wasOpen) onDialogClosed();
+        }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll(DIALOG_SELECTOR).forEach((el) => {
+            observer.observe(el, { attributes: true, attributeFilter: ["class"], attributeOldValue: true });
+        });
+    });
+})();
 
 function toggleUserMenu(event) {
     event.stopPropagation();
@@ -355,6 +444,45 @@ function closeUserMenu() {
     if (trigger) trigger.setAttribute("aria-expanded", "false");
 }
 
+// Dashboard "Export Report" dropdown -- collapses what used to be 3
+// always-visible buttons (Raw JSON / AI Summary HTML / AI Summary PDF)
+// into one, same open/close convention as the navbar user menu above.
+function toggleReportExportMenu(event) {
+    if (event) event.stopPropagation();
+    const trigger = document.getElementById("btn-export-report-trigger");
+    const menu = document.getElementById("report-export-menu");
+    if (!trigger || !menu) return;
+    const isOpen = menu.classList.toggle("open");
+    trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+}
+
+function closeReportExportMenu() {
+    const trigger = document.getElementById("btn-export-report-trigger");
+    const menu = document.getElementById("report-export-menu");
+    if (!menu || !menu.classList.contains("open")) return;
+    menu.classList.remove("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
+
+// Findings page "More" dropdown -- same convention, holds maintenance/rare
+// actions (currently just Re-run YARA Scan) instead of a top-level button.
+function toggleFindingsActionsMenu(event) {
+    if (event) event.stopPropagation();
+    const trigger = document.getElementById("btn-findings-actions-trigger");
+    const menu = document.getElementById("findings-actions-menu");
+    if (!trigger || !menu) return;
+    const isOpen = menu.classList.toggle("open");
+    trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+}
+
+function closeFindingsActionsMenu() {
+    const trigger = document.getElementById("btn-findings-actions-trigger");
+    const menu = document.getElementById("findings-actions-menu");
+    if (!menu || !menu.classList.contains("open")) return;
+    menu.classList.remove("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
+
 // ==========================================
 // THEME (light / dark)
 // ==========================================
@@ -370,10 +498,38 @@ function setTheme(theme) {
     syncThemeToggleUI(theme);
 }
 
+// A single switch, not two separate icon buttons -- any click on it flips
+// the theme, so there's no "wrong half" of the control to miss.
+function toggleTheme() {
+    const current = document.documentElement.getAttribute("data-theme") || "dark";
+    setTheme(current === "dark" ? "light" : "dark");
+    triggerThemeSwitchBurst();
+}
+
+// Brief radial "burst" on the switch thumb when toggled (pure CSS animation,
+// restarted via a reflow so rapid re-clicks always replay it). Respects
+// prefers-reduced-motion automatically via the global reduced-motion rule
+// in style.css, which collapses all animation durations to ~0.
+function triggerThemeSwitchBurst() {
+    const thumb = document.querySelector("#theme-switch-btn .cinematic-switch-thumb");
+    if (!thumb) return;
+    thumb.classList.remove("bursting");
+    void thumb.offsetWidth; // force reflow so the animation restarts
+    thumb.classList.add("bursting");
+    thumb.addEventListener("animationend", () => thumb.classList.remove("bursting"), { once: true });
+}
+
 function syncThemeToggleUI(theme) {
-    document.querySelectorAll(".theme-toggle-btn").forEach(btn => {
-        btn.classList.toggle("active", btn.dataset.value === theme);
-    });
+    // Mirrors the "Dark Mode" semantics of the switch: ON (thumb right,
+    // moon showing) when dark mode is active, OFF (thumb left, sun showing)
+    // when light mode is active.
+    const btn = document.getElementById("theme-switch-btn");
+    if (btn) {
+        const isDark = theme !== "light";
+        btn.setAttribute("aria-checked", isDark ? "true" : "false");
+        btn.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+        btn.classList.toggle("is-on", isDark);
+    }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -435,6 +591,13 @@ async function fetchStatus() {
             // transitions from hidden to visible, so a just-finished
             // investigation shows up without requiring a manual page reload.
             if (isIdle && setupHubVisible === false) loadExistingInvestigations();
+            // Re-measure the log/Copilot grid's available height whenever the
+            // Active Dashboard (re)appears or a banner above it changes size
+            // (vol-symbol/collection-status banners shift how much room is
+            // actually left) -- it was 0-height / not-yet-visible at page load.
+            if (typeof fitLogCopilotGridToViewport === "function") {
+                requestAnimationFrame(fitLogCopilotGridToViewport);
+            }
             setupHubVisible = isIdle;
         }
 
@@ -501,7 +664,7 @@ async function fetchStatus() {
         if (kpiInv) kpiInv.textContent = data.active_investigation_id || "No active investigation";
 
         const btnDownload = document.getElementById("btn-download-report");
-        if (btnDownload) btnDownload.style.display = data.has_master_report ? "inline-flex" : "none";
+        if (btnDownload) btnDownload.style.display = data.has_master_report ? "flex" : "none";
 
         // AI-Prettified summary is generated fresh from live findings/logs
         // (not the static report file), so it's available any time there's
@@ -509,8 +672,14 @@ async function fetchStatus() {
         const hasActiveInv = !!data.active_investigation_id;
         const btnAiHtml = document.getElementById("btn-download-ai-summary-html");
         const btnAiPdf = document.getElementById("btn-download-ai-summary-pdf");
-        if (btnAiHtml) btnAiHtml.style.display = hasActiveInv ? "inline-flex" : "none";
-        if (btnAiPdf) btnAiPdf.style.display = hasActiveInv ? "inline-flex" : "none";
+        if (btnAiHtml) btnAiHtml.style.display = hasActiveInv ? "flex" : "none";
+        if (btnAiPdf) btnAiPdf.style.display = hasActiveInv ? "flex" : "none";
+
+        // The 3 report buttons above live inside one collapsed "Export Report"
+        // dropdown (see dashboard.html) -- only show its trigger once at least
+        // one of them has something to offer.
+        const exportTrigger = document.getElementById("btn-export-report-trigger");
+        if (exportTrigger) exportTrigger.style.display = (data.has_master_report || hasActiveInv) ? "inline-flex" : "none";
 
         updateCollectionPhaseUI(data);
         updatePipelineProgressUI(data);
@@ -1493,13 +1662,16 @@ async function fetchTopology() {
     }
 }
 
-const STATE_COLORS = {
-    GRAY: "#5c6773",
-    GREEN: "#34d399",
-    YELLOW: "#f2a93b",
-    BLUE: "#38bdf8",
-    RED: "#fb5273",
-    SKIPPED: "#3f4752"
+// Text equivalent for every state color (WCAG 1.4.1 -- color is never the
+// only way a node's/agent's status is conveyed), matching the wording
+// already used in the Topology legend.
+const STATE_LABELS = {
+    GRAY: "Idle",
+    GREEN: "Active",
+    YELLOW: "Action required",
+    BLUE: "Approved",
+    RED: "Analysis failed",
+    SKIPPED: "Skipped (out of scope)"
 };
 
 function renderTopologyCanvas(data) {
@@ -1513,7 +1685,6 @@ function renderTopologyCanvas(data) {
         viewport.id = "viewport";
         svg.appendChild(viewport);
     }
-    viewport.innerHTML = "";
 
     // Set wide high-spacing viewBox (2400 width x 1020 height) to prevent text label overlaps
     svg.setAttribute("viewBox", "0 0 2400 1020");
@@ -1573,65 +1744,96 @@ function renderTopologyCanvas(data) {
         "Malfind_Correlator": { x: 2300, y: 440 }
     };
 
-    // Draw connecting edge lines
-    (data.links || []).forEach(link => {
-        const src = positions[link.source];
-        const tgt = positions[link.target];
+    const nodes = data.nodes || [];
+    const links = data.links || [];
 
-        if (src && tgt) {
+    // The full wipe+rebuild (~150+ DOM nodes) is expensive and was previously
+    // run on every 2s poll regardless of whether anything changed, causing
+    // visible jank/low FPS. Only rebuild the DOM when the actual set of nodes
+    // changes; on every other poll, just patch per-node state/label in place
+    // below. Colors are never set directly here -- they come from theme-aware
+    // CSS classes (.topo-node-ring/.topo-node-dot state-* in style.css) so a
+    // live dark/light theme switch repaints instantly with zero JS re-render.
+    const nodeSetKey = nodes.map(n => n.id).filter(id => positions[id]).sort().join(",");
+    if (viewport.dataset.nodeSet !== nodeSetKey) {
+        viewport.innerHTML = "";
+        viewport.dataset.nodeSet = nodeSetKey;
+
+        links.forEach(link => {
+            const src = positions[link.source];
+            const tgt = positions[link.target];
+            if (!src || !tgt) return;
             const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
             line.setAttribute("x1", src.x);
             line.setAttribute("y1", src.y);
             line.setAttribute("x2", tgt.x);
             line.setAttribute("y2", tgt.y);
-            line.setAttribute("stroke", "rgba(255, 255, 255, 0.09)");
-            line.setAttribute("stroke-width", "1.5");
+            line.setAttribute("class", "topo-edge");
             viewport.appendChild(line);
-        }
-    });
+        });
 
-    // Draw nodes
-    (data.nodes || []).forEach(node => {
-        const pos = positions[node.id];
-        if (!pos) return;
+        nodes.forEach(node => {
+            const pos = positions[node.id];
+            if (!pos) return;
+            const radius = node.type === "master" ? 22 : (node.type === "father" ? 18 : 14);
 
-        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        g.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
-        g.style.cursor = "pointer";
-        g.addEventListener("click", () => openNodeModal(node.id));
+            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            g.id = `topo-node-${node.id}`;
+            g.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
+            g.setAttribute("class", "topo-node");
+            // The diagram is clickable but was keyboard-inert and color-only for
+            // state -- make each node a real, labeled, keyboard-operable button
+            // (WCAG 2.1.1 Keyboard + 1.4.1 Use of Color): a screen reader /
+            // keyboard user gets "<label>, button, status: <state>" instead of
+            // silently skipping the whole topology diagram.
+            g.setAttribute("role", "button");
+            g.setAttribute("tabindex", "0");
+            g.addEventListener("click", () => openNodeModal(node.id));
+            g.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openNodeModal(node.id);
+                }
+            });
 
-        const color = STATE_COLORS[node.state] || STATE_COLORS.GRAY;
-        const radius = node.type === "master" ? 22 : (node.type === "father" ? 18 : 14);
+            const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            circle.setAttribute("r", radius);
+            circle.setAttribute("class", "topo-node-ring");
+            g.appendChild(circle);
 
-        // Glow circle
-        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        circle.setAttribute("r", radius);
-        circle.setAttribute("fill", "#0a0c11");
-        circle.setAttribute("stroke", color);
-        circle.setAttribute("stroke-width", node.state === "YELLOW" ? "4" : "2");
-        if (node.state === "YELLOW") {
-            circle.setAttribute("filter", "drop-shadow(0 0 9px rgba(242,169,59,0.75))");
-        }
-        g.appendChild(circle);
+            const innerDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            innerDot.setAttribute("r", radius / 2.5);
+            innerDot.setAttribute("class", "topo-node-dot");
+            g.appendChild(innerDot);
 
-        // Inner status dot
-        const innerDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        innerDot.setAttribute("r", radius / 2.5);
-        innerDot.setAttribute("fill", color);
-        g.appendChild(innerDot);
+            const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            text.setAttribute("y", radius + 16);
+            text.setAttribute("text-anchor", "middle");
+            text.setAttribute("class", "topo-node-label");
+            g.appendChild(text);
 
-        // Spaced out clean Text Label
-        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        text.setAttribute("y", radius + 16);
-        text.setAttribute("text-anchor", "middle");
-        text.setAttribute("fill", "#c7d0dc");
-        text.setAttribute("font-size", "11px");
-        text.setAttribute("font-family", "Inter, sans-serif");
-        text.setAttribute("font-weight", "600");
-        text.textContent = node.label;
-        g.appendChild(text);
+            viewport.appendChild(g);
+        });
+    }
 
-        viewport.appendChild(g);
+    // Patch per-node mutable state every poll (cheap: attribute/text updates
+    // on existing elements, no DOM churn).
+    nodes.forEach(node => {
+        const g = document.getElementById(`topo-node-${node.id}`);
+        if (!g) return;
+        const stateLabel = STATE_LABELS[node.state] || STATE_LABELS.GRAY;
+        const ariaLabel = `${node.label} -- status: ${stateLabel}`;
+        if (g.getAttribute("aria-label") !== ariaLabel) g.setAttribute("aria-label", ariaLabel);
+
+        const stateSuffix = node.state || "GRAY";
+        const ring = g.querySelector(".topo-node-ring");
+        const dot = g.querySelector(".topo-node-dot");
+        const text = g.querySelector(".topo-node-label");
+        const ringClass = `topo-node-ring state-${stateSuffix}`;
+        if (ring && ring.getAttribute("class") !== ringClass) ring.setAttribute("class", ringClass);
+        const dotClass = `topo-node-dot state-${stateSuffix}`;
+        if (dot && dot.getAttribute("class") !== dotClass) dot.setAttribute("class", dotClass);
+        if (text && text.textContent !== node.label) text.textContent = node.label;
     });
 
     applyViewportTransform();
@@ -1670,6 +1872,70 @@ function toggleMaximize() {
     panel.classList.toggle("maximized", isMaximized);
     if (btn) btn.innerHTML = isMaximized ? ICONS.minimize : ICONS.maximize;
 }
+
+// Drag-to-resize the Agent Control Center's sidebar/main split -- grab the
+// handle between the two columns and drag left/right, like resizing a
+// docked panel in a Windows app. Width is remembered across visits.
+(function initAgentLayoutResize() {
+    const MIN_SIDEBAR = 220;
+    const MAX_SIDEBAR = 560;
+
+    function applyWidth(px) {
+        const layout = document.getElementById("agent-layout");
+        if (layout) layout.style.gridTemplateColumns = `${px}px 6px 1fr`;
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        const handle = document.getElementById("agent-layout-resize-handle");
+        const layout = document.getElementById("agent-layout");
+        if (!handle || !layout) return;
+
+        let saved = null;
+        try { saved = parseInt(localStorage.getItem("iai_agent_sidebar_width"), 10); } catch (e) {}
+        if (saved && !isNaN(saved)) applyWidth(Math.min(MAX_SIDEBAR, Math.max(MIN_SIDEBAR, saved)));
+
+        let dragging = false;
+
+        handle.addEventListener("mousedown", (e) => {
+            dragging = true;
+            handle.classList.add("dragging");
+            document.body.style.cursor = "ew-resize";
+            document.body.style.userSelect = "none";
+            e.preventDefault();
+        });
+
+        document.addEventListener("mousemove", (e) => {
+            if (!dragging) return;
+            const rect = layout.getBoundingClientRect();
+            const width = Math.min(MAX_SIDEBAR, Math.max(MIN_SIDEBAR, e.clientX - rect.left));
+            applyWidth(width);
+        });
+
+        document.addEventListener("mouseup", () => {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove("dragging");
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+            const currentWidth = parseInt(getComputedStyle(layout).gridTemplateColumns, 10);
+            if (currentWidth) {
+                try { localStorage.setItem("iai_agent_sidebar_width", String(currentWidth)); } catch (e) {}
+            }
+        });
+
+        // Keyboard access: Left/Right arrows while the handle has focus.
+        handle.setAttribute("tabindex", "0");
+        handle.setAttribute("role", "separator");
+        handle.setAttribute("aria-label", "Resize agent sidebar");
+        handle.addEventListener("keydown", (e) => {
+            const current = parseInt(getComputedStyle(layout).gridTemplateColumns, 10) || 300;
+            if (e.key === "ArrowLeft") { applyWidth(Math.max(MIN_SIDEBAR, current - 20)); e.preventDefault(); }
+            else if (e.key === "ArrowRight") { applyWidth(Math.min(MAX_SIDEBAR, current + 20)); e.preventDefault(); }
+            else return;
+            try { localStorage.setItem("iai_agent_sidebar_width", String(parseInt(getComputedStyle(layout).gridTemplateColumns, 10))); } catch (err) {}
+        });
+    });
+})();
 
 function initCanvasInteraction() {
     const svg = document.getElementById("svg-dag");
@@ -1730,8 +1996,8 @@ async function openNodeModal(agentId) {
         const hitlControls = document.getElementById("modal-hitl-controls");
 
         if (agentDetail) {
-            setViewerContent(aiViewer, agentDetail.ai_analysis, "No AI report available yet.");
-            setViewerContent(rawViewer, agentDetail.raw_data_parsed, "No raw data available yet.");
+            setViewerContent(aiViewer, agentDetail.ai_analysis, "No AI report available yet.", "ai");
+            setViewerContent(rawViewer, agentDetail.raw_data_parsed, "No raw data available yet.", "raw");
 
             if (agentDetail.state === "YELLOW") {
                 if (hitlBanner) hitlBanner.style.display = "flex";
@@ -1750,19 +2016,112 @@ async function openNodeModal(agentId) {
     }
 }
 
-// Renders parsed/AI output safely via textContent -- this data can originate from
-// analyzed malware artifacts, so it must never be interpreted as HTML.
-function setViewerContent(el, value, placeholder) {
+// Tokenizes a raw JSON string and wraps each token in a syntax-highlighting
+// span. Every token AND every gap between tokens is escaped individually via
+// escapeHtml() before being placed in the output -- this data can originate
+// from analyzed malware artifacts, so it must never be interpreted as HTML.
+function renderPrettyJsonHtml(value) {
+    const json = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    const tokenRegex = /"(?:\\.|[^"\\])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+    let html = "";
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRegex.exec(json)) !== null) {
+        if (match.index > lastIndex) {
+            html += escapeHtml(json.slice(lastIndex, match.index));
+        }
+        const token = match[0];
+        let cls;
+        if (token.startsWith('"')) {
+            cls = match[1] ? "json-key" : "json-string";
+        } else if (token === "true" || token === "false") {
+            cls = "json-bool";
+        } else if (token === "null") {
+            cls = "json-null";
+        } else {
+            cls = "json-num";
+        }
+        html += `<span class="${cls}">${escapeHtml(token)}</span>`;
+        lastIndex = tokenRegex.lastIndex;
+    }
+    if (lastIndex < json.length) {
+        html += escapeHtml(json.slice(lastIndex));
+    }
+    return html;
+}
+
+// Renders the common AgentResponse shape ({status, summary, anomalies_found})
+// as readable cards instead of a raw JSON dump. Falls back to the generic
+// pretty-printed/highlighted JSON renderer for anything else. Every
+// interpolated value is escaped -- same security invariant as above.
+function renderAiAnalysisHtml(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return renderPrettyJsonHtml(value);
+    }
+    const hasKnownShape = "status" in value || "anomalies_found" in value || "summary" in value;
+    if (!hasKnownShape) {
+        return renderPrettyJsonHtml(value);
+    }
+
+    let html = "";
+    if (value.status) {
+        const flagged = /anomal|suspicious|malicious|flag/i.test(String(value.status));
+        html += `<div class="ai-viewer-status ${flagged ? "status-flag" : "status-ok"}">${escapeHtml(value.status)}</div>`;
+    }
+    if (value.summary) {
+        html += `<p class="ai-viewer-summary">${escapeHtml(value.summary)}</p>`;
+    }
+
+    const anomalies = Array.isArray(value.anomalies_found) ? value.anomalies_found : [];
+    if (anomalies.length) {
+        html += `<div class="ai-viewer-anomalies">`;
+        anomalies.forEach(a => {
+            const severity = (a && a.severity ? String(a.severity) : "unknown").toLowerCase();
+            html += `<div class="ai-anomaly-card severity-${escapeHtml(severity)}">`;
+            html += `<div class="ai-anomaly-head"><span class="severity-badge ${escapeHtml(severity)}">${escapeHtml((a && a.severity) || "Unknown")}</span>`;
+            if (a && a.type) html += `<span class="ai-anomaly-type">${escapeHtml(a.type)}</span>`;
+            html += `</div>`;
+            if (a && a.filepath) html += `<div class="ai-anomaly-path">${escapeHtml(a.filepath)}</div>`;
+            if (a && a.justification) html += `<p class="ai-anomaly-justification">${escapeHtml(a.justification)}</p>`;
+            if (a && a.recommended_action) html += `<p class="ai-anomaly-action"><strong>Recommended:</strong> ${escapeHtml(a.recommended_action)}</p>`;
+            html += `</div>`;
+        });
+        html += `</div>`;
+    }
+
+    const knownKeys = new Set(["status", "summary", "anomalies_found"]);
+    const extraKeys = Object.keys(value).filter(k => !knownKeys.has(k));
+    if (extraKeys.length) {
+        const extra = {};
+        extraKeys.forEach(k => { extra[k] = value[k]; });
+        html += `<pre class="ai-viewer-extra">${renderPrettyJsonHtml(extra)}</pre>`;
+    }
+
+    return html || renderPrettyJsonHtml(value);
+}
+
+// Renders parsed/AI output safely as highlighted/structured HTML (never raw
+// textContent dumps) -- "ai" viewers get the structured AgentResponse
+// renderer, "raw" viewers get syntax-highlighted pretty-printed JSON. All
+// interpolated content is escaped inside the renderers above.
+function setViewerContent(el, value, placeholder, kind) {
     if (!el) return;
     const isPlaceholder = !value;
-    const nextText = isPlaceholder
-        ? placeholder
-        : (typeof value === "string" ? value : JSON.stringify(value, null, 2));
-    if (el.textContent === nextText && el.classList.contains("placeholder") === isPlaceholder) {
+    const fingerprint = isPlaceholder ? placeholder : JSON.stringify(value);
+    if (el.dataset.contentFingerprint === fingerprint && el.classList.contains("placeholder") === isPlaceholder) {
         return;
     }
+    el.dataset.contentFingerprint = fingerprint;
     el.classList.toggle("placeholder", isPlaceholder);
-    el.textContent = nextText;
+    if (isPlaceholder) {
+        el.textContent = placeholder;
+        return;
+    }
+    if (typeof value === "string") {
+        el.textContent = value;
+        return;
+    }
+    el.innerHTML = kind === "ai" ? renderAiAnalysisHtml(value) : renderPrettyJsonHtml(value);
 }
 
 function closeModal() {
@@ -1878,6 +2237,7 @@ async function fetchAgents() {
                 const nextDotClass = `state-dot ${agent.state || "GRAY"}`;
                 if (dot && dot.className !== nextDotClass) {
                     dot.className = nextDotClass;
+                    dot.setAttribute("aria-label", `status: ${STATE_LABELS[agent.state] || STATE_LABELS.GRAY}`);
                 }
             });
         } else {
@@ -1956,6 +2316,7 @@ function buildAgentItem(agent) {
     name.textContent = agent.label;
     const dot = document.createElement("span");
     dot.className = `state-dot ${agent.state || "GRAY"}`;
+    dot.setAttribute("aria-label", `status: ${STATE_LABELS[agent.state] || STATE_LABELS.GRAY}`);
     top.appendChild(name);
     top.appendChild(dot);
 
@@ -1994,7 +2355,7 @@ function selectAgentInControlCenter(agentId) {
         const dot = document.createElement("span");
         dot.className = `state-dot ${agent.state || "GRAY"}`;
         stateBadge.appendChild(dot);
-        stateBadge.appendChild(document.createTextNode(agent.state || "IDLE"));
+        stateBadge.appendChild(document.createTextNode(STATE_LABELS[agent.state] || STATE_LABELS.GRAY));
     }
 
     if (promptInput) {
@@ -2004,8 +2365,8 @@ function selectAgentInControlCenter(agentId) {
             promptInput.dataset.agentId = agent.id;
         }
     }
-    setViewerContent(rawViewer, agent.raw_data_parsed, "No raw tool data parsed yet.");
-    setViewerContent(aiViewer, agent.ai_analysis, "No proposed AI analysis report yet.");
+    setViewerContent(rawViewer, agent.raw_data_parsed, "No raw tool data parsed yet.", "raw");
+    setViewerContent(aiViewer, agent.ai_analysis, "No proposed AI analysis report yet.", "ai");
 
     if (hitlArea) {
         hitlArea.style.display = agent.state === "YELLOW" ? "block" : "none";
@@ -3446,6 +3807,75 @@ function closeFindingDrawer() {
     }
     currentDrawerFindingId = null;
 }
+
+// Drag-to-resize for every right-docked `.drawer` on the site (finding
+// detail drawer, the Topology node inspector, ...) -- grab the handle on its
+// left edge and drag, like resizing a docked Windows panel. Each drawer's
+// width is remembered independently (keyed by its id) across visits. Wires
+// up every `.drawer-resize-handle` found on the page, so adding the handle
+// markup to a new drawer is all a future one needs to get this for free.
+(function initDrawerResize() {
+    const MIN_WIDTH = 380;
+    const MAX_WIDTH = () => Math.round(window.innerWidth * 0.94);
+
+    function applyWidth(drawer, px) {
+        drawer.style.width = `${px}px`;
+    }
+
+    function wireHandle(handle) {
+        const drawer = handle.closest(".drawer");
+        if (!drawer || !drawer.id) return;
+        const storageKey = `iai_drawer_width_${drawer.id}`;
+
+        let saved = null;
+        try { saved = parseInt(localStorage.getItem(storageKey), 10); } catch (e) {}
+        if (saved && !isNaN(saved)) applyWidth(drawer, Math.min(MAX_WIDTH(), Math.max(MIN_WIDTH, saved)));
+
+        let dragging = false;
+
+        handle.addEventListener("mousedown", (e) => {
+            dragging = true;
+            handle.classList.add("dragging");
+            document.body.style.cursor = "ew-resize";
+            document.body.style.userSelect = "none";
+            e.preventDefault();
+        });
+
+        document.addEventListener("mousemove", (e) => {
+            if (!dragging) return;
+            // The drawer is docked to the right edge, so its width is the
+            // distance from the mouse to the right edge of the viewport.
+            const width = Math.min(MAX_WIDTH(), Math.max(MIN_WIDTH, window.innerWidth - e.clientX));
+            applyWidth(drawer, width);
+        });
+
+        document.addEventListener("mouseup", () => {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove("dragging");
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+            const currentWidth = drawer.getBoundingClientRect().width;
+            try { localStorage.setItem(storageKey, String(Math.round(currentWidth))); } catch (e) {}
+        });
+
+        // Keyboard access: Left/Right arrows while the handle has focus.
+        handle.setAttribute("tabindex", "0");
+        handle.setAttribute("role", "separator");
+        handle.setAttribute("aria-label", "Resize panel");
+        handle.addEventListener("keydown", (e) => {
+            const current = drawer.getBoundingClientRect().width;
+            if (e.key === "ArrowLeft") { applyWidth(drawer, Math.min(MAX_WIDTH(), current + 20)); e.preventDefault(); }
+            else if (e.key === "ArrowRight") { applyWidth(drawer, Math.max(MIN_WIDTH, current - 20)); e.preventDefault(); }
+            else return;
+            try { localStorage.setItem(storageKey, String(Math.round(drawer.getBoundingClientRect().width))); } catch (err) {}
+        });
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll(".drawer-resize-handle").forEach(wireHandle);
+    });
+})();
 
 async function acquireFindingLock(findingId) {
     if (isViewerRole()) return;
@@ -6808,6 +7238,29 @@ function minimizeLogCopilot() {
     _syncLogCopilotToggleBtn();
 }
 
+// Sizes the log/Copilot grid to exactly the remaining viewport space below
+// it, so the dashboard's active-investigation view fits on screen without
+// needing to scroll the page itself -- only the log stream and Copilot
+// chat (both already overflow-y:auto) scroll internally. Below the grid's
+// own 1080px stacking breakpoint the two panels stack vertically instead of
+// side-by-side, where a single shared "remaining height" no longer makes
+// sense for both -- the CSS media query's own fixed min/max heights take
+// over there instead, and this clears any inline override so they apply.
+function fitLogCopilotGridToViewport() {
+    const grid = document.getElementById("log-copilot-grid");
+    if (!grid || grid.offsetParent === null) return; // not on this page / not visible
+
+    if (window.innerWidth <= 1080) {
+        grid.style.height = "";
+        return;
+    }
+    const top = grid.getBoundingClientRect().top;
+    const container = document.querySelector(".main-container");
+    const bottomPad = container ? parseFloat(getComputedStyle(container).paddingBottom) || 0 : 0;
+    const available = window.innerHeight - top - bottomPad;
+    grid.style.height = `${Math.max(320, Math.min(available, 900))}px`;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     const grid = document.getElementById("log-copilot-grid");
     if (grid) {
@@ -6818,6 +7271,8 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch (e) {}
         _syncLogCopilotToggleBtn();
         loadLogCopilotHistory();
+        fitLogCopilotGridToViewport();
+        window.addEventListener("resize", fitLogCopilotGridToViewport);
     }
 });
 
@@ -6971,6 +7426,18 @@ async function sendLogCopilotMessage() {
     input.value = "";
     appendLogCopilotMessage("user", message);
     const thinkingEl = appendLogCopilotThinking();
+    const thinkingShownAt = Date.now();
+    // A response that comes back in well under one bounce cycle (fast local
+    // LLM, or an immediate error) removed the dots before they were ever
+    // perceptible -- always let them show for at least this long.
+    const MIN_THINKING_MS = 650;
+    const removeThinking = async () => {
+        const elapsed = Date.now() - thinkingShownAt;
+        if (elapsed < MIN_THINKING_MS) {
+            await new Promise(r => setTimeout(r, MIN_THINKING_MS - elapsed));
+        }
+        if (thinkingEl) thinkingEl.remove();
+    };
 
     logCopilotBusy = true;
     if (btn) { btn.disabled = true; btn.textContent = "..."; }
@@ -6985,7 +7452,7 @@ async function sendLogCopilotMessage() {
             }),
         });
         const data = await readJsonSafe(res);
-        if (thinkingEl) thinkingEl.remove();
+        await removeThinking();
 
         if (!responseSucceeded(res, data)) {
             appendLogCopilotMessage("assistant", data.error || "Could not get a response from IAI Copilot.", true);
@@ -7003,7 +7470,7 @@ async function sendLogCopilotMessage() {
             pill.textContent = `Read ${cs.logs_included}/${cs.logs_total} logs · ${cs.findings_total} findings · ${data.model || "LLM"}`;
         }
     } catch (e) {
-        if (thinkingEl) thinkingEl.remove();
+        await removeThinking();
         appendLogCopilotMessage("assistant", "Network error reaching /api/investigation/log-chat.", true);
     } finally {
         logCopilotBusy = false;

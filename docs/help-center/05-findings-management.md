@@ -7,7 +7,7 @@ the list is recomputed fresh from live agent state on every load, with a
 persisted "overlay" (status, tags, assignment, confidence, comments) layered
 on top so your triage work survives.
 
-![Findings page with the bulk action bar visible after selecting three findings](placeholder-findings-overview.png)
+![Findings page with the bulk action bar visible after selecting three findings](/static/img/help/findings-overview.png)
 *Figure 1: The Findings page with Smart Search, Quick Hunts, severity filter chips, the "Show dismissed"/"Show excluded" toggles, and the bulk action bar that appears once you select one or more findings.*
 
 ---
@@ -46,7 +46,7 @@ Whenever Windows Forensics, Memory Analysis, or the Generic Cyber Expert flags a
    IP, registry key, process name, or file path — and saved into the local
    **IOC Library** (`/iocs`).
 
-![Save as IOC modal with TLP marking selector](placeholder-save-as-ioc-modal.png)
+![Save as IOC modal with TLP marking selector](/static/img/help/save-as-ioc-modal.png)
 *Figure 2: The Save as IOC modal — TLP:AMBER selected, showing the count of findings about to be converted.*
 
 ### Exporting the IOC Library {#ioc-library-export}
@@ -88,7 +88,7 @@ From `/iocs`, three export formats are available:
 6. Click **Generate & Download** — the file downloads immediately in your
    browser, no job queue involved.
 
-![Export to Report modal with template and format selectors](placeholder-export-report-modal.png)
+![Export to Report modal with template and format selectors](/static/img/help/export-report-modal.png)
 *Figure 3: The Export modal — "Technical Forensic Report" template, Markdown format, chain-of-custody enabled.*
 
 > ⚠️ **Warning: there is no PDF export.** Only Markdown, JSON, and CSV are
@@ -115,7 +115,7 @@ threat-intel tip.
 4. Submit. The finding appears immediately, tagged `Manual Entry`, and is
    already "approved" by definition (there's no LLM output to review).
 
-![Add Manual Finding modal filled out with a registry persistence example](placeholder-manual-finding-modal.png)
+![Add Manual Finding modal filled out with a registry persistence example](/static/img/help/manual-finding-modal.png)
 *Figure 4: The Add Manual Finding modal, filled in for a manually-discovered Run key persistence entry.*
 
 > ℹ️ **Info:** Manual findings are scoped to whichever investigation is
@@ -146,8 +146,8 @@ underlying agent/raw data to re-analyze for those).
    (if the LLM finds one) is appended to that agent's findings and appears
    in the main list once complete.
 
-![Finding detail drawer mid-enrichment, showing the polling status message](placeholder-deep-enrichment.png)
-*Figure 5: The detail drawer's enrichment panel showing "Deep analysis running..." followed by a completed summary and an entry in the enrichment history below it.*
+![Finding detail drawer mid-enrichment, showing the polling status message](/static/img/help/deep-enrichment.png)
+*Figure 5: The detail drawer's enrichment panel showing "Deep analysis running..." right after clicking Deep Analyze; it's replaced a few seconds later by a completed summary and an entry in the enrichment history below it.*
 
 > 🔧 **Troubleshooting:** Enrichment uses whichever LLM provider is
 > configured on the Management page's LLM tab
@@ -176,8 +176,8 @@ from the Findings page itself.
 4. Every action — dismiss, restore, assign, tag, comment, enrich — writes an
    entry to that finding's **audit log**, visible in its detail drawer.
 
-![Finding detail drawer's audit log tab showing a dismiss-then-restore history](placeholder-audit-log.png)
-*Figure 6: A finding's audit log showing `dismissed by alice: "confirmed benign — signed MS binary"` followed by `restored by bob` — full accountability for both actions.*
+![Finding detail drawer's audit log tab showing a dismiss-then-restore history](/static/img/help/audit-log.png)
+*Figure 6: A finding's audit log showing `admin dismissed: confirmed benign -- signed MS binary` followed by `admin restored` — full accountability for both actions.*
 
 > ✅ **Best Practice:** If you're dismissing the *same* kind of finding
 > repeatedly across an investigation (a known-good signed binary showing up

@@ -44,8 +44,8 @@ The Setup Hub uses a clean two-tab layout — **New Investigation** and **Existi
    payload reported by the user around 14:00 on 2026-09-28").
 5. Click **Launch AI Swarm Pipeline**.
 
-![Launch Hub Setup view with Full System Analysis scope selected and all three upload areas visible](placeholder-launch-hub-setup.png)
-*Figure 1: The Setup Hub with scope set to "Full system analysis (all tiers)," showing the drive selector and all three conditional upload areas.*
+![Launch Hub Setup view with Full System Analysis scope selected and all three upload areas visible](/static/img/help/launch-hub-setup.png)
+*Figure 1: The Setup Hub with scope set to "Full system analysis (all tiers)," showing the drive selector and all three conditional upload areas expanded.*
 
 > ✅ **Best Practice:** if you're doing a memory-only analysis and skipping
 > drive collection, the memory-dump uploader is the only thing gating
@@ -99,8 +99,8 @@ aborted.
 > potentially kicking off Windows Forensics and File Analysis against
 > whatever's already staged, too.
 
-![Existing Staging Sessions list with one session showing a "Report ready" badge](placeholder-existing-sessions.png)
-*Figure 2: The Existing Staging Sessions panel — one folder showing "Report ready" with a download icon, another showing "No report yet."*
+![Existing Staging Sessions list with one session showing a "Report ready" badge](/static/img/help/existing-sessions.png)
+*Figure 2: The Existing Staging Sessions panel — a completed investigation folder showing "Report ready" next to a download and delete icon.*
 
 ### The Active Dashboard {#active-dashboard}
 
@@ -168,8 +168,8 @@ Toggled from the navbar, applies platform-wide immediately:
   handoff to File Analysis fires automatically too, since approval is
   the trigger for that handoff).
 
-![Mode toggle in the navbar switching from SUPERVISED to AUTOMATIC](placeholder-mode-toggle.png)
-*Figure 3: The navbar mode badge showing "AUTOMATIC" after clicking Switch, with the confirmation toast visible.*
+![Mode toggle in the navbar switching from SUPERVISED to AUTOMATIC](/static/img/help/mode-toggle.png)
+*Figure 3: The navbar mode badge showing "AUTOMATIC" after clicking Switch, with the "Execution mode set to AUTOMATIC." confirmation toast visible bottom-right.*
 
 ---
 
@@ -180,8 +180,8 @@ analysis, plus the HITL approve/revise controls (the same underlying
 `/api/hitl/approve` and `/api/hitl/revise` endpoints used by the Topology
 page's node-click drawer).
 
-![Agent Control Center with an agent selected, showing raw data and AI analysis side by side](placeholder-agent-control-center.png)
-*Figure 4: The Agent Control Center — `MalFind_Injected_Code_Analyzer` selected, raw Volatility output on the left, AI analysis JSON on the right, Approve/Revise controls visible below.*
+![Agent Control Center with an agent selected, showing raw data and AI analysis side by side](/static/img/help/agent-control-center.png)
+*Figure 4: The Agent Control Center — `CAPA_Capability_Mapper` selected, syntax-highlighted raw tool output on the left ("Raw parsed tool data"), the structured "Proposed AI analysis & anomalies" cards on the right, System Prompt Override box above.*
 
 > ℹ️ **Info:** Saving a **System Prompt Override** on this page takes
 > effect on the *next* run of that agent (it doesn't retroactively rewrite
@@ -199,8 +199,8 @@ dragging, zoom with the on-canvas controls, maximize for a full-screen
 view. Clicking any node opens the same detail drawer / approve-revise flow
 as the Agent Control Center.
 
-![Topology view showing the full agent tree with several nodes in different states](placeholder-topology-view.png)
-*Figure 5: The Topology diagram mid-investigation — Master and both relevant Father Agents green, several leaf nodes yellow awaiting approval, others blue already approved.*
+![Topology view showing the full agent tree with several nodes in different states](/static/img/help/topology-view.png)
+*Figure 5: The Topology diagram mid-investigation — Master Analyst and File Analysis Father green (active), their already-finished leaf nodes blue (approved), Windows Forensics and Memory Analysis Father Agents still gray (idle, not yet started).*
 
 ---
 

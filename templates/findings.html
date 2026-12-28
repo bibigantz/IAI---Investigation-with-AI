@@ -19,13 +19,30 @@
     </div>
     <div class="findings-head-actions">
         <input type="text" id="analyst-name-input" class="form-input" style="width:160px; max-width: 100%;" value="{{ current_user.username if current_user else 'Analyst' }}" readonly title="Authenticated user (server-enforced on audit trail)">
-        <button class="btn btn-outline" title="Keyboard triage mode: j/k move, x select, a acknowledge, d dismiss" onclick="toggleKeyboardMode()" id="btn-keyboard-mode">
-            Keyboard mode: <strong id="keyboard-mode-state">Off</strong>
-        </button>
         <button class="btn btn-outline" onclick="generateFindingsSummary()">Generate Summary</button>
         <button class="btn btn-outline" onclick="openExportModal()">Export to Report</button>
+        <!-- Secondary/rare actions (triage-mode toggle, re-run a scan) live behind
+             "More" instead of sitting as equal-weight buttons next to the primary ones. -->
+        <div class="btn-dropdown" id="findings-actions-dropdown">
+            <button class="btn btn-outline" id="btn-findings-actions-trigger" onclick="toggleFindingsActionsMenu(event)" aria-haspopup="true" aria-expanded="false" title="More actions">
+                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></svg>
+                More
+                <svg class="icon chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="btn-dropdown-menu" id="findings-actions-menu">
+                <button class="btn-dropdown-item" title="Keyboard triage mode: j/k move, x select, a acknowledge, d dismiss" onclick="toggleKeyboardMode()" id="btn-keyboard-mode">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h12"/></svg>
+                    Keyboard mode: <strong id="keyboard-mode-state">Off</strong>
+                </button>
+                {% if not current_user or current_user.role != 'viewer' %}
+                <button class="btn-dropdown-item" onclick="rerunYaraScan()" title="Re-scan already-staged files with the current YARA rules without re-running the rest of File &amp; Malware Analysis">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 9 9 9"/></svg>
+                    Re-run YARA Scan
+                </button>
+                {% endif %}
+            </div>
+        </div>
         {% if not current_user or current_user.role != 'viewer' %}
-        <button class="btn btn-outline" onclick="rerunYaraScan()" title="Re-scan already-staged files with the current YARA rules without re-running the rest of File &amp; Malware Analysis">Re-run YARA Scan</button>
         <button class="btn btn-primary" onclick="openManualFindingModal()">+ Add Manual Finding</button>
         {% endif %}
     </div>
@@ -133,6 +150,9 @@
 <!-- ===================== FINDING DETAIL DRAWER ===================== -->
 <div class="drawer-overlay" id="finding-drawer-overlay" onclick="closeFindingDrawer()"></div>
 <div class="drawer" id="finding-drawer" role="dialog" aria-modal="true" aria-labelledby="fd-title" data-user-role="{{ current_user.role if current_user else '' }}">
+    <!-- Drag this edge left/right to resize the drawer, like resizing a docked
+         Windows panel -- no button, just grab and drag. -->
+    <div class="drawer-resize-handle" id="finding-drawer-resize-handle" title="Drag to resize"></div>
     <div class="drawer-head">
         <div>
             <h2 id="fd-title">Finding</h2>
@@ -340,10 +360,10 @@
 
 <!-- ===================== AI SUMMARY MODAL ===================== -->
 <div class="modal-overlay" id="ai-summary-modal-overlay" onclick="if(event.target===this) closeAiSummaryModal()">
-    <div class="modal-box" role="dialog" aria-modal="true" aria-label="AI Summary" style="max-width:720px;">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="AI Summary" style="max-width:860px;">
         <div class="modal-title">AI Summary</div>
         <p class="form-hint" style="margin-bottom:0.75rem;">Grounded in the current findings and live log errors/warnings -- generated fresh each time.</p>
-        <div id="ai-summary-body" class="code-viewer" style="height:clamp(260px, 55vh, 480px);"></div>
+        <div id="ai-summary-body" class="ai-summary-viewer"></div>
         <div class="confirm-actions">
             <button class="btn btn-outline" onclick="closeAiSummaryModal()">Close</button>
             <button class="btn btn-primary" onclick="generateFindingsSummary()">Regenerate</button>

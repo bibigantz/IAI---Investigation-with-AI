@@ -4,8 +4,8 @@ The System Management area (`/management`) is **admin-role only**. If you
 land on a "Admin access required" page, your account is `analyst` or
 `viewer` — ask an admin to change your role from the Access Control tab.
 
-![System Management page with the left sidebar showing all five category groups](placeholder-management-overview.png)
-*Figure 1: The Management page's left navigation — Rule & Detection Management, AI & Agent Orchestration, Data Lifecycle & Retention, and Auditability & Access Control.*
+![System Management page with the left sidebar showing all five category groups](/static/img/help/management-overview.png)
+*Figure 1: The Management page's left navigation — Server & Operations, Auditability & Access Control, Rule & Detection Management, AI & Agent Orchestration, and Data Lifecycle & Retention.*
 
 ---
 
@@ -59,8 +59,8 @@ every 2-second poll the Findings page does).
    shows up in the audit trail and on the finding itself.
 6. Optionally set an expiration date.
 
-![Add Exclusion Rule drawer with the test-before-saving field showing a match result](placeholder-exclusion-rule-drawer.png)
-*Figure 2: The Add Exclusion Rule drawer — File Path type, glob mode, pattern `*\Windows\System32\svchost.exe`, test result showing "✓ Matches" against a sample value.*
+![Add Exclusion Rule drawer with the test-before-saving field showing a match result](/static/img/help/exclusion-rule-drawer.png)
+*Figure 2: The Add Exclusion Rule drawer — File Name/Path type, glob mode, pattern `*\Windows\System32\svchost.exe`, test result showing "✓ Matches" against a sample value.*
 
 ### Exclusion Actions: "Hide Completely" vs. "Mark as Excluded" {#exclusion-actions}
 
@@ -103,8 +103,8 @@ keep large golden-image libraries clean and scannable for analysts.
    or click the **inline color swatch** on any Domain section header to
    re-color it at any time.
 
-![Baseline Import modal with a pasted list of golden-image hashes](placeholder-baseline-import.png)
-*Figure 3: The baseline import textarea with a dozen pasted SHA-256 hashes, a Domain tag, custom color swatch, and reason set to "Windows 11 23H2 golden image, build 2026-06."*
+![Baseline Import modal with a pasted list of golden-image hashes](/static/img/help/baseline-import.png)
+*Figure 3: The baseline import textarea with 8 pasted SHA-256 hashes, Domain set to "Lab-Win11" with a custom color swatch, and reason set to "Windows 11 23H2 golden image, build 2026-06."*
 
 ---
 
@@ -144,8 +144,8 @@ rule known_ransomware_note_dropper {
 }
 ```
 
-![YARA rule editor drawer with a rule pasted in and a compile error shown](placeholder-yara-editor.png)
-*Figure 4: The Add YARA Rule drawer showing a red compile-error banner after submitting a rule with a missing `condition:` block.*
+![YARA rule editor drawer with a rule pasted in and a compile error shown](/static/img/help/yara-editor.png)
+*Figure 4: The Add YARA Rule drawer showing a red compile-error banner ("syntax error, unexpected '}', expecting <condition>") after submitting a rule with a missing `condition:` block.*
 
 > 🔧 **Troubleshooting:** If an active rule stops matching anything and you
 > suspect it broke, check the rule's row in the table — a rule that fails
@@ -282,8 +282,8 @@ Findings-page "Deep Analyze" enrichment call.
    this every time you change the URL, key, or model — don't wait to find
    out it's broken mid-investigation.
 
-![LLM Provider Configuration form filled in for a local Open WebUI endpoint, with a successful Test Connection result showing below the buttons](placeholder-llm-config.png)
-*Figure 5: The LLM Provider Configuration form — Base URL `http://localhost:3000/api`, model `llama3.1:8b`, and a green "✓ Reachable — responded in 0.6s" result under Test Connection.*
+![LLM Provider Configuration form filled in for a local Open WebUI endpoint, with a successful Test Connection result showing below the buttons](/static/img/help/llm-config.png)
+*Figure 5: The LLM Provider Configuration form — model `llama3.1:8b`, and a green "✓ Reachable -- responded in 0.01s ("OK")" result under Test Connection.*
 
 > ℹ️ **Info:** There is exactly **one** active provider configuration at a
 > time — no per-agent overrides, and no automatic fallback chain between
@@ -350,8 +350,8 @@ hardcoded file-count error.
    *every* investigation staging folder on disk, not just the active one.
 3. The table below breaks the same data down per investigation folder.
 
-![Retention page showing the three storage summary cards and per-investigation table](placeholder-retention-summary.png)
-*Figure 6: Storage summary cards reading "Memory Dumps: 2.1 GB (3 files)", "PCAPs: 0 B (0 files)", "General Evidence: 14.8 GB (2,140 files)."*
+![Retention page showing the three storage summary cards and per-investigation table](/static/img/help/retention-summary.png)
+*Figure 6: Storage summary cards reading "Memory Dumps: 0 B (0 files)", "PCAPs: 0 B (0 files)", "General Evidence: 871.4 KB (12 files)," bucketed by extension across every investigation staging folder on disk.*
 
 ### Step-by-step: running a retention sweep {#retention-sweep-steps}
 
@@ -367,8 +367,8 @@ hardcoded file-count error.
 4. Click **Delete Selected** and confirm. Only the files you explicitly
    confirmed are deleted.
 
-![Sweep Preview modal listing candidate files with checkboxes](placeholder-sweep-preview.png)
-*Figure 7: The Sweep Preview modal — five candidate files listed, each with its age and the specific policy it violated, three checked for deletion.*
+![Sweep Preview modal listing candidate files with checkboxes](/static/img/help/sweep-preview.png)
+*Figure 7: The Sweep Preview modal — candidate files listed, each with its exact age in days and the specific policy it violated ("90 days old · older than 30 days"), all checked by default for deletion.*
 
 ### "Auto-flag violations" — automatic detection, never automatic deletion {#auto-flag-violations}
 
@@ -396,8 +396,8 @@ Unions per-finding audit history (dismiss/restore/assign/tag/enrich/
 comment) with platform-wide pipeline events (investigation start/stop,
 mode changes, exclusion rule changes, retention sweeps), most recent first.
 
-![Global audit log table showing a mix of finding-level and pipeline-level events](placeholder-global-audit-log.png)
-*Figure 8: The audit log table interleaving `admin dismissed finding derived-24735a...: "confirmed benign"` with `MANAGEMENT WARN: Exclusion rule created (file_path: svchost.exe) by admin`.*
+![Global audit log table showing a mix of finding-level and pipeline-level events](/static/img/help/global-audit-log.png)
+*Figure 8: The audit log table interleaving per-finding events (`admin dismissed: confirmed benign -- signed MS binary`, `admin restored`) with finding-creation events (`admin created_manual`) -- most recent first.*
 
 ### User management and roles {#user-management}
 
@@ -427,8 +427,8 @@ and **viewer**.
 5. You cannot delete your own account from this page (prevents accidental
    admin lockout).
 
-![Create User modal and the resulting row in the users table with a forced-password-change badge](placeholder-create-user.png)
-*Figure 9: The Create User modal, and the resulting table row showing "Password reset pending" for the new account.*
+![Create User modal and the resulting row in the users table with a forced-password-change badge](/static/img/help/create-user-result.png)
+*Figure 9: The Create User modal filled in for a new `analyst` account, and the resulting table row showing "Approved (pw reset pending)" for the new account.*
 
 > ℹ️ **Info — first-run default account.** A fresh install seeds one
 > account: username `admin`, password `changeme`, forced to change it

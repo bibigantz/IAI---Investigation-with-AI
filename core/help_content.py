@@ -137,13 +137,23 @@ def _placeholder_box(alt: str) -> str:
     )
 
 
+def _real_image(alt: str, src: str) -> str:
+    safe_alt = _html.escape(_html.unescape(alt), quote=True)
+    safe_src = _html.escape(_html.unescape(src), quote=True)
+    return f'<img class="help-figure-img" alt="{safe_alt}" src="{safe_src}" loading="lazy">'
+
+
+def _image_html(alt: str, src: str) -> str:
+    return _placeholder_box(alt) if src.startswith("placeholder-") else _real_image(alt, src)
+
+
 # Markdown emits an image immediately followed by its `*Figure N: ...*`
 # caption line as ONE paragraph (no blank line between them in the source),
-# so the naive per-tag replacement below would leave an invalid <div> nested
-# inside a <p>. This matches that whole merged paragraph and rewrites it as
-# a proper <figure>/<figcaption> instead of trying to patch it in place.
+# so the naive per-tag replacement below would leave an invalid <div>/<img>
+# nested inside a <p>. This matches that whole merged paragraph and rewrites
+# it as a proper <figure>/<figcaption> instead of trying to patch it in place.
 _FIGURE_BLOCK_RE = re.compile(
-    r'<p><img alt="(?P<alt>[^"]*)" src="placeholder-[^"]*"[^>]*/?>\s*'
+    r'<p><img alt="(?P<alt>[^"]*)" src="(?P<src>[^"]*)"[^>]*/?>\s*'
     r'(?:<em>(?P<caption>Figure \d+:.*?)</em>)?\s*</p>',
     re.DOTALL,
 )
@@ -151,21 +161,22 @@ _FIGURE_BLOCK_RE = re.compile(
 
 def _figure_block_repl(m: "re.Match") -> str:
     alt = m.group("alt")
+    src = m.group("src")
     caption = m.group("caption")
     safe_caption = _html.escape(_html.unescape(caption), quote=True) if caption else ""
     caption_html = f"<figcaption>{safe_caption}</figcaption>" if caption else ""
-    return f'<figure class="help-figure">{_placeholder_box(alt)}{caption_html}</figure>'
+    return f'<figure class="help-figure">{_image_html(alt, src)}{caption_html}</figure>'
 
 
 def _postprocess_html(html: str) -> str:
     html = re.sub(r"<blockquote>\s*<p>(ℹ️|⚠️|✅|\U0001f527)", _callout_repl, html)
     html = _FIGURE_BLOCK_RE.sub(_figure_block_repl, html)
-    # Fallback for any placeholder image that didn't match the merged-
-    # paragraph pattern above (e.g. one with no caption line at all and on
-    # its own line) -- still replaced, just without a <figure> wrapper.
+    # Fallback for any image that didn't match the merged-paragraph pattern
+    # above (e.g. one with no caption line at all, on its own line) -- still
+    # rendered (real <img> or placeholder box), just without a <figure> wrapper.
     html = re.sub(
-        r'<img alt="(?P<alt>[^"]*)" src="placeholder-[^"]*"[^>]*/?>',
-        lambda m: _placeholder_box(m.group("alt")), html,
+        r'<img alt="(?P<alt>[^"]*)" src="(?P<src>[^"]*)"[^>]*/?>',
+        lambda m: _image_html(m.group("alt"), m.group("src")), html,
     )
     return html
 
