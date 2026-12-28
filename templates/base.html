@@ -46,7 +46,7 @@
                 </button>
                 {% endif %}
             </div>
-            <div class="pending-chip" id="pending-chip" onclick="goToPendingHitl()" role="button" tabindex="0" title="Go to the oldest agent awaiting your approval">
+            <div class="pending-chip" id="pending-chip" onclick="goToPendingHitl()" role="button" tabindex="-1" aria-disabled="true" title="No pending approvals">
                 Pending HITL <strong id="nav-pending-badge">0</strong>
             </div>
 

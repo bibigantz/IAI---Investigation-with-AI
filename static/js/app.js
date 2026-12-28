@@ -531,7 +531,11 @@ let fetchStatusInFlight = false;
 async function goToPendingHitl() {
     // Make the "Pending HITL" nav badge directly actionable: route straight
     // to the oldest agent awaiting approval in the Agent Control Center,
-    // instead of leaving the analyst to go find it manually.
+    // instead of leaving the analyst to go find it manually. Inert (no
+    // navigation) while there is nothing pending -- see the aria-disabled
+    // toggle in fetchStatus().
+    const chip = document.getElementById("pending-chip");
+    if (chip && chip.getAttribute("aria-disabled") === "true") return;
     try {
         const res = await fetch("/api/hitl/pending");
         if (res.ok) {
@@ -610,7 +614,12 @@ async function fetchStatus() {
 
         const hasPending = (data.pending_count || 0) > 0;
         const pendingChip = document.getElementById("pending-chip");
-        if (pendingChip) pendingChip.classList.toggle("attention", hasPending);
+        if (pendingChip) {
+            pendingChip.classList.toggle("attention", hasPending);
+            pendingChip.tabIndex = hasPending ? 0 : -1;
+            pendingChip.setAttribute("aria-disabled", hasPending ? "false" : "true");
+            pendingChip.title = hasPending ? "Go to the oldest agent awaiting your approval" : "No pending approvals";
+        }
 
         // Update active dashboard missing Volatility 3 symbol banner
         if (typeof renderDashboardMissingSymbols === "function") {
