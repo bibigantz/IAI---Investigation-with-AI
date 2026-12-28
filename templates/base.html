@@ -38,16 +38,19 @@
         </div>
 
         <div class="status-controls">
-            <div class="mode-badge">
-                <span id="mode-text">SUPERVISED</span>
-                {% if not current_user or current_user.role != 'viewer' %}
-                <button class="mode-toggle-btn active supervised" id="btn-toggle-mode" onclick="toggleMode()">
-                    Switch
-                </button>
-                {% endif %}
-            </div>
-            <div class="pending-chip" id="pending-chip" onclick="goToPendingHitl()" role="button" tabindex="-1" aria-disabled="true" title="No pending approvals">
-                Pending HITL <strong id="nav-pending-badge">0</strong>
+            <div class="status-cluster">
+                <div class="mode-badge">
+                    <span id="mode-text">SUPERVISED</span>
+                    {% if not current_user or current_user.role != 'viewer' %}
+                    <button class="mode-toggle-btn active supervised" id="btn-toggle-mode" onclick="toggleMode()">
+                        Switch
+                    </button>
+                    {% endif %}
+                </div>
+                <div class="status-cluster-divider"></div>
+                <div class="pending-chip" id="pending-chip" onclick="goToPendingHitl()" role="button" tabindex="-1" aria-disabled="true" title="No pending approvals">
+                    Pending HITL <strong id="nav-pending-badge">0</strong>
+                </div>
             </div>
 
             {% if current_user %}

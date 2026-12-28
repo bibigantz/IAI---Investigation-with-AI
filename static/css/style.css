@@ -445,36 +445,51 @@ p { margin: 0; }
 .nav-links {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 1.6rem;
     flex: 1;
     justify-content: center;
+    height: 100%;
 }
 
+/* Quiet underline-indicator tabs instead of filled pill buttons -- reads
+   as navigation, not a row of buttons competing with real actions. */
 .nav-link {
-    color: var(--text-secondary);
+    position: relative;
+    color: var(--text-tertiary);
     text-decoration: none;
-    font-weight: 500;
-    font-size: 0.88rem;
-    padding: 0.5rem 0.9rem;
-    border-radius: var(--r-sm);
-    transition: color 0.15s var(--ease), background 0.15s var(--ease);
+    font-weight: 600;
+    font-size: 0.86rem;
+    padding: 0.4rem 0.1rem;
+    transition: color 0.15s var(--ease);
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    border: 1px solid transparent;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
-.nav-link:hover {
-    color: var(--text-primary);
-    background: var(--surface-2);
+.nav-link::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -0.65rem;
+    height: 2px;
+    background: var(--brand);
+    border-radius: var(--r-full);
+    opacity: 0;
+    transform: scaleX(0.6);
+    transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
 }
 
+.nav-link:hover { color: var(--text-primary); }
+
 .nav-link.active {
-    color: var(--brand);
-    background: var(--brand-dim);
-    border-color: var(--border-accent);
+    color: var(--text-primary);
+}
+.nav-link.active::after {
+    opacity: 1;
+    transform: scaleX(1);
 }
 
 .nav-link strong {
@@ -494,14 +509,24 @@ p { margin: 0; }
     flex-shrink: 0;
 }
 
-.mode-badge {
+/* One quiet pill housing both status readouts, instead of two separate
+   bordered chips floating next to each other. */
+.status-cluster {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
-    padding: 0.35rem 0.4rem 0.35rem 0.75rem;
+    gap: 0.6rem;
+    padding: 0.35rem 0.6rem;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-full);
+}
+
+.status-cluster-divider { width: 1px; height: 16px; background: var(--border-strong); }
+
+.mode-badge {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
     font-size: 0.78rem;
     font-weight: 600;
     color: var(--text-secondary);
@@ -592,7 +617,9 @@ p { margin: 0; }
 }
 
 .page-head h1 {
-    font-size: 1.5rem;
+    font-size: 1.75rem;
+    font-weight: 800;
+    letter-spacing: -0.015em;
     display: flex;
     align-items: center;
     gap: 0.6rem;
@@ -602,8 +629,8 @@ p { margin: 0; }
 
 .page-sub {
     color: var(--text-tertiary);
-    font-size: 0.85rem;
-    margin-top: 0.3rem;
+    font-size: 0.88rem;
+    margin-top: 0.4rem;
 }
 
 .two-col {
@@ -701,12 +728,16 @@ p { margin: 0; }
 .metric-card {
     background: var(--surface);
     border: 1px solid var(--border);
+    border-left: 3px solid var(--border);
     border-radius: var(--r-md);
-    padding: var(--sp-4) var(--sp-5);
+    padding: var(--sp-5);
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 0.4rem;
 }
+.metric-card.tone-teal { border-left-color: var(--brand); }
+.metric-card.tone-yellow { border-left-color: var(--state-yellow); }
+.metric-card.tone-green { border-left-color: var(--state-green); }
 
 .metric-card-clickable {
     cursor: pointer;
@@ -727,8 +758,8 @@ p { margin: 0; }
 }
 
 .metric-value {
-    font-size: 1.8rem;
-    font-weight: 700;
+    font-size: 2.1rem;
+    font-weight: 800;
     font-family: var(--font-mono);
     letter-spacing: -0.01em;
 }
@@ -1630,6 +1661,36 @@ html[data-theme="dark"] .drawer.open {
 
 .filter-spacer { flex: 1; }
 
+/* ---- Consolidated Findings search + filter control bar ----
+   One panel housing search, the severity segmented control, the demoted
+   view-options menu and quick-hunts, instead of 3 separately-bordered
+   blocks stacked above the list. */
+.findings-control-bar { display: flex; flex-direction: column; gap: var(--sp-4); }
+.findings-control-divider { height: 1px; background: var(--border); }
+.findings-severity-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+}
+.findings-severity-segmented {
+    display: inline-flex;
+    gap: 0.3rem;
+    padding: 0.3rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    flex-wrap: wrap;
+}
+.findings-control-right { display: flex; align-items: center; gap: var(--sp-3); }
+.findings-result-count { font-size: 0.8rem; color: var(--text-tertiary); font-family: var(--font-mono); white-space: nowrap; }
+
+.view-toggle-item { position: relative; }
+.view-toggle-check { opacity: 0; color: var(--brand); transition: opacity 0.1s var(--ease); }
+.view-toggle-item.active .view-toggle-check { opacity: 1; }
+.view-toggle-item.active { color: var(--brand); }
+
 .finding-card {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1854,7 +1915,9 @@ html[data-theme="dark"] .drawer.open {
 }
 
 /* Live process progress bars (Collecting, Investigation, Host ZIP Upload) */
-.iai-progress-panel { padding: var(--sp-4); margin-bottom: var(--sp-4); }
+.mission-control-card { padding: var(--sp-6); margin-bottom: var(--sp-5); }
+.mission-control-banner { margin-top: var(--sp-4); }
+.mission-control-divider { height: 1px; background: var(--border); margin: var(--sp-5) 0; }
 .iai-progress-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: var(--sp-3); margin-bottom: 0.55rem; font-size: 0.86rem;
@@ -1913,8 +1976,8 @@ html[data-theme="dark"] .drawer.open {
 
 .launch-hub-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
-    gap: var(--sp-5);
+    grid-template-columns: minmax(0, 1.7fr) minmax(280px, 0.75fr);
+    gap: var(--sp-6);
     align-items: start;
 }
 
@@ -1922,49 +1985,95 @@ html[data-theme="dark"] .drawer.open {
     .launch-hub-layout { grid-template-columns: 1fr; }
 }
 
+/* Hero header: a real title moment instead of a page-head bar, with the
+   two secondary downloads demoted to quiet text links so they stop
+   competing with the primary flow below. */
+.launch-hero { margin-bottom: var(--sp-6); }
+.launch-hero h1 {
+    font-size: 2.1rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    gap: 0.75rem;
+}
+.launch-hero h1 .icon { width: 1.3rem; height: 1.3rem; }
+.launch-hero .page-sub { font-size: 0.95rem; margin-top: 0.6rem; max-width: 640px; }
+.launch-hero-actions { display: flex; gap: var(--sp-5); margin-top: var(--sp-4); }
+.launch-hero-actions a {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: color 0.15s var(--ease);
+}
+.launch-hero-actions a:hover { color: var(--brand); }
+.launch-hero-actions .icon { width: 1em; height: 1em; }
+
+.launch-primary-card { padding: var(--sp-6); }
+
+/* The sessions rail is secondary content -- visually quieter than the
+   primary card (no shadow, dimmer surface) so it reads as a sidebar, not
+   a second focal point competing with "Start New Investigation". */
+.launch-sessions-card {
+    background: var(--surface-2);
+    box-shadow: none;
+}
+
 .launch-card-head {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-3);
-    flex-wrap: wrap;
-    margin-bottom: var(--sp-4);
-    padding-bottom: var(--sp-3);
+    flex-direction: column;
+    gap: var(--sp-4);
+    margin-bottom: var(--sp-5);
+    padding-bottom: var(--sp-4);
     border-bottom: 1px solid var(--border);
 }
 
+.launch-card-eyebrow {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.launch-card-eyebrow .icon { width: 1.1em; height: 1.1em; color: var(--brand); }
+
 .launch-mode-tabs {
-    display: inline-flex;
-    gap: 0.25rem;
-    padding: 0.25rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.3rem;
+    padding: 0.3rem;
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
-    flex-wrap: wrap;
 }
 
 .launch-mode-tab {
     background: transparent;
     border: 1px solid transparent;
     color: var(--text-secondary);
-    padding: 0.42rem 0.85rem;
+    padding: 0.75rem 1rem;
     border-radius: var(--r-sm);
-    font-size: 0.82rem;
-    font-weight: 600;
+    font-size: 0.9rem;
+    font-weight: 700;
+    text-align: center;
     cursor: pointer;
-    transition: background 0.15s var(--ease), color 0.15s var(--ease), border-color 0.15s var(--ease);
+    transition: background 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
 }
 
 .launch-mode-tab:hover {
     color: var(--text-primary);
-    background: var(--surface-3);
 }
 
 .launch-mode-tab.active {
-    background: var(--brand-dim);
+    background: var(--surface);
     color: var(--brand);
-    border-color: var(--border-accent);
+    box-shadow: var(--shadow-sm);
 }
+
+.launch-tab-panel .form-group { margin-bottom: var(--sp-5); }
 
 .launch-two-col {
     display: grid;
@@ -2225,7 +2334,21 @@ html[data-theme="dark"] .drawer.open {
     color: var(--text-secondary);
     box-shadow: var(--shadow-lg);
     z-index: 1500;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }
+.keyboard-hint-bar kbd {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    padding: 0.1rem 0.4rem;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--text-primary);
+}
+.keyboard-hint-bar .kbd-label { color: var(--text-tertiary); margin-right: 0.15rem; }
 
 /* ---- generic modal (Add Manual Finding / Save as IOC / Export / Bulk Tag) ---- */
 
@@ -3109,21 +3232,26 @@ html[data-theme="dark"] .drawer.open {
     font-weight: 600;
     margin-right: 0.15rem;
 }
+/* Quiet text links, not bordered pills -- quick hunts are a convenience
+   shortcut, not a primary control, so they read as secondary to the
+   severity segmented control above. */
 .smart-quick-chip {
-    background: var(--surface-2);
+    background: none;
+    border: none;
     color: var(--text-secondary);
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    padding: 0.22rem 0.6rem;
-    font-size: 0.75rem;
+    padding: 0.15rem 0;
+    font-size: 0.78rem;
+    font-weight: 600;
     cursor: pointer;
-    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 2px;
+    transition: color 0.15s ease, text-decoration-color 0.15s ease;
 }
 .smart-quick-chip:hover,
 .smart-quick-chip.active {
-    border-color: var(--brand);
     color: var(--brand);
-    background: var(--brand-dim);
+    text-decoration-color: var(--brand);
 }
 .smart-search-help {
     margin-top: 0.55rem;

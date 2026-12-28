@@ -3,22 +3,20 @@
 {% block content %}
 <!-- SETUP HUB: Visible when IDLE -->
 <div id="setup-hub" style="display: block;">
-    <div class="page-head">
-        <div>
-            <h1>
-                <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
-                Launch Hub
-            </h1>
-            <div class="page-sub">Upload a remote Host Investigation ZIP, start a local acquisition, or resume a staged session.</div>
-        </div>
-        <div class="flex gap-2" style="flex-wrap:wrap; align-items:center;">
+    <div class="launch-hero">
+        <h1>
+            <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
+            Launch Hub
+        </h1>
+        <div class="page-sub">Upload a remote Host Investigation ZIP, start a local acquisition, or resume a staged session.</div>
+        <div class="launch-hero-actions">
             {% if not current_user or current_user.role != 'viewer' %}
-            <a href="/api/collector/download" class="btn btn-outline" id="btn-download-collector-top" title="Download standalone IAI_Collector.exe for remote host collection">
+            <a href="/api/collector/download" id="btn-download-collector-top" title="Download standalone IAI_Collector.exe for remote host collection">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg>
                 Download Collector (.exe)
             </a>
             {% endif %}
-            <a href="/api/sop/pdf" class="btn btn-ghost" title="Download Hebrew SOP &amp; User Guide PDF">
+            <a href="/api/sop/pdf" title="Download Hebrew SOP &amp; User Guide PDF">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
                 PDF Guide
             </a>
@@ -29,7 +27,7 @@
         <!-- LEFT PRIMARY CARD: Start New Investigation -->
         <div class="panel launch-primary-card">
             <div class="launch-card-head">
-                <div class="subsection-head accent-teal" style="margin-bottom: 0;">
+                <div class="launch-card-eyebrow">
                     <svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 11 14 9 22 21 10 13 10 13 2"/></svg>
                     Start New Investigation
                 </div>
@@ -219,24 +217,24 @@
 <!-- ACTIVE DASHBOARD: Visible when RUNNING, PAUSED or COMPLETED -->
 <div id="active-dashboard" style="display: none;">
     <div class="metrics-grid">
-        <div class="metric-card">
+        <div class="metric-card tone-teal">
             <div class="metric-label">Pipeline status</div>
             <div class="metric-value accent-teal" id="kpi-pipeline">IDLE</div>
             <div class="metric-sub" id="kpi-investigation">No active investigation</div>
         </div>
-        <div class="metric-card">
+        <div class="metric-card tone-yellow">
             <div class="metric-label">Execution mode</div>
             <div class="metric-value accent-yellow" id="kpi-mode">SUPERVISED</div>
             <div class="metric-sub">Human-in-the-loop active</div>
         </div>
-        <div class="metric-card metric-card-clickable" id="metric-card-pending"
+        <div class="metric-card tone-yellow metric-card-clickable" id="metric-card-pending"
              role="button" tabindex="0" aria-label="Pending HITL approvals -- go to the oldest agent awaiting approval"
              onclick="goToPendingHitl()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goToPendingHitl();}">
             <div class="metric-label">Pending HITL approvals</div>
             <div class="metric-value accent-yellow" id="kpi-pending">0</div>
             <div class="metric-sub">Paused sub-agents -- click to review</div>
         </div>
-        <div class="metric-card">
+        <div class="metric-card tone-green">
             <div class="metric-label">Total swarm nodes</div>
             <div class="metric-value" style="color: var(--state-green);" id="kpi-nodes">27</div>
             <div class="metric-sub">Registered swarm agents</div>
@@ -253,7 +251,7 @@
             <div class="flex gap-2" style="flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline btn-sm" id="btn-banner-copy-symbol-url" style="display:none;">Copy Microsoft Download URL</button>
                 {% if current_user and current_user.role == 'admin' %}
-                <a href="/management/symbols" class="btn btn-primary btn-sm">Upload Missing Symbol &rarr;</a>
+                <a href="/management/symbols" class="btn btn-primary btn-sm">Upload Missing Symbol</a>
                 {% else %}
                 <a href="/sop#ch10" class="btn btn-outline btn-sm">View Fix Guide (SOP)</a>
                 {% endif %}
@@ -262,8 +260,10 @@
         <div class="vol-symbol-banner-body" id="vol-missing-symbol-banner-body"></div>
     </div>
 
-    <!-- LIVE PROCESS PROGRESS BAR (Collecting / AI Swarm Investigation / Completed) -->
-    <div class="panel iai-progress-panel" id="pipeline-progress-panel">
+    <!-- MISSION CONTROL: progress + collection banner + steering controls merged into
+         one card with internal sections, instead of 3 separately-bordered panels
+         stacked on top of each other. -->
+    <div class="panel mission-control-card" id="pipeline-progress-panel">
         <div class="iai-progress-head">
             <div class="flex gap-2" style="align-items: center;">
                 <span class="iai-progress-badge" id="pipeline-progress-phase">Running</span>
@@ -275,16 +275,17 @@
             <div class="iai-progress-fill active" id="pipeline-progress-fill" style="width: 0%;"></div>
         </div>
         <div class="form-hint iai-progress-step" id="pipeline-progress-step">Initializing pipeline...</div>
-    </div>
 
-    <!-- COLLECTION-PHASE BANNER (shown while COLLECTING or COLLECTION_STOPPED) -->
-    <div class="panel callout callout-yellow" id="collection-status-banner" style="display:none;">
-        <strong id="collection-status-title">Collecting evidence...</strong>
-        <div id="collection-status-detail" class="form-hint" style="margin-top:0.3rem;"></div>
-    </div>
+        <!-- COLLECTION-PHASE BANNER (shown while COLLECTING or COLLECTION_STOPPED) -->
+        <div class="callout callout-yellow mission-control-banner" id="collection-status-banner" style="display:none;">
+            <strong id="collection-status-title">Collecting evidence...</strong>
+            <div id="collection-status-detail" class="form-hint" style="margin-top:0.3rem;"></div>
+        </div>
 
-    <!-- PIPELINE STEERING CONTROLS -->
-    <div class="panel flex-between" style="flex-wrap: wrap; gap: var(--sp-4);">
+        <div class="mission-control-divider"></div>
+
+        <!-- PIPELINE STEERING CONTROLS -->
+        <div class="flex-between" style="flex-wrap: wrap; gap: var(--sp-4);">
         {% if not current_user or current_user.role != 'viewer' %}
         <!-- Shown only while pipeline_status === COLLECTING -->
         <div class="btn-row" id="collecting-controls" style="display:none;">
@@ -393,6 +394,7 @@
             </div>
         </div>
         {% endif %}
+        </div>
     </div>
 
     <div class="log-copilot-grid" id="log-copilot-grid">

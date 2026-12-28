@@ -18,7 +18,7 @@
         <div class="page-sub">Every anomaly flagged across the swarm, aggregated in one triage list, most severe first.</div>
     </div>
     <div class="findings-head-actions">
-        <input type="text" id="analyst-name-input" class="form-input" style="width:160px; max-width: 100%;" value="{{ current_user.username if current_user else 'Analyst' }}" readonly title="Authenticated user (server-enforced on audit trail)">
+        <input type="hidden" id="analyst-name-input" value="{{ current_user.username if current_user else 'Analyst' }}" title="Authenticated user (server-enforced on audit trail)">
         <button class="btn btn-outline" onclick="generateFindingsSummary()">Generate Summary</button>
         <button class="btn btn-outline" onclick="openExportModal()">Export to Report</button>
         <!-- Secondary/rare actions (triage-mode toggle, re-run a scan) live behind
@@ -48,8 +48,8 @@
     </div>
 </div>
 
-<!-- SMART FINDINGS SEARCH BAR -->
-<div class="smart-search-wrap" id="findings-smart-search-wrap">
+<!-- CONSOLIDATED SEARCH + FILTER CONTROL BAR -->
+<div class="panel findings-control-bar" id="findings-smart-search-wrap">
     <div class="smart-search-box">
         <svg class="icon smart-search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input type="text" id="findings-smart-search" class="smart-search-input"
@@ -61,8 +61,59 @@
         <button type="button" class="btn btn-ghost btn-sm" id="btn-smart-search-help" onclick="toggleSmartSearchHelp()" title="Smart search syntax guide">?</button>
     </div>
 
+    <div class="findings-control-divider"></div>
+
+    <div class="findings-severity-row" id="findings-filter-bar">
+        <div class="findings-severity-segmented">
+            <button class="filter-chip active" data-severity="ALL" onclick="setFindingsSeverityFilter('ALL')">
+                All <span class="count" id="chip-count-ALL">0</span>
+            </button>
+            <button class="filter-chip tone-critical" data-severity="CRITICAL" onclick="setFindingsSeverityFilter('CRITICAL')">
+                Critical <span class="count" id="chip-count-CRITICAL">0</span>
+            </button>
+            <button class="filter-chip tone-high" data-severity="HIGH" onclick="setFindingsSeverityFilter('HIGH')">
+                High <span class="count" id="chip-count-HIGH">0</span>
+            </button>
+            <button class="filter-chip tone-medium" data-severity="MEDIUM" onclick="setFindingsSeverityFilter('MEDIUM')">
+                Medium <span class="count" id="chip-count-MEDIUM">0</span>
+            </button>
+            <button class="filter-chip tone-low" data-severity="LOW" onclick="setFindingsSeverityFilter('LOW')">
+                Low <span class="count" id="chip-count-LOW">0</span>
+            </button>
+        </div>
+        <div class="findings-control-right">
+            <span class="findings-result-count" id="findings-result-count"></span>
+            <!-- Rare view-state toggles (not core triage actions) live in one menu
+                 instead of 4 more always-visible chips next to the severity control. -->
+            <div class="btn-dropdown" id="findings-view-options-dropdown">
+                <button class="btn btn-outline btn-sm" id="btn-findings-view-options-trigger" onclick="toggleFindingsViewOptionsMenu(event)" aria-haspopup="true" aria-expanded="false">
+                    View options
+                    <svg class="icon chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="btn-dropdown-menu" id="findings-view-options-menu">
+                    <button class="btn-dropdown-item view-toggle-item" id="chip-approved-only" onclick="toggleFindingsApprovedOnly()">
+                        <svg class="icon view-toggle-check" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
+                        Approved only
+                    </button>
+                    <button class="btn-dropdown-item view-toggle-item" id="chip-dismissed" onclick="toggleFindingsShowDismissed()">
+                        <svg class="icon view-toggle-check" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
+                        Show dismissed
+                    </button>
+                    <button class="btn-dropdown-item view-toggle-item" id="chip-false-positive" onclick="toggleFindingsShowFalsePositives()">
+                        <svg class="icon view-toggle-check" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
+                        Show false positives
+                    </button>
+                    <button class="btn-dropdown-item view-toggle-item" id="chip-excluded" onclick="toggleFindingsShowExcluded()">
+                        <svg class="icon view-toggle-check" viewBox="0 0 24 24"><polyline points="4 12 9 18 20 6"/></svg>
+                        Show excluded
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="smart-search-quick-row">
-        <span class="smart-quick-label">Quick hunts:</span>
+        <span class="smart-quick-label">Quick hunts</span>
         <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('sev:critical,high')">Critical &amp; High</button>
         <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('has:file')">Suspicious Files</button>
         <button type="button" class="smart-quick-chip" onclick="applySmartQuickQuery('persistence')">Persistence</button>
@@ -89,39 +140,8 @@
     </div>
 </div>
 
-<div class="filter-bar" id="findings-filter-bar">
-    <button class="filter-chip active" data-severity="ALL" onclick="setFindingsSeverityFilter('ALL')">
-        All <span class="count" id="chip-count-ALL">0</span>
-    </button>
-    <button class="filter-chip tone-critical" data-severity="CRITICAL" onclick="setFindingsSeverityFilter('CRITICAL')">
-        Critical <span class="count" id="chip-count-CRITICAL">0</span>
-    </button>
-    <button class="filter-chip tone-high" data-severity="HIGH" onclick="setFindingsSeverityFilter('HIGH')">
-        High <span class="count" id="chip-count-HIGH">0</span>
-    </button>
-    <button class="filter-chip tone-medium" data-severity="MEDIUM" onclick="setFindingsSeverityFilter('MEDIUM')">
-        Medium <span class="count" id="chip-count-MEDIUM">0</span>
-    </button>
-    <button class="filter-chip tone-low" data-severity="LOW" onclick="setFindingsSeverityFilter('LOW')">
-        Low <span class="count" id="chip-count-LOW">0</span>
-    </button>
-    <div class="filter-spacer"></div>
-    <button class="filter-chip" id="chip-approved-only" onclick="toggleFindingsApprovedOnly()">
-        Approved only
-    </button>
-    <button class="filter-chip" id="chip-dismissed" onclick="toggleFindingsShowDismissed()">
-        Show dismissed
-    </button>
-    <button class="filter-chip" id="chip-false-positive" onclick="toggleFindingsShowFalsePositives()">
-        Show false positives
-    </button>
-    <button class="filter-chip" id="chip-excluded" onclick="toggleFindingsShowExcluded()">
-        Show excluded
-    </button>
-</div>
-
 <div class="saved-views-bar" id="saved-views-bar">
-    <span class="saved-views-label">Saved views:</span>
+    <span class="saved-views-label">Saved views</span>
     <div id="saved-views-list" class="saved-views-list"></div>
     {% if not current_user or current_user.role != 'viewer' %}
     <button class="btn btn-ghost btn-sm" onclick="saveCurrentView()">+ Save current filters</button>
@@ -387,6 +407,12 @@
 </div>
 
 <div class="keyboard-hint-bar" id="keyboard-hint-bar" style="display:none;">
-    <strong>Keyboard triage:</strong> j/k move &middot; x select &middot; a acknowledge &middot; d dismiss &middot; Enter open &middot; Esc close
+    <strong>Keyboard triage</strong>
+    <span><kbd>j</kbd>/<kbd>k</kbd> <span class="kbd-label">move</span></span>
+    <span><kbd>x</kbd> <span class="kbd-label">select</span></span>
+    <span><kbd>a</kbd> <span class="kbd-label">acknowledge</span></span>
+    <span><kbd>d</kbd> <span class="kbd-label">dismiss</span></span>
+    <span><kbd>Enter</kbd> <span class="kbd-label">open</span></span>
+    <span><kbd>Esc</kbd> <span class="kbd-label">close</span></span>
 </div>
 {% endblock %}

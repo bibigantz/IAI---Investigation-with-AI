@@ -295,6 +295,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (findingsActionsTrigger && findingsActionsMenu && !findingsActionsTrigger.contains(e.target) && !findingsActionsMenu.contains(e.target)) {
             closeFindingsActionsMenu();
         }
+
+        const viewOptionsTrigger = document.getElementById("btn-findings-view-options-trigger");
+        const viewOptionsMenu = document.getElementById("findings-view-options-menu");
+        if (viewOptionsTrigger && viewOptionsMenu && !viewOptionsTrigger.contains(e.target) && !viewOptionsMenu.contains(e.target)) {
+            closeFindingsViewOptionsMenu();
+        }
     });
     document.addEventListener("keydown", handleGlobalEscape);
 });
@@ -362,6 +368,7 @@ function handleGlobalEscape(e) {
     closeUserMenu();
     closeReportExportMenu();
     closeFindingsActionsMenu();
+    closeFindingsViewOptionsMenu();
 }
 
 // Generic focus management for every dialog surface in the app (modals,
@@ -478,6 +485,26 @@ function toggleFindingsActionsMenu(event) {
 function closeFindingsActionsMenu() {
     const trigger = document.getElementById("btn-findings-actions-trigger");
     const menu = document.getElementById("findings-actions-menu");
+    if (!menu || !menu.classList.contains("open")) return;
+    menu.classList.remove("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
+
+// Findings "View options" dropdown -- holds the 4 rare view-state toggles
+// (approved-only / show dismissed / show false positives / show excluded)
+// that used to be 4 more always-visible chips next to the severity filter.
+function toggleFindingsViewOptionsMenu(event) {
+    if (event) event.stopPropagation();
+    const trigger = document.getElementById("btn-findings-view-options-trigger");
+    const menu = document.getElementById("findings-view-options-menu");
+    if (!trigger || !menu) return;
+    const isOpen = menu.classList.toggle("open");
+    trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+}
+
+function closeFindingsViewOptionsMenu() {
+    const trigger = document.getElementById("btn-findings-view-options-trigger");
+    const menu = document.getElementById("findings-view-options-menu");
     if (!menu || !menu.classList.contains("open")) return;
     menu.classList.remove("open");
     if (trigger) trigger.setAttribute("aria-expanded", "false");
@@ -2994,6 +3021,16 @@ function renderFindingsList(force = false) {
     if (!container) return; // not on the findings page
 
     const findings = getFilteredFindings();
+
+    // Reconcile the filtered count against the current triage scope so the
+    // analyst can see how many of the total are hidden by active filters.
+    const resultCountEl = document.getElementById("findings-result-count");
+    if (resultCountEl) {
+        const scopeTotal = getChipScopeFindings().length;
+        resultCountEl.textContent = findings.length === scopeTotal
+            ? `${scopeTotal} finding${scopeTotal === 1 ? "" : "s"}`
+            : `${findings.length} of ${scopeTotal} findings`;
+    }
 
     // Prune stale selections that are no longer in the current visible filtered list
     const visibleIds = new Set(findings.map(f => f.finding_id));
