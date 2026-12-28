@@ -6300,12 +6300,29 @@ function toggleHelpTagFilter(tag) {
         helpActiveTagFilters.add(tag);
         if (chip) chip.classList.add("active");
     }
+    applyHelpTagFilters();
+}
 
+function clearHelpTagFilters() {
+    helpActiveTagFilters.clear();
+    document.querySelectorAll(".help-tag-chip.active").forEach(chip => chip.classList.remove("active"));
+    applyHelpTagFilters();
+}
+
+function applyHelpTagFilters() {
+    let anyVisible = false;
     document.querySelectorAll(".help-heading-link").forEach(link => {
         const linkTags = (link.dataset.tags || "").split(",").filter(Boolean);
         const visible = helpActiveTagFilters.size === 0 || linkTags.some(t => helpActiveTagFilters.has(t));
         link.classList.toggle("tag-hidden", !visible);
+        if (visible) anyVisible = true;
     });
+
+    const emptyMsg = document.getElementById("help-module-headings-empty");
+    if (emptyMsg) emptyMsg.style.display = (!anyVisible && helpActiveTagFilters.size > 0) ? "" : "none";
+
+    const clearBtn = document.getElementById("help-tag-clear-btn");
+    if (clearBtn) clearBtn.style.display = helpActiveTagFilters.size > 0 ? "" : "none";
 
     const searchInput = document.getElementById("help-search-input");
     if (searchInput && searchInput.value.trim()) onHelpSearchInput(searchInput.value);

@@ -2618,7 +2618,9 @@ html[data-theme="dark"] .drawer.open {
 .help-search-result-excerpt { font-size: 0.78rem; color: var(--text-tertiary); margin-top: 0.2rem; }
 .help-search-empty { padding: 1rem; color: var(--text-tertiary); font-size: 0.82rem; }
 
-.help-tag-bar { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: var(--sp-5); }
+.help-tag-bar-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: var(--sp-5); }
+.help-tag-bar-label { font-size: 0.78rem; font-weight: 600; color: var(--text-tertiary); flex-shrink: 0; }
+.help-tag-bar { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .help-tag-chip.active { border-color: var(--brand); color: var(--brand); background: var(--brand-dim); }
 
 .help-layout {
@@ -2649,6 +2651,7 @@ html[data-theme="dark"] .drawer.open {
 }
 .help-heading-link:hover { color: var(--text-primary); background: var(--surface-2); }
 .help-heading-link.tag-hidden { display: none; }
+.help-module-headings-empty { font-size: 0.74rem; color: var(--text-tertiary); padding: 0.35rem 0.4rem; margin: 0; }
 
 .help-content {
     background: var(--surface);

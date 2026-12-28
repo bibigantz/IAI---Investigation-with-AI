@@ -15,10 +15,14 @@
     <input type="text" id="help-search-input" class="help-search-input" placeholder="Search the Help Center..." oninput="onHelpSearchInput(this.value)" onfocus="onHelpSearchInput(this.value)">
     <div id="help-search-results" class="help-search-results"></div>
 </div>
-<div class="help-tag-bar" id="help-tag-bar">
-    {% for tag in all_tags %}
-    <button type="button" class="filter-chip help-tag-chip" data-tag="{{ tag }}">{{ tag }}</button>
-    {% endfor %}
+<div class="help-tag-bar-row">
+    <span class="help-tag-bar-label">Filter sidebar topics by tag:</span>
+    <div class="help-tag-bar" id="help-tag-bar">
+        {% for tag in all_tags %}
+        <button type="button" class="filter-chip help-tag-chip" data-tag="{{ tag }}">{{ tag }}</button>
+        {% endfor %}
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" id="help-tag-clear-btn" style="display:none;" onclick="clearHelpTagFilters()">Clear filters</button>
 </div>
 
 <div class="help-layout">
@@ -30,6 +34,7 @@
             {% for h in m.headings %}
             <a href="#{{ h.anchor }}" class="help-heading-link" data-tags="{{ h.tags|join(',') }}">{{ h.title }}</a>
             {% endfor %}
+            <p class="help-module-headings-empty" id="help-module-headings-empty" style="display:none;">No headings in this article match the selected tag(s).</p>
         </div>
         {% endif %}
         {% endfor %}
