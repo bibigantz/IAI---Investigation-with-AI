@@ -1017,6 +1017,19 @@ textarea.form-textarea { font-family: var(--font-mono); font-size: 0.82rem; resi
     box-shadow: var(--ring-brand);
 }
 
+/* Read-only fields (e.g. the server-enforced analyst name on audit trails)
+   must not look like an editable control sitting among action buttons. */
+.form-input[readonly], .form-textarea[readonly] {
+    background: var(--surface-2);
+    border-style: dashed;
+    color: var(--text-secondary);
+    cursor: default;
+}
+.form-input[readonly]:focus, .form-textarea[readonly]:focus {
+    border-color: var(--border-strong);
+    box-shadow: none;
+}
+
 .form-input[type="file"] {
     padding: 0.4rem;
     cursor: pointer;
