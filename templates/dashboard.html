@@ -219,24 +219,24 @@
 <!-- ACTIVE DASHBOARD: Visible when RUNNING, PAUSED or COMPLETED -->
 <div id="active-dashboard" style="display: none;">
     <div class="metrics-grid">
-        <div class="metric-card" style="--metric-tint: rgba(45,212,191,0.14);">
+        <div class="metric-card">
             <div class="metric-label">Pipeline status</div>
             <div class="metric-value accent-teal" id="kpi-pipeline">IDLE</div>
             <div class="metric-sub" id="kpi-investigation">No active investigation</div>
         </div>
-        <div class="metric-card" style="--metric-tint: rgba(242,169,59,0.14);">
+        <div class="metric-card">
             <div class="metric-label">Execution mode</div>
             <div class="metric-value accent-yellow" id="kpi-mode">SUPERVISED</div>
             <div class="metric-sub">Human-in-the-loop active</div>
         </div>
-        <div class="metric-card metric-card-clickable" style="--metric-tint: rgba(242,169,59,0.14);" id="metric-card-pending"
+        <div class="metric-card metric-card-clickable" id="metric-card-pending"
              role="button" tabindex="0" aria-label="Pending HITL approvals -- go to the oldest agent awaiting approval"
              onclick="goToPendingHitl()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();goToPendingHitl();}">
             <div class="metric-label">Pending HITL approvals</div>
             <div class="metric-value accent-yellow" id="kpi-pending">0</div>
             <div class="metric-sub">Paused sub-agents -- click to review</div>
         </div>
-        <div class="metric-card" style="--metric-tint: rgba(52,211,153,0.14);">
+        <div class="metric-card">
             <div class="metric-label">Total swarm nodes</div>
             <div class="metric-value" style="color: var(--state-green);" id="kpi-nodes">27</div>
             <div class="metric-sub">Registered swarm agents</div>
