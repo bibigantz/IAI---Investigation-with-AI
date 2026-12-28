@@ -5671,12 +5671,19 @@ async function testLlmConfig() {
 // ---- Retention ----
 
 async function fetchRetentionSummary() {
+    const cards = document.getElementById("retention-summary-cards");
+    const body = document.getElementById("retention-by-investigation-body");
+    if (cards) cards.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div>';
+    if (body) body.innerHTML = '<tr><td colspan="3"><div class="skeleton-row"></div></td></tr>';
     try {
         const res = await fetch("/api/management/retention/storage-summary");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         renderRetentionSummary(data);
     } catch (e) {
         console.error("Fetch retention summary error:", e);
+        if (cards) cards.innerHTML = '<p class="form-hint" style="color: var(--danger);">Failed to load the storage summary. Try refreshing the page.</p>';
+        if (body) body.innerHTML = '<tr><td colspan="3" class="panel-meta">Failed to load.</td></tr>';
     }
 }
 
@@ -5708,12 +5715,16 @@ function renderRetentionSummary(data) {
 }
 
 async function fetchRetentionPolicies() {
+    const container = document.getElementById("retention-policy-forms");
+    if (container) container.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
     try {
         const res = await fetch("/api/management/retention/policies");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         renderRetentionPolicyForms(data.policies || []);
     } catch (e) {
         console.error("Fetch retention policies error:", e);
+        if (container) container.innerHTML = '<p class="form-hint" style="color: var(--danger);">Failed to load retention policies. Try refreshing the page.</p>';
     }
 }
 

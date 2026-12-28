@@ -13,30 +13,26 @@
 
 <div class="mgmt-layout">
     <div class="panel mgmt-nav-panel" style="padding: var(--sp-3);">
-        <div class="mgmt-nav-group-label">Server &amp; Operations</div>
+        <div class="mgmt-nav-group-label">Server &amp; Access Control</div>
         <a href="/management/overview" class="mgmt-nav-item {% if active_tab == 'overview' %}selected{% endif %}">Server Status &amp; Controls</a>
         <a href="/management/logs" class="mgmt-nav-item {% if active_tab == 'logs' %}selected{% endif %}">Live Logs Viewer</a>
-
-        <div class="mgmt-nav-group-label">Auditability &amp; Access Control</div>
         <a href="/management/access" class="mgmt-nav-item {% if active_tab == 'access' %}selected{% endif %}">
             User Access &amp; Approvals
             <span class="role-badge" id="mgmt-pending-users-badge" style="display:none; margin-left:0.4rem;">0</span>
         </a>
 
-        <div class="mgmt-nav-group-label">Rule &amp; Detection Management</div>
+        <div class="mgmt-nav-group-label">Detection &amp; Threat Intel</div>
         <a href="/management/exclusions" class="mgmt-nav-item {% if active_tab == 'exclusions' %}selected{% endif %}">Findings Exclusion Rules</a>
         <a href="/management/yara-sigma" class="mgmt-nav-item {% if active_tab == 'yara-sigma' %}selected{% endif %}">YARA &amp; Sigma Rules</a>
         <a href="/management/iocs" class="mgmt-nav-item {% if active_tab == 'iocs' %}selected{% endif %}">IOC Threat-Intel Feeds</a>
         <a href="/management/baselines" class="mgmt-nav-item {% if active_tab == 'baselines' %}selected{% endif %}">Baseline / Golden-Image Whitelisting</a>
+
+        <div class="mgmt-nav-group-label">Platform &amp; Retention</div>
         <a href="/management/symbols" class="mgmt-nav-item {% if active_tab == 'symbols' %}selected{% endif %}">
             Volatility 3 Symbols
             <span class="role-badge" id="mgmt-missing-symbols-badge" style="display:none; margin-left:0.4rem; background: var(--state-yellow-dim); color: var(--state-yellow); border-color: var(--state-yellow);">0</span>
         </a>
-
-        <div class="mgmt-nav-group-label">AI &amp; Agent Orchestration</div>
         <a href="/management/llm" class="mgmt-nav-item {% if active_tab == 'llm' %}selected{% endif %}">LLM Provider Configuration</a>
-
-        <div class="mgmt-nav-group-label">Data Lifecycle &amp; Retention</div>
         <a href="/management/retention" class="mgmt-nav-item {% if active_tab == 'retention' %}selected{% endif %}">Evidence Storage &amp; Retention</a>
     </div>
 
