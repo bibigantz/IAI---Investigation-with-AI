@@ -11,7 +11,7 @@
     </div>
 </div>
 
-<div class="agent-layout">
+<div class="mgmt-layout">
     <div class="panel mgmt-nav-panel" style="padding: var(--sp-3);">
         <div class="mgmt-nav-group-label">Server &amp; Operations</div>
         <a href="/management/overview" class="mgmt-nav-item {% if active_tab == 'overview' %}selected{% endif %}">Server Status &amp; Controls</a>
@@ -63,7 +63,7 @@
                 <div class="panel" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Pipeline Recovery</div>
                     <p class="form-hint" style="margin-bottom:0.75rem;">Force-reset a stuck or interrupted investigation pipeline back to IDLE.</p>
-                    <button class="btn btn-outline btn-sm" onclick="forceResetPipeline()">Force Reset Pipeline</button>
+                    <button class="btn btn-danger btn-sm" onclick="forceResetPipeline()">Force Reset Pipeline</button>
                 </div>
                 <div class="panel" style="margin:0; padding: var(--sp-3);">
                     <div style="font-weight:600; margin-bottom:0.35rem;">Database Backup</div>
@@ -148,7 +148,7 @@
                     <button class="btn btn-outline btn-sm" id="btn-logs-autorefresh" onclick="toggleMgmtLogsAutoRefresh()">Auto-refresh: ON</button>
                     <button class="btn btn-outline btn-sm" onclick="loadMgmtLogs()">Refresh</button>
                     <a href="/api/management/logs/download" class="btn btn-outline btn-sm">Download .log</a>
-                    <button class="btn btn-danger btn-sm" onclick="clearMgmtLogs()">Clear</button>
+                    <button class="btn btn-danger btn-sm danger-zone-start" onclick="clearMgmtLogs()">Clear</button>
                 </div>
             </div>
             <div class="flex gap-2" style="margin-bottom: var(--sp-3); flex-wrap:wrap;">
@@ -239,7 +239,7 @@
                     <button class="btn btn-outline" onclick="loadBundledIocPack()">Load Bundled abuse.ch / Threat-Intel Pack</button>
                     <button type="button" class="btn btn-outline btn-sm" onclick="exportIocs('stix')">Export STIX 2.1</button>
                     <button type="button" class="btn btn-outline btn-sm" onclick="exportIocs('csv')">Export CSV</button>
-                    <button class="btn btn-danger btn-sm" onclick="clearAllMgmtIocs()">Clear All</button>
+                    <button class="btn btn-danger btn-sm danger-zone-start" onclick="clearAllMgmtIocs()">Clear All</button>
                 </div>
             </div>
             <p class="panel-meta">Add individual IOCs manually or upload threat-intel feeds (<code>.csv</code>, <code>.txt</code>, <code>.json</code>, or STIX 2.1 bundles) to keep your air-gapped server up to date.</p>

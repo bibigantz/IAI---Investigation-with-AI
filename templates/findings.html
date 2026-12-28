@@ -137,9 +137,9 @@
         <button class="btn btn-outline btn-sm" onclick="openBulkTagModal()">Tag</button>
         <button class="btn btn-outline btn-sm" onclick="clusterSelectedFindings()">Merge as duplicate</button>
         <button class="btn btn-warning btn-sm" onclick="bulkDismissSelected('acknowledged')">Acknowledge</button>
-        <button class="btn btn-danger btn-sm" onclick="bulkDismissSelected('dismissed')">Dismiss</button>
+        <button class="btn btn-danger btn-sm danger-zone-start" onclick="bulkDismissSelected('dismissed')">Dismiss</button>
         <button class="btn btn-danger btn-sm" onclick="bulkDeletePermanently()" title="Permanently delete -- cannot be undone">Delete Permanently</button>
-        <button class="btn btn-ghost btn-sm" onclick="clearFindingsSelection()">Clear</button>
+        <button class="btn btn-ghost btn-sm danger-zone-start" onclick="clearFindingsSelection()">Clear</button>
     </div>
 </div>
 {% endif %}
@@ -255,7 +255,7 @@
         <button class="btn btn-success" id="btn-fd-restore" style="display:none;" onclick="restoreFromDrawer()">Restore to New</button>
         <button class="btn btn-warning" onclick="dismissFromDrawer('acknowledged')">Acknowledge</button>
         <button class="btn btn-outline" onclick="dismissFromDrawer('false_positive')">Mark false positive</button>
-        <button class="btn btn-danger" onclick="dismissFromDrawer('dismissed')">Dismiss</button>
+        <button class="btn btn-danger danger-zone-start" onclick="dismissFromDrawer('dismissed')">Dismiss</button>
         <button class="btn btn-danger" onclick="deletePermanentlyFromDrawer()" title="Permanently delete -- cannot be undone">Delete Permanently</button>
     </div>
     {% endif %}

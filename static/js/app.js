@@ -501,31 +501,16 @@ function setTheme(theme) {
 // A single switch, not two separate icon buttons -- any click on it flips
 // the theme, so there's no "wrong half" of the control to miss.
 function toggleTheme() {
-    const current = document.documentElement.getAttribute("data-theme") || "dark";
+    const current = document.documentElement.getAttribute("data-theme") || "light";
     setTheme(current === "dark" ? "light" : "dark");
-    triggerThemeSwitchBurst();
-}
-
-// Brief radial "burst" on the switch thumb when toggled (pure CSS animation,
-// restarted via a reflow so rapid re-clicks always replay it). Respects
-// prefers-reduced-motion automatically via the global reduced-motion rule
-// in style.css, which collapses all animation durations to ~0.
-function triggerThemeSwitchBurst() {
-    const thumb = document.querySelector("#theme-switch-btn .cinematic-switch-thumb");
-    if (!thumb) return;
-    thumb.classList.remove("bursting");
-    void thumb.offsetWidth; // force reflow so the animation restarts
-    thumb.classList.add("bursting");
-    thumb.addEventListener("animationend", () => thumb.classList.remove("bursting"), { once: true });
 }
 
 function syncThemeToggleUI(theme) {
-    // Mirrors the "Dark Mode" semantics of the switch: ON (thumb right,
-    // moon showing) when dark mode is active, OFF (thumb left, sun showing)
-    // when light mode is active.
+    // "Dark Mode" row semantics: ON when dark mode is active, OFF
+    // (light, the default) when it isn't.
     const btn = document.getElementById("theme-switch-btn");
     if (btn) {
-        const isDark = theme !== "light";
+        const isDark = theme === "dark";
         btn.setAttribute("aria-checked", isDark ? "true" : "false");
         btn.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
         btn.classList.toggle("is-on", isDark);
@@ -533,7 +518,7 @@ function syncThemeToggleUI(theme) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    syncThemeToggleUI(document.documentElement.getAttribute("data-theme") || "dark");
+    syncThemeToggleUI(document.documentElement.getAttribute("data-theme") || "light");
 });
 
 // ==========================================

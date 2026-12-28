@@ -1,7 +1,18 @@
 /* ==========================================================================
    IAI — Investigate with AI
-   Design system: dark security-console theme, restrained accent usage,
-   flat surfaces with real elevation, glass reserved for true overlays.
+   Design system v2: light-mode-first, restrained single accent, hairline
+   borders over heavy shadows, flat surfaces (no gradients/glassmorphism on
+   chrome). Dark mode is an explicit opt-in override, not the default.
+
+   Token migration note: the existing --brand, --state-*, --danger, --sp-*
+   and --r-* names below remain canonical (hundreds of existing rules
+   reference them) so nothing already using them needed to change. The
+   --accent, --success, --warning, --info, --text-muted, --space-* and
+   --radius-* names are NEW semantic aliases introduced for Phase 3
+   component work going forward -- they point at the exact same values as
+   their older counterparts, so both names are always in sync. Once every
+   page has been migrated to the new names, the aliases section can be
+   collapsed away.
    ========================================================================== */
 
 /* No @import of Google Fonts here on purpose -- this platform is designed to
@@ -11,7 +22,136 @@
    UI font (Segoe UI on Windows) and system monospace font instead. */
 
 :root {
-    /* ---- surfaces ---- */
+    /* ---- surfaces (light, the default) ---- */
+    --bg: #f7f8fa;
+    --bg-soft: #eef0f3;
+    --surface: #ffffff;
+    --surface-2: #f1f3f6;
+    --surface-3: #e7eaef;
+    --overlay-bg: rgba(255, 255, 255, 0.94);
+
+    --border: rgba(15, 23, 32, 0.08);
+    --border-strong: rgba(15, 23, 32, 0.16);
+    --border-accent: rgba(13, 148, 136, 0.4);
+
+    /* ---- accents ---- */
+    --brand: #0d9488;
+    --brand-dim: rgba(13, 148, 136, 0.12);
+    --brand-strong: #0f766e;
+    --accent: var(--brand);
+    --accent-hover: var(--brand-strong);
+    --accent-bg: var(--brand-dim);
+
+    --state-gray: #6b7280;
+    --state-green: #16a34a;
+    --state-green-dim: rgba(22, 163, 74, 0.12);
+    --state-yellow: #b45309;
+    --state-yellow-dim: rgba(217, 119, 6, 0.14);
+    --state-blue: #0284c7;
+    --state-blue-dim: rgba(2, 132, 199, 0.12);
+
+    --danger: #dc2626;
+    --danger-dim: rgba(220, 38, 38, 0.1);
+    --indigo: #6366f1;
+    --indigo-dim: rgba(99, 102, 241, 0.1);
+
+    /* Semantic status aliases (Phase 2 vocabulary) -- same values as the
+       --state-* / --danger tokens above, new names for new component CSS. */
+    --success: var(--state-green);
+    --success-bg: var(--state-green-dim);
+    --warning: var(--state-yellow);
+    --warning-bg: var(--state-yellow-dim);
+    --info: var(--state-blue);
+    --info-bg: var(--state-blue-dim);
+    --danger-bg: var(--danger-dim);
+
+    /* ---- text ---- */
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-tertiary: #5a6573;
+    --text-muted: var(--text-tertiary);
+
+    /* ---- console text (.terminal-box, .code-viewer, log panels) ----
+       Overridden under html[data-theme="dark"] below so these stay legible
+       (dark background + light text) there, instead of a light console box
+       on an otherwise dark page. */
+    --console-bg: #eef0f3;
+    --console-text-primary: #111827;
+    --console-text-secondary: #4b5563;
+    --console-text-tertiary: #5a6573;
+    --console-brand: #0d9488;
+    --console-danger: #dc2626;
+    --console-yellow: #92400e;
+    --console-yellow-dim: rgba(180, 83, 9, 0.12);
+
+    /* Topology canvas grid/controls -- same console surface, theme-swapped. */
+    --topo-grid-line: rgba(15, 23, 32, 0.05);
+    --topo-controls-bg: rgba(255, 255, 255, 0.85);
+    --topo-controls-bg-hover: rgba(255, 255, 255, 0.97);
+    --topo-controls-border: rgba(15, 23, 32, 0.18);
+
+    /* ---- type ---- */
+    --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-mono: 'Fira Code', 'SFMono-Regular', Consolas, monospace;
+    --text-xs: 0.75rem;
+    --text-sm: 0.8125rem;
+    --text-base: 0.875rem;
+    --text-md: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.375rem;
+    --text-2xl: 1.75rem;
+    --font-regular: 400;
+    --font-medium: 500;
+    --font-semibold: 600;
+    --font-bold: 700;
+
+    /* ---- spacing scale (4px grid) ---- */
+    --sp-1: 0.25rem;
+    --sp-2: 0.5rem;
+    --sp-3: 0.75rem;
+    --sp-4: 1rem;
+    --sp-5: 1.5rem;
+    --sp-6: 2rem;
+    --sp-7: 3rem;
+    --space-1: var(--sp-1);
+    --space-2: var(--sp-2);
+    --space-3: var(--sp-3);
+    --space-4: var(--sp-4);
+    --space-5: var(--sp-5);
+    --space-6: var(--sp-6);
+    --space-7: var(--sp-7);
+    --space-8: 4rem;
+
+    /* ---- radius ---- */
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 16px;
+    --r-full: 999px;
+    --radius-sm: var(--r-sm);
+    --radius-md: var(--r-md);
+    --radius-lg: var(--r-lg);
+    --radius-full: var(--r-full);
+
+    /* ---- elevation: hairline border is the default separator; shadow is
+       reserved for things that actually float above content (modals,
+       dropdowns, resizable drawers), kept subtle rather than heavy. ---- */
+    --shadow-sm: 0 1px 2px rgba(15, 23, 32, 0.07);
+    --shadow-md: 0 8px 24px -8px rgba(15, 23, 32, 0.12), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+    --shadow-lg: 0 24px 48px -16px rgba(15, 23, 32, 0.16), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
+    --ring-brand: 0 0 0 3px rgba(13, 148, 136, 0.18);
+
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --duration-fast: 120ms;
+    --duration-base: 180ms;
+
+    color-scheme: light;
+}
+
+/* Dark theme -- explicit opt-in via the Theme switch in the navbar user
+   dropdown (see toggleTheme()/setTheme() in app.js), which sets
+   data-theme="dark" on <html> and persists the choice in localStorage.
+   Same variable names, opposite surface direction. */
+html[data-theme="dark"] {
     --bg: #0a0c11;
     --bg-soft: #0e1117;
     --surface: #12151c;
@@ -23,7 +163,6 @@
     --border-strong: rgba(255, 255, 255, 0.14);
     --border-accent: rgba(45, 212, 191, 0.35);
 
-    /* ---- accents ---- */
     --brand: #2dd4bf;
     --brand-dim: rgba(45, 212, 191, 0.14);
     --brand-strong: #5eead4;
@@ -41,15 +180,10 @@
     --indigo: #8f97f5;
     --indigo-dim: rgba(143, 151, 245, 0.13);
 
-    /* ---- text ---- */
     --text-primary: #eef1f6;
     --text-secondary: #a3aebd;
     --text-tertiary: #828e9e;
 
-    /* ---- console text (.terminal-box, .code-viewer, log panels) ----
-       Overridden under html[data-theme="light"] below so these stay legible
-       (light background + dark text) instead of staying dark in both
-       themes. */
     --console-bg: #0d1117;
     --console-text-primary: #eef1f6;
     --console-text-secondary: #a3aebd;
@@ -59,102 +193,37 @@
     --console-yellow: #f2a93b;
     --console-yellow-dim: rgba(242, 169, 59, 0.16);
 
-    /* Topology canvas grid/controls -- same console surface, theme-swapped. */
     --topo-grid-line: rgba(255, 255, 255, 0.025);
     --topo-controls-bg: rgba(13, 17, 23, 0.85);
     --topo-controls-bg-hover: rgba(13, 17, 23, 0.95);
     --topo-controls-border: rgba(255, 255, 255, 0.2);
 
-    /* ---- type ---- */
-    --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
-    --font-mono: 'Fira Code', 'SFMono-Regular', Consolas, monospace;
-
-    /* ---- spacing scale ---- */
-    --sp-1: 0.25rem;
-    --sp-2: 0.5rem;
-    --sp-3: 0.75rem;
-    --sp-4: 1rem;
-    --sp-5: 1.5rem;
-    --sp-6: 2rem;
-    --sp-7: 3rem;
-
-    /* ---- radius ---- */
-    --r-sm: 6px;
-    --r-md: 10px;
-    --r-lg: 16px;
-    --r-full: 999px;
-
-    /* ---- elevation ---- */
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
     --shadow-lg: 0 24px 48px -16px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
     --ring-brand: 0 0 0 3px rgba(45, 212, 191, 0.22);
 
-    --ease: cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Light theme -- same variable names, opposite surface direction. Toggled
-   via the "Theme" control in the navbar user dropdown (see setTheme() in
-   app.js), which sets data-theme on <html> and persists the choice in
-   localStorage. Terminal-style elements (.code-viewer, .help-content pre,
-   log panels) get their own light-mode background + text overrides further
-   below, so they stay legible instead of remaining a dark box on an
-   otherwise light page. */
-html[data-theme="light"] {
-    --bg: #f6f7f9;
-    --bg-soft: #eef0f3;
-    --surface: #ffffff;
-    --surface-2: #f1f3f6;
-    --surface-3: #e7eaef;
-    --overlay-bg: rgba(255, 255, 255, 0.94);
-
-    --border: rgba(15, 23, 32, 0.08);
-    --border-strong: rgba(15, 23, 32, 0.16);
-    --border-accent: rgba(13, 148, 136, 0.4);
-
-    --brand: #0d9488;
-    --brand-dim: rgba(13, 148, 136, 0.12);
-    --brand-strong: #0f766e;
-
-    --state-gray: #6b7280;
-    --state-green: #16a34a;
-    --state-green-dim: rgba(22, 163, 74, 0.12);
-    --state-yellow: #b45309;
-    --state-yellow-dim: rgba(217, 119, 6, 0.14);
-    --state-blue: #0284c7;
-    --state-blue-dim: rgba(2, 132, 199, 0.12);
-
-    --danger: #dc2626;
-    --danger-dim: rgba(220, 38, 38, 0.1);
-    --indigo: #6366f1;
-    --indigo-dim: rgba(99, 102, 241, 0.1);
-
-    --text-primary: #111827;
-    --text-secondary: #4b5563;
-    --text-tertiary: #5a6573;
-
-    --shadow-sm: 0 1px 2px rgba(15, 23, 32, 0.07);
-    --shadow-md: 0 8px 24px -8px rgba(15, 23, 32, 0.12), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
-    --shadow-lg: 0 24px 48px -16px rgba(15, 23, 32, 0.16), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
-    --ring-brand: 0 0 0 3px rgba(13, 148, 136, 0.18);
-
-    color-scheme: light;
+    color-scheme: dark;
 }
 
 /* A handful of components pair a fully-opaque bright fill with a hardcoded
-   near-black text color -- correct against dark mode's light/pastel accent
-   shades, but wrong against light mode's deliberately darker versions of
-   those same tokens (chosen so --brand/--state-green/etc. are also legible
-   as plain text on a light page, a different job than "bright fill behind
-   dark text"). Everywhere else already uses a low-opacity *-dim background
-   with the plain accent color as text, which is theme-safe by construction
-   and needs no override. */
-html[data-theme="light"] .nav-link strong,
-html[data-theme="light"] .btn-primary,
-html[data-theme="light"] .btn-success,
-html[data-theme="light"] .btn-warning {
+   text color -- light mode's deliberately darker accent shades (chosen so
+   --brand/--state-green/etc. are also legible as plain text on a light
+   page, a different job than "bright fill behind dark text") need white
+   text by default; dark mode's brighter pastel accent shades need the
+   near-black text back instead. Everywhere else already uses a low-opacity
+   *-dim background with the plain accent color as text, which is
+   theme-safe by construction and needs no override. */
+.nav-link strong,
+.btn-primary,
+.btn-success,
+.btn-warning {
     color: #ffffff;
 }
+html[data-theme="dark"] .nav-link strong { color: #1a0a0d; }
+html[data-theme="dark"] .btn-primary { color: #06231f; }
+html[data-theme="dark"] .btn-success { color: #052e21; }
+html[data-theme="dark"] .btn-warning { color: #2b1a02; }
 
 * {
     box-sizing: border-box;
@@ -177,15 +246,15 @@ html[data-theme="light"] .btn-warning {
 }
 
 html {
+    color-scheme: light;
+}
+html[data-theme="dark"] {
     color-scheme: dark;
 }
 
 body {
     margin: 0;
-    background:
-        radial-gradient(1200px 600px at 20% -10%, rgba(45, 212, 191, 0.05), transparent 60%),
-        radial-gradient(900px 500px at 100% 0%, rgba(143, 151, 245, 0.035), transparent 55%),
-        var(--bg);
+    background: var(--bg);
     color: var(--text-primary);
     font-family: var(--font-sans);
     font-size: 15px;
@@ -198,53 +267,42 @@ body {
 }
 
 ::selection {
-    background: rgba(45, 212, 191, 0.32);
-    color: #ffffff;
-}
-
-html[data-theme="light"] ::selection,
-html[data-theme="light"] input::selection,
-html[data-theme="light"] textarea::selection {
     background: #0f766e;
     color: #ffffff;
     text-shadow: none;
 }
 
-html[data-theme="light"] .terminal-stream ::selection,
-html[data-theme="light"] .code-viewer ::selection,
-html[data-theme="light"] .help-content pre ::selection,
-html[data-theme="light"] #mgmt-logs-viewer ::selection {
+.terminal-stream ::selection,
+.code-viewer ::selection,
+.help-content pre ::selection,
+#mgmt-logs-viewer ::selection {
     background: #2dd4bf;
     color: #042f2e;
     text-shadow: none;
 }
 
-/* Console-style panels (live log stream, raw/AI JSON viewers, Management
-   logs, Help code blocks) get a light background + dark text in light mode
-   instead of remaining a hardcoded dark box on an otherwise light page. */
-html[data-theme="light"] {
-    --console-bg: #eef0f3;
-    --console-text-primary: #111827;
-    --console-text-secondary: #4b5563;
-    --console-text-tertiary: #5a6573;
-    --console-brand: #0d9488;
-    --console-danger: #dc2626;
-    --console-yellow: #92400e;
-    --console-yellow-dim: rgba(180, 83, 9, 0.12);
-
-    --topo-grid-line: rgba(15, 23, 32, 0.05);
-    --topo-controls-bg: rgba(255, 255, 255, 0.85);
-    --topo-controls-bg-hover: rgba(255, 255, 255, 0.97);
-    --topo-controls-border: rgba(15, 23, 32, 0.18);
+html[data-theme="dark"] ::selection,
+html[data-theme="dark"] .terminal-stream ::selection,
+html[data-theme="dark"] .code-viewer ::selection,
+html[data-theme="dark"] .help-content pre ::selection,
+html[data-theme="dark"] #mgmt-logs-viewer ::selection {
+    background: rgba(45, 212, 191, 0.32);
+    color: #ffffff;
+    text-shadow: none;
 }
-html[data-theme="light"] .terminal-box,
-html[data-theme="light"] .code-viewer,
-html[data-theme="light"] .help-content pre {
+
+/* Console-style panels (live log stream, raw/AI JSON viewers, Management
+   logs, Help code blocks) -- background/text always come from the
+   --console-* tokens above, which are already theme-aware, so no
+   theme-scoped selector is needed here at all. */
+.terminal-box,
+.code-viewer,
+.help-content pre {
     background: var(--console-bg);
     border-color: var(--border-strong);
 }
-html[data-theme="light"] .code-viewer,
-html[data-theme="light"] .help-content pre code {
+.code-viewer,
+.help-content pre code {
     color: var(--console-text-secondary);
 }
 
@@ -351,9 +409,10 @@ p { margin: 0; }
 .brand-logo {
     width: 34px;
     height: 34px;
-    /* Deliberately hardcoded, not var(--brand) -- a logo mark should look
-       identical in both themes, not shift with the page chrome around it. */
-    background: linear-gradient(155deg, #2dd4bf, #1a9c8c);
+    /* Flat solid fill, no gradient/glow -- a crisp mark, not a decorative
+       one. Deliberately hardcoded (not var(--brand)) so the mark's own
+       color stays constant and doesn't shift with the page theme. */
+    background: #0d9488;
     border-radius: 9px;
     display: flex;
     align-items: center;
@@ -361,13 +420,9 @@ p { margin: 0; }
     font-weight: 800;
     font-size: 0.72rem;
     letter-spacing: 0.02em;
-    color: #06231f;
+    color: #ffffff;
     font-family: var(--font-mono);
     flex-shrink: 0;
-    /* Tight, mostly-downward glow (small blur, tucked in with a negative
-       spread) so it reads as depth on the mark itself instead of bleeding
-       sideways into the brand text next to it. */
-    box-shadow: 0 3px 8px -3px rgba(45, 212, 191, 0.45);
 }
 
 .brand-copy { display: flex; flex-direction: column; line-height: 1.15; }
@@ -730,7 +785,7 @@ p { margin: 0; }
    ========================================================================== */
 
 .terminal-box {
-    background: #070911;
+    background: var(--console-bg);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
     padding: var(--sp-3) var(--sp-4);
@@ -839,6 +894,11 @@ p { margin: 0; }
     color: var(--danger);
 }
 .btn-danger:hover { background: var(--danger-dim); border-color: var(--danger); }
+
+/* Extra gap before the first destructive control in a toolbar/footer so it
+   reads as a separate, deliberate zone instead of sitting flush against
+   safe export/edit actions. Degrades gracefully if the row wraps. */
+.danger-zone-start { margin-inline-start: var(--sp-5); }
 
 .btn-outline {
     background: transparent;
@@ -1225,11 +1285,11 @@ textarea.form-textarea { font-family: var(--font-mono); font-size: 0.82rem; resi
     transform: translateX(0);
     visibility: visible;
     pointer-events: auto;
-    box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
+    box-shadow: -16px 0 40px rgba(15, 23, 42, 0.16);
     transition: transform 0.25s var(--ease), visibility 0s linear 0s, box-shadow 0.25s var(--ease);
 }
-html[data-theme="light"] .drawer.open {
-    box-shadow: -16px 0 40px rgba(15, 23, 42, 0.16);
+html[data-theme="dark"] .drawer.open {
+    box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
 }
 
 /* Drag handle on the finding drawer's left edge -- grab and drag to resize
@@ -1312,7 +1372,7 @@ html[data-theme="light"] .drawer.open {
    ========================================================================== */
 
 .code-viewer {
-    background: #070911;
+    background: var(--console-bg);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     padding: var(--sp-3) var(--sp-4);
@@ -1321,7 +1381,7 @@ html[data-theme="light"] .drawer.open {
     line-height: 1.55;
     height: clamp(200px, 38vh, 320px);
     overflow: auto;
-    color: #9fb0c3;
+    color: var(--console-text-secondary);
     white-space: pre-wrap;
     word-break: break-word;
 }
@@ -1423,6 +1483,16 @@ html[data-theme="light"] .drawer.open {
 .agent-layout {
     display: grid;
     grid-template-columns: 300px 6px 1fr;
+    gap: var(--sp-4);
+    align-items: start;
+}
+
+/* Management's nav-rail + content split -- same visual idea as .agent-layout
+   but with no resize handle, so it gets its own 2-column grid rather than
+   sharing .agent-layout's 3-column (sidebar / handle / content) track list. */
+.mgmt-layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
     gap: var(--sp-4);
     align-items: start;
 }
@@ -1776,6 +1846,7 @@ html[data-theme="light"] .drawer.open {
 
 @media (max-width: 1080px) {
     .agent-layout { grid-template-columns: 240px 6px 1fr; }
+    .mgmt-layout { grid-template-columns: 240px 1fr; }
 }
 
 /* Live process progress bars (Collecting, Investigation, Host ZIP Upload) */
@@ -2029,6 +2100,7 @@ html[data-theme="light"] .drawer.open {
 
 @media (max-width: 860px) {
     .agent-layout { grid-template-columns: 1fr; }
+    .mgmt-layout { grid-template-columns: 1fr; }
     .agent-resize-handle { display: none; }
     .agent-list { max-height: 320px; }
     .split-view { grid-template-columns: 1fr; }
@@ -2292,24 +2364,36 @@ html[data-theme="light"] .drawer.open {
     margin-top: var(--sp-4);
 }
 
-/* ---- IOC library table ---- */
+/* ---- Shared data-table component (IOC library, Management, SOP) ----
+   .ioc-table and .mgmt-table are two historical names for the same table
+   component; kept both as selectors on one shared rule set instead of
+   renaming markup across templates. */
 
-.ioc-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.ioc-table th {
+.ioc-table, .mgmt-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    margin-top: var(--sp-4);
+}
+.ioc-table th, .mgmt-table th {
     text-align: start;
     padding: 0.6rem 0.8rem;
     color: var(--text-tertiary);
     font-size: 0.72rem;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     border-bottom: 1px solid var(--border-strong);
 }
-.ioc-table td {
+.ioc-table td, .mgmt-table td {
     padding: 0.6rem 0.8rem;
     border-bottom: 1px solid var(--border);
     color: var(--text-secondary);
+    vertical-align: middle;
 }
-.ioc-table td:first-child { color: var(--text-primary); font-weight: 600; }
+.ioc-table td:first-child, .mgmt-table td:first-child { color: var(--text-primary); font-weight: 600; }
+.ioc-table tbody tr:hover td, .mgmt-table tbody tr:hover td { background: var(--surface-2); }
+.ioc-table code, .mgmt-table code { font-family: var(--font-mono); font-size: 0.78rem; }
 
 /* ==========================================================================
    AUTH PAGES (login / change password)
@@ -2437,108 +2521,40 @@ html[data-theme="light"] .drawer.open {
     padding: 0.4rem 0.7rem;
     gap: 0.6rem;
 }
-.nav-user-theme-label { font-size: 0.78rem; color: var(--text-tertiary); font-weight: 600; }
+.nav-user-theme-label { font-size: var(--text-xs); color: var(--text-muted); font-weight: var(--font-semibold); }
 
-/* Cinematic theme switch -- a small neumorphic pill (radial gradient +
-   layered inset shadows) with a glossy sliding thumb (spring-bounce
-   easing), a single sun/moon icon crossfading inside the thumb, and a
-   brief radial "burst" ripple on toggle. Ported by hand from a React/
-   Tailwind/framer-motion reference component into plain CSS/JS -- this app
-   has no build step, so the visual is reproduced directly rather than via
-   those libraries. One button; any click toggles it. (No icons in the
-   track itself -- an earlier version had both track icons AND a thumb
-   icon, which looked like a duplicated sun/moon during the slide.) */
-.cinematic-switch {
+/* Plain flat switch -- no gradients, no glow, no decorative animation.
+   One button; any click toggles it (no separate "wrong half" to miss). */
+.theme-switch {
     position: relative;
-    width: 50px;
-    height: 28px;
+    width: 40px;
+    height: 22px;
     padding: 0;
-    border-radius: var(--r-full);
+    border-radius: var(--radius-full);
     cursor: pointer;
     flex-shrink: 0;
-    background: radial-gradient(ellipse at top left, #1e293b 0%, #0f172a 40%, #020617 100%);
-    border: 1px solid rgba(51, 65, 85, 0.6);
-    box-shadow:
-        inset 2px 2px 4px rgba(0, 0, 0, 0.8),
-        inset -1px -1px 3px rgba(71, 85, 105, 0.35),
-        inset 0 0 6px rgba(0, 0, 0, 0.5);
-    transition: background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+    background: var(--surface-3);
+    border: 1px solid var(--border-strong);
+    transition: background var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease);
 }
-html[data-theme="light"] .cinematic-switch {
-    background: radial-gradient(ellipse at top left, #ffffff 0%, #f1f5f9 40%, #cbd5e1 100%);
-    border-color: rgba(203, 213, 225, 0.6);
-    box-shadow:
-        inset 2px 2px 4px rgba(148, 163, 184, 0.45),
-        inset -1px -1px 3px rgba(255, 255, 255, 1),
-        inset 0 0 6px rgba(203, 213, 225, 0.3);
+.theme-switch.is-on {
+    background: var(--accent);
+    border-color: var(--accent);
 }
-.cinematic-switch:focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+.theme-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.cinematic-switch-thumb {
+.theme-switch-knob {
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 22px;
-    height: 22px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    background: linear-gradient(145deg, #64748b 0%, #475569 50%, #334155 100%);
-    border: 1px solid rgba(148, 163, 184, 0.3);
-    box-shadow:
-        inset 1px 1px 2px rgba(100, 116, 139, 0.4),
-        inset -1px -1px 2px rgba(0, 0, 0, 0.7),
-        0 2px 4px rgba(0, 0, 0, 0.45);
-    transform: translateX(0);
-    transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+    background: #ffffff;
+    box-shadow: var(--shadow-sm);
+    transition: transform var(--duration-base) var(--ease);
 }
-.cinematic-switch.is-on .cinematic-switch-thumb { transform: translateX(22px); }
-html[data-theme="light"] .cinematic-switch-thumb {
-    background: linear-gradient(145deg, #ffffff 0%, #fefefe 50%, #f8fafc 100%);
-    border-color: rgba(255, 255, 255, 0.9);
-    box-shadow:
-        inset 1px 1px 2px rgba(203, 213, 225, 0.3),
-        inset -1px -1px 2px rgba(255, 255, 255, 1),
-        0 2px 4px rgba(0, 0, 0, 0.15);
-}
-
-.cinematic-switch-thumb-icon {
-    position: absolute;
-    display: flex;
-    width: 13px;
-    height: 13px;
-    font-size: 13px;
-    transition: opacity 0.2s ease, transform 0.2s ease;
-}
-.cinematic-switch-thumb-icon .icon { stroke-width: 2.4; }
-.cinematic-switch-thumb-icon.icon-moon { color: #fde68a; opacity: 1; transform: scale(1); }
-.cinematic-switch-thumb-icon.icon-sun { color: #f59e0b; opacity: 0; transform: scale(0.5); }
-html[data-theme="light"] .cinematic-switch-thumb-icon.icon-moon { opacity: 0; transform: scale(0.5); }
-html[data-theme="light"] .cinematic-switch-thumb-icon.icon-sun { opacity: 1; transform: scale(1); }
-
-.cinematic-switch-burst {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    pointer-events: none;
-    opacity: 0;
-}
-.cinematic-switch-thumb.bursting .cinematic-switch-burst {
-    animation: cinematic-switch-burst-pop 0.5s ease-out;
-}
-@keyframes cinematic-switch-burst-pop {
-    0% { opacity: 0.85; box-shadow: inset 0 0 0 0 rgba(251, 191, 36, 0.6); }
-    100% { opacity: 0; box-shadow: inset 0 0 0 11px rgba(251, 191, 36, 0); }
-}
-html[data-theme="light"] .cinematic-switch-thumb.bursting .cinematic-switch-burst {
-    animation-name: cinematic-switch-burst-pop-light;
-}
-@keyframes cinematic-switch-burst-pop-light {
-    0% { opacity: 0.85; box-shadow: inset 0 0 0 0 rgba(147, 197, 253, 0.7); }
-    100% { opacity: 0; box-shadow: inset 0 0 0 22px rgba(147, 197, 253, 0); }
-}
+.theme-switch.is-on .theme-switch-knob { transform: translateX(18px); }
 
 /* ==========================================================================
    SYSTEM MANAGEMENT
@@ -2564,20 +2580,6 @@ html[data-theme="light"] .cinematic-switch-thumb.bursting .cinematic-switch-burs
 }
 .mgmt-nav-item:hover { background: var(--surface-2); color: var(--text-primary); }
 .mgmt-nav-item.selected { background: var(--brand-dim); color: var(--brand); font-weight: 600; }
-
-.mgmt-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: var(--sp-4); }
-.mgmt-table th {
-    text-align: start;
-    padding: 0.5rem 0.7rem;
-    color: var(--text-tertiary);
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    border-bottom: 1px solid var(--border-strong);
-}
-.mgmt-table td { padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--border); color: var(--text-secondary); vertical-align: middle; }
-.mgmt-table td:first-child { color: var(--text-primary); font-weight: 600; }
-.mgmt-table code { font-family: var(--font-mono); font-size: 0.78rem; }
 
 .retention-summary-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-4); margin: var(--sp-4) 0; }
 .retention-card {
@@ -2703,8 +2705,8 @@ html[data-theme="light"] .cinematic-switch-thumb.bursting .cinematic-switch-burs
 .help-content ul, .help-content ol { margin: 0 0 var(--sp-3) 1.4rem; }
 .help-content li { margin-bottom: 0.3rem; }
 .help-content code { font-family: var(--font-mono); background: var(--surface-2); padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.86em; color: var(--brand); }
-.help-content pre { background: #070911; border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-4); overflow-x: auto; margin-bottom: var(--sp-4); }
-.help-content pre code { background: none; padding: 0; color: #9fb0c3; font-size: 0.82rem; }
+.help-content pre { background: var(--console-bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-4); overflow-x: auto; margin-bottom: var(--sp-4); }
+.help-content pre code { background: none; padding: 0; color: var(--console-text-secondary); font-size: 0.82rem; }
 .help-content table { width: 100%; border-collapse: collapse; margin-bottom: var(--sp-4); font-size: 0.86rem; }
 .help-content th { text-align: left; padding: 0.5rem 0.7rem; background: var(--surface-2); color: var(--text-primary); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
 .help-content td { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--border); }
@@ -3174,15 +3176,15 @@ html[data-theme="light"] .cinematic-switch-thumb.bursting .cinematic-switch-burs
     color: var(--text-secondary);
 }
 mark.smart-hl {
-    background: rgba(45, 212, 191, 0.28);
-    color: inherit;
+    background: #99f6e4;
+    color: #0f172a;
     border-radius: 3px;
     padding: 0 2px;
     font-weight: 600;
 }
-html[data-theme="light"] mark.smart-hl {
-    background: #99f6e4;
-    color: #0f172a;
+html[data-theme="dark"] mark.smart-hl {
+    background: rgba(45, 212, 191, 0.28);
+    color: inherit;
 }
 
 /* ==========================================

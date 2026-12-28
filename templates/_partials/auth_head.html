@@ -1,0 +1,10 @@
+<!-- Shared <head> boilerplate for every standalone auth page (login, register,
+     change_password) -- previously duplicated verbatim across all three.
+     Expects `page_title` to be set via {% set page_title = "..." %} before
+     this include. -->
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ page_title }} &middot; IAI</title>
+<script>(function(){try{document.documentElement.setAttribute("data-theme", localStorage.getItem("iai_theme") || "light");}catch(e){}})();</script>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">

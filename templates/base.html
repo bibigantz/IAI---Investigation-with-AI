@@ -6,7 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token }}">
     <meta name="current-user-role" content="{{ current_user.role if current_user else '' }}">
     <title>IAI &middot; Investigate with AI</title>
-    <script>(function(){try{document.documentElement.setAttribute("data-theme", localStorage.getItem("iai_theme") || "dark");}catch(e){}})();</script>
+    <script>(function(){try{document.documentElement.setAttribute("data-theme", localStorage.getItem("iai_theme") || "light");}catch(e){}})();</script>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -79,21 +79,12 @@
                     {% endif %}
                     <div class="nav-user-dropdown-divider"></div>
                     <div class="nav-user-theme-row">
-                        <span class="nav-user-theme-label">Theme Switch</span>
-                        <!-- Cinematic switch: a small neumorphic pill with a glossy sliding
-                             thumb (spring bounce) and a brief radial "burst" on toggle, instead
-                             of a plain flat button. One control, any click flips the theme. -->
-                        <button type="button" class="cinematic-switch" id="theme-switch-btn" onclick="toggleTheme()"
-                                role="switch" aria-checked="true" aria-label="Switch to light mode">
-                            <span class="cinematic-switch-thumb">
-                                <span class="cinematic-switch-burst" aria-hidden="true"></span>
-                                <span class="cinematic-switch-thumb-icon icon-sun" aria-hidden="true">
-                                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-                                </span>
-                                <span class="cinematic-switch-thumb-icon icon-moon" aria-hidden="true">
-                                    <svg class="icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                                </span>
-                            </span>
+                        <span class="nav-user-theme-label">Dark Mode</span>
+                        <!-- Plain flat switch -- any click anywhere on it flips the theme.
+                             No gradients, no glow, no decorative animation. -->
+                        <button type="button" class="theme-switch" id="theme-switch-btn" onclick="toggleTheme()"
+                                role="switch" aria-checked="false" aria-label="Dark mode">
+                            <span class="theme-switch-knob"></span>
                         </button>
                     </div>
                     <a href="/change-password" class="nav-user-dropdown-item">
