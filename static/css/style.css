@@ -1952,6 +1952,31 @@ html[data-theme="dark"] .drawer.open {
 .mission-control-card { padding: var(--sp-6); margin-bottom: var(--sp-5); }
 .mission-control-banner { margin-top: var(--sp-4); }
 .mission-control-divider { height: 1px; background: var(--border); margin: var(--sp-5) 0; }
+
+.mission-control-actions-row {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--sp-4);
+    flex-wrap: wrap;
+}
+
+.quick-context-group { display: flex; flex-direction: column; gap: 0.4rem; flex: 0 1 340px; min-width: 240px; }
+
+/* Fuse the input and its submit button into one visual control -- shared
+   border, no gap, button sits flush against the input -- so "Update"
+   reads as acting on this field specifically, not a separate action. */
+.input-group { display: flex; }
+.input-group .form-input {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right: none;
+}
+.input-group .form-input:focus { position: relative; z-index: 1; }
+.input-group .btn {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    flex-shrink: 0;
+}
 .iai-progress-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: var(--sp-3); margin-bottom: 0.55rem; font-size: 0.86rem;
