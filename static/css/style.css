@@ -1444,11 +1444,11 @@ html[data-theme="dark"] .drawer.open {
     background: var(--console-bg);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
-    padding: var(--sp-3) var(--sp-4);
+    padding: var(--sp-4);
     font-family: var(--font-mono);
-    font-size: 0.8rem;
-    line-height: 1.55;
-    height: clamp(200px, 38vh, 320px);
+    font-size: 0.88rem;
+    line-height: 1.65;
+    height: clamp(240px, 42vh, 420px);
     overflow: auto;
     color: var(--console-text-secondary);
     white-space: pre-wrap;

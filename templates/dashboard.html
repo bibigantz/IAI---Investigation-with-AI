@@ -400,9 +400,12 @@
     <div class="log-copilot-grid" id="log-copilot-grid">
         <div class="panel log-stream-panel">
             <div class="panel-header">
-                <div class="panel-title">
-                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 8.5a6.5 6.5 0 0 0 0 7M16.5 8.5a6.5 6.5 0 0 1 0 7M4.5 5.5a11 11 0 0 0 0 13M19.5 5.5a11 11 0 0 1 0 13"/></svg>
-                    Live Investigation Log Stream
+                <div>
+                    <div class="panel-title">
+                        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 8.5a6.5 6.5 0 0 0 0 7M16.5 8.5a6.5 6.5 0 0 1 0 7M4.5 5.5a11 11 0 0 0 0 13M19.5 5.5a11 11 0 0 1 0 13"/></svg>
+                        Live Investigation Log Stream
+                    </div>
+                    <div class="form-hint" style="margin-top:0.15rem;">Raw output from every active agent, in order</div>
                 </div>
                 <div class="flex gap-2">
                     <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-log-copilot" onclick="toggleLogCopilot()" title="Show or hide IAI Copilot">
@@ -418,7 +421,7 @@
 
         <!-- LIVE AI INVESTIGATION ALL-COPILOT -->
         <div class="panel log-copilot-panel" id="log-copilot-panel">
-            <div class="panel-header" style="margin-bottom: var(--sp-2);">
+            <div class="panel-header">
                 <div>
                     <div class="panel-title" style="color: var(--brand);">
                         <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
