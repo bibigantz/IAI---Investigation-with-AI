@@ -136,8 +136,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (hasLogs) fetchLogs();
     if (hasTopology) fetchTopology();
     if (hasAgents) fetchAgents();
-    if (hasFindings) fetchFindings();
-    else if (hasFindingsBadge) fetchFindingsBadge();
+    if (hasFindings) {
+        // Deep-link support: /findings#<finding_id> -- open its drawer once
+        // the list (and the finding it needs to look up) has loaded.
+        fetchFindings().then(() => {
+            if (!window.location.hash) return;
+            try {
+                const hashId = decodeURIComponent(window.location.hash.slice(1));
+                if (hashId && findFindingById(hashId)) openFindingDrawer(hashId);
+            } catch (e) {
+                // Ignore malformed percent-encoding in URL hash
+            }
+        });
+    } else if (hasFindingsBadge) fetchFindingsBadge();
     if (hasSetup) loadSetupData();
     if (document.getElementById("host-investigation-zip-panel")) loadCollectorDownloadInfo();
     initCanvasInteraction();
@@ -2031,9 +2042,75 @@ async function openNodeModal(agentId) {
 
         modal.classList.add("open");
         if (overlay) overlay.classList.add("open");
+        loadAgentFindingsForModal(agentId);
     } catch (e) {
         console.error("Open node modal error:", e);
         showToast("Could not load agent details.", "error");
+    }
+}
+
+// Every finding field rendered here (anomaly_type, severity) is LLM output
+// describing a possibly-malicious artifact -- always via textContent, never
+// innerHTML, same invariant as buildFindingCard().
+async function loadAgentFindingsForModal(agentId) {
+    const listEl = document.getElementById("modal-agent-findings-list");
+    const countEl = document.getElementById("modal-agent-findings-count");
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="form-hint">Loading findings...</div>';
+    try {
+        const res = await fetch("/api/findings?include_dismissed=true");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (currentState.selectedAgentId !== agentId) return; // stale response -- a different node was opened meanwhile
+        const findings = (data.findings || []).filter(f => f.agent_id === agentId);
+
+        if (countEl) {
+            countEl.textContent = findings.length;
+            countEl.style.display = findings.length > 0 ? "inline" : "none";
+        }
+
+        listEl.innerHTML = "";
+        if (findings.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "form-hint";
+            empty.textContent = "No findings from this agent yet.";
+            listEl.appendChild(empty);
+            return;
+        }
+
+        findings.forEach(f => {
+            const sevRaw = (f.severity || "").toUpperCase();
+            const sevClass = sevRaw === "MEDIUM" ? "medium" : (sevRaw === "LOW" ? "low" : "");
+
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "node-modal-finding-row";
+            row.title = "Open this finding in Findings";
+            row.addEventListener("click", () => {
+                window.location.href = `/findings#${encodeURIComponent(f.finding_id)}`;
+            });
+
+            const sevBadge = document.createElement("span");
+            sevBadge.className = `severity-badge ${sevClass}`;
+            sevBadge.textContent = f.severity || "Unknown";
+            row.appendChild(sevBadge);
+
+            const title = document.createElement("span");
+            title.className = "node-modal-finding-title";
+            title.textContent = f.anomaly_type || "Anomaly";
+            row.appendChild(title);
+
+            const chevron = document.createElement("svg");
+            chevron.setAttribute("class", "icon node-modal-finding-chevron");
+            chevron.setAttribute("viewBox", "0 0 24 24");
+            chevron.innerHTML = '<polyline points="9 6 15 12 9 18"/>';
+            row.appendChild(chevron);
+
+            listEl.appendChild(row);
+        });
+    } catch (e) {
+        console.error("Load agent findings error:", e);
+        listEl.innerHTML = '<div class="form-hint" style="color: var(--danger);">Failed to load findings for this agent.</div>';
     }
 }
 

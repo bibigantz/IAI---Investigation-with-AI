@@ -88,6 +88,17 @@
         </div>
     </div>
 
+    <!-- FINDINGS RAISED BY THIS AGENT -->
+    <div class="form-group">
+        <label class="form-label">
+            Findings from this agent
+            <span class="node-modal-findings-count" id="modal-agent-findings-count" style="display:none;"></span>
+        </label>
+        <div id="modal-agent-findings-list" class="node-modal-findings-list">
+            <div class="form-hint">No findings from this agent yet.</div>
+        </div>
+    </div>
+
     <!-- HITL INTERACTION ELEMENTS -->
     {% if not current_user or current_user.role != 'viewer' %}
     <div class="hitl-controls" id="modal-hitl-controls" style="display:none;">

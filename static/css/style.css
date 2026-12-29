@@ -1375,6 +1375,36 @@ html[data-theme="dark"] .drawer.open {
 }
 .drawer-role { font-size: 0.95rem; font-weight: 500; color: var(--text-secondary); margin-top: 0.25rem; }
 
+/* Findings raised by the inspected agent node, inside the topology
+   drawer -- each row is a real button that jumps to that finding. */
+.node-modal-findings-count { margin-left: 0.4rem; color: var(--text-tertiary); font-weight: 400; }
+.node-modal-findings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 240px;
+    overflow-y: auto;
+}
+.node-modal-finding-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 0.55rem 0.7rem;
+    cursor: pointer;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+}
+.node-modal-finding-row:hover { border-color: var(--brand); background: var(--surface-2); }
+.node-modal-finding-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-modal-finding-chevron { width: 1em; height: 1em; color: var(--text-tertiary); flex-shrink: 0; }
+
 .hitl-banner {
     display: flex;
     align-items: flex-start;
