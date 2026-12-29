@@ -1490,6 +1490,12 @@ function buildLogRow(log) {
     const source = document.createElement("span");
     source.className = "log-source";
     source.textContent = `[${log.source_label || log.source}]`;
+    // The human-readable label is the primary display; keep the raw agent
+    // id reachable as secondary metadata via a tooltip instead of dropping
+    // it once a label exists.
+    if (log.source_label && log.source_label !== log.source) {
+        source.title = `Agent ID: ${log.source}`;
+    }
 
     const msg = document.createElement("span");
     msg.className = "log-msg";
@@ -2036,7 +2042,9 @@ async function openNodeModal(agentId) {
     currentState.selectedAgentId = agentId;
     const node = currentState.topology.nodes.find(n => n.id === agentId);
 
-    document.getElementById("modal-agent-name").textContent = node ? node.label : agentId;
+    const modalAgentName = document.getElementById("modal-agent-name");
+    modalAgentName.textContent = node ? node.label : agentId;
+    modalAgentName.title = (node && node.label && node.label !== agentId) ? `Agent ID: ${agentId}` : "";
     document.getElementById("modal-agent-role").textContent = node ? node.role : "Agent node";
 
     try {
@@ -3269,6 +3277,9 @@ function buildFindingCard(f, extra, rowIndex) {
     meta.className = "finding-meta";
     const agentSpan = document.createElement("span");
     agentSpan.textContent = f.agent_label || f.agent_id;
+    if (f.agent_label && f.agent_label !== f.agent_id) {
+        agentSpan.title = `Agent ID: ${f.agent_id}`;
+    }
     meta.appendChild(agentSpan);
     if (f.filepath) {
         const pathSpan = document.createElement("span");
@@ -3855,7 +3866,9 @@ async function openFindingDrawer(findingId) {
     }
 
     document.getElementById("fd-title").textContent = f.anomaly_type || "Finding";
-    document.getElementById("fd-subtitle").textContent = `${f.agent_label || f.agent_id} · ${f.finding_id}`;
+    const fdSubtitle = document.getElementById("fd-subtitle");
+    fdSubtitle.textContent = `${f.agent_label || f.agent_id} · ${f.finding_id}`;
+    fdSubtitle.title = (f.agent_label && f.agent_label !== f.agent_id) ? `Agent ID: ${f.agent_id}` : "";
     document.getElementById("fd-justification").textContent = f.justification || "";
     document.getElementById("fd-recommended").textContent = f.recommended_action || "(none provided)";
     document.getElementById("fd-confidence-slider").value = Math.round(confidenceOf(f));
