@@ -1955,13 +1955,10 @@ html[data-theme="dark"] .drawer.open {
 
 .mission-control-actions-row {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: var(--sp-3);
     flex-wrap: wrap;
 }
-
-.quick-context-group { display: flex; flex-direction: column; gap: 0.4rem; }
-.quick-context-group .form-label { margin: 0; white-space: nowrap; }
 
 /* Fuse the input and its submit button into one visual control -- shared
    border, no gap, button sits flush against the input -- so "Update"
