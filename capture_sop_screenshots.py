@@ -219,19 +219,38 @@ def capture_all():
             # 2. Launch Hub + Host Investigation ZIP Upload
             page.screenshot(path=str(IMG_DIR / "02_launch_hub.png"), full_page=False)
 
+            # These three pages gate their real content behind a "no active
+            # investigation" banner -- the demo staging folder above is only
+            # staged, not activated, and actually activating it would kick
+            # off a real AI swarm run (far too slow/heavy just for a
+            # screenshot). Reveal the real page chrome underneath instead,
+            # same bypass used throughout manual testing this session.
+            reveal_page_body = """() => {
+                const banner = document.getElementById('no-investigation-banner');
+                if (banner) banner.style.display = 'none';
+                const body = document.getElementById('page-body');
+                if (body) body.style.display = '';
+            }"""
+
             # 3. Dynamic Topology
             page.goto(f"http://127.0.0.1:{port}/topology", wait_until="load")
             page.wait_for_timeout(900)
+            page.evaluate(reveal_page_body)
+            page.wait_for_timeout(200)
             page.screenshot(path=str(IMG_DIR / "03_topology.png"), full_page=False)
 
             # 4. Agent Control Center
             page.goto(f"http://127.0.0.1:{port}/agents", wait_until="load")
             page.wait_for_timeout(900)
+            page.evaluate(reveal_page_body)
+            page.wait_for_timeout(200)
             page.screenshot(path=str(IMG_DIR / "04_agents.png"), full_page=False)
 
             # 5. Findings Triage
             page.goto(f"http://127.0.0.1:{port}/findings", wait_until="load")
             page.wait_for_timeout(900)
+            page.evaluate(reveal_page_body)
+            page.wait_for_timeout(200)
             page.screenshot(path=str(IMG_DIR / "05_findings.png"), full_page=False)
 
             # 6. IOCs Library
