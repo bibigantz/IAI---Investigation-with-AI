@@ -11,6 +11,7 @@ import io
 import hashlib
 import argparse
 import re
+import struct
 from datetime import datetime
 
 try:
@@ -30,6 +31,11 @@ else:
     PROJECT_ROOT = os.path.dirname(COLLECTOR_DIR)
 TOOLS_DIR = os.path.join(PROJECT_ROOT, "tools")
 STAGING_ROOT = os.path.join(PROJECT_ROOT, f"investigation_staging_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+# Drive currently being investigated, e.g. "D:\\" -- set once in run_collection().
+# copy_file_verified() needs it (via _resolve_symlink_chain) to remap an NTFS
+# symlink/junction's recorded absolute target onto this drive instead of
+# letting Windows resolve it against the analyst's own live drive letters.
+TARGET_DRIVE = None
 
 EXTRA_CATEGORIES = ["ProgramDataList", "AlternateDataStreams", "VSS_Shadows", "SysinternalsAutoruns",
     "CommonMalwarePaths", "MFT", "Timeline"]
@@ -300,6 +306,104 @@ def _is_reparse_or_symlink(path):
     return False
 
 
+_FSCTL_GET_REPARSE_POINT = 0x000900A8
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_MAX_REPARSE_HOPS = 8
+
+
+def _read_reparse_substitute_name(path):
+    """Reads an NTFS symlink/junction's SubstituteName straight from its raw
+    on-disk reparse buffer via DeviceIoControl -- a plain attribute read, so
+    it works identically against an attached/offline evidence image as it
+    does live. Returns None for anything that isn't a mount point or
+    symlink reparse point, or that can't be read."""
+    if os.name != "nt":
+        return None
+    try:
+        from ctypes import wintypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateFileW(
+            str(path), 0, 0x00000007, None, 3,  # OPEN_EXISTING, share all
+            _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT, None,
+        )
+        if handle in (0, -1, 0xFFFFFFFF):
+            return None
+        try:
+            buf = ctypes.create_string_buffer(16 * 1024)
+            bytes_returned = wintypes.DWORD(0)
+            ok = kernel32.DeviceIoControl(
+                handle, _FSCTL_GET_REPARSE_POINT, None, 0,
+                buf, len(buf), ctypes.byref(bytes_returned), None,
+            )
+            if not ok or bytes_returned.value < 8:
+                return None
+            raw = buf.raw[:bytes_returned.value]
+            tag = struct.unpack_from("<I", raw, 0)[0]
+            if tag == _IO_REPARSE_TAG_MOUNT_POINT:
+                header_len = 16
+            elif tag == _IO_REPARSE_TAG_SYMLINK:
+                header_len = 20
+            else:
+                return None
+            sub_off = struct.unpack_from("<H", raw, 8)[0]
+            sub_len = struct.unpack_from("<H", raw, 10)[0]
+            name_bytes = raw[header_len + sub_off: header_len + sub_off + sub_len]
+            name = name_bytes.decode("utf-16-le", errors="ignore")
+            if name.startswith("\\??\\"):
+                name = name[4:]
+            return name or None
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return None
+
+
+def _remap_pointer_target(raw_target, link_path, target_drive):
+    """Maps a resolved pointer's raw target (an absolute 'X:\\...' path
+    recorded on the source machine, or a path relative to the link itself)
+    onto the drive currently being investigated. An absolute target is
+    re-rooted at target_drive rather than opened as-is -- opening it
+    directly would make Windows silently resolve against the analyst's own
+    live 'X:\\', not the evidence image, exactly the failure this mirrors
+    extract_sysinternals_autoruns()/_lnk_target_path() in avoiding."""
+    if not raw_target or raw_target.startswith("\\\\"):
+        return None
+    if len(raw_target) >= 3 and raw_target[1:3] == ":\\":
+        candidate = os.path.join(target_drive, raw_target[3:])
+    else:
+        candidate = os.path.join(os.path.dirname(link_path), raw_target)
+    resolved = os.path.abspath(candidate)
+    resolved_drive = os.path.abspath(target_drive)
+    try:
+        if os.path.commonpath([resolved, resolved_drive]) != resolved_drive:
+            return None
+    except ValueError:
+        return None
+    return resolved
+
+
+def _resolve_symlink_chain(path, target_drive):
+    """Follows a chain of NTFS symlinks/junctions down to a real file,
+    remapping every hop onto target_drive. Returns None if any hop is
+    unresolvable, lands outside target_drive, or the chain runs past
+    _MAX_REPARSE_HOPS (treated as unresolvable rather than looping)."""
+    if not target_drive:
+        return None
+    current = path
+    for _ in range(_MAX_REPARSE_HOPS):
+        if not _is_reparse_or_symlink(current):
+            return current if os.path.isfile(current) else None
+        raw_target = _read_reparse_substitute_name(current)
+        resolved = _remap_pointer_target(raw_target, current, target_drive)
+        if not resolved or not os.path.exists(resolved):
+            return None
+        current = resolved
+    return None
+
+
 def _tool_search_dirs():
     """Directories to look for a forensic parser tool in, in priority order.
     When frozen into IAI_Collector.exe, tools/ next to the exe wins (lets an
@@ -381,8 +485,14 @@ def compute_file_hash(path, algorithm=HASH_ALGORITHM, chunk_size=4 * 1024 * 1024
 def copy_file_verified(src, dest_file, algorithm=HASH_ALGORITHM):
     result = {"success": False, "verified": False, "src_hash": None, "dest_hash": None, "size_bytes": None, "error": None}
     if _is_reparse_or_symlink(src):
-        result["error"] = "Skipped symlink or Windows reparse point"
-        return result
+        # Follow the link/junction to its real target instead of skipping --
+        # a file pointing at another file should yield the actual file.
+        resolved = _resolve_symlink_chain(src, TARGET_DRIVE)
+        if not resolved:
+            result["error"] = "Skipped symlink or Windows reparse point (target not resolvable to a local file on this drive)"
+            return result
+        log_success(f"Following symlink/reparse point to its target: {src} -> {resolved}")
+        src = resolved
     try:
         result["src_hash"] = compute_file_hash(src, algorithm)
     except Exception as e:
@@ -470,8 +580,12 @@ def copy_preserving_context(src, dest_dir, category="Unknown"):
     return result["verified"]
 
 def copy_matched_path(src, dest_dir, category="Unknown"):
-    if _is_reparse_or_symlink(src):
-        log_warning(f"[{category}] Skipping symlink or Windows reparse point: {src}")
+    if _is_reparse_or_symlink(src) and os.path.isdir(src):
+        # A file-type symlink/junction still falls through below --
+        # copy_preserving_context -> copy_file_verified follows it to the
+        # real file. A directory junction isn't expanded (unbounded walk of
+        # a possibly-looping redirected tree), so it's skipped here.
+        log_warning(f"[{category}] Skipping directory junction/symlink (not expanded): {src}")
         return (0, 0)
     if os.path.isfile(src):
         ok = copy_preserving_context(src, dest_dir, category)
@@ -695,6 +809,167 @@ def extract_sysinternals_autoruns(target_drive):
             log_error(f"Failed executing autorunsc on profile {prof_name}", e)
             profile_results[prof_name] = {"status": "failed", "detail": str(e)}
     execution_report["Parsing"]["SysinternalsAutoruns"] = profile_results
+
+# LinkFlags bits used to resolve a .lnk's target -- same [MS-SHLLINK] layout
+# as the fuller parser in agents/file_analysis/lnk_container_analysis.py,
+# trimmed to just the fields needed here. Duplicated rather than imported:
+# that module pulls in core.base_agent/pydantic, which this collector must
+# not depend on since it's also frozen standalone into IAI_Collector.exe.
+_LNK_HAS_IDLIST, _LNK_HAS_LINKINFO, _LNK_HAS_NAME, _LNK_HAS_RELPATH = 0x1, 0x2, 0x4, 0x8
+
+
+def _lnk_target_path(data):
+    """Resolves a .lnk's target to the local path it points at (LinkInfo's
+    LocalBasePath, joined with the CommonPathSuffix when present). Returns
+    None for UNC/relative-only targets or anything that isn't a well-formed
+    shell link -- those aren't safely resolvable to a single local path."""
+    if len(data) < 0x4C or struct.unpack_from("<I", data, 0)[0] != 0x4C:
+        return None
+    flags = struct.unpack_from("<I", data, 0x14)[0]
+    if not (flags & _LNK_HAS_LINKINFO):
+        return None
+    pos = 0x4C
+    if flags & _LNK_HAS_IDLIST:
+        pos += 2 + struct.unpack_from("<H", data, pos)[0]
+    li_size = struct.unpack_from("<I", data, pos)[0]
+    li = data[pos:pos + li_size]
+    if len(li) < 0x1C:
+        return None
+    li_flags = struct.unpack_from("<I", li, 8)[0]
+    local_off = struct.unpack_from("<I", li, 0x10)[0]
+    suffix_off = struct.unpack_from("<I", li, 0x18)[0]
+    if not (li_flags & 1 and local_off):
+        return None  # network_share (bit 2) or no local path -- not locally resolvable
+    local_base_path = li[local_off:].split(b"\x00", 1)[0].decode("latin-1", errors="ignore")
+    if suffix_off:
+        suffix = li[suffix_off:].split(b"\x00", 1)[0].decode("latin-1", errors="ignore")
+        if suffix:
+            return local_base_path.rstrip("\\") + "\\" + suffix
+    return local_base_path or None
+
+
+def _collect_resolved_pointer(category, link_path, dest_dir, target, target_drive, counters):
+    """Shared tail end of "a collected file points at another file, go
+    collect that file too": remaps `target` onto target_drive, checked
+    against the drive boundary, and copies+hashes+manifests it into
+    dest_dir if it still exists. `counters` is a {"copied","failed","skipped"}
+    dict mutated in place so callers can tally across many links."""
+    resolved_actual = _remap_pointer_target(target, link_path, target_drive)
+    if not resolved_actual:
+        return
+    resolved_drive = os.path.abspath(target_drive)
+    try:
+        if os.path.commonpath([resolved_actual, resolved_drive]) != resolved_drive:
+            log_warning(f"[{category}] Skipping pointer target outside target drive: {resolved_actual}")
+            counters["skipped"] += 1
+            return
+    except ValueError:
+        log_warning(f"[{category}] Skipping cross-drive pointer target: {resolved_actual}")
+        counters["skipped"] += 1
+        return
+    if not os.path.isfile(resolved_actual):
+        return
+    os.makedirs(dest_dir, exist_ok=True)
+    dest_file = os.path.join(dest_dir, f"{_path_disambiguator(resolved_actual)}_{os.path.basename(resolved_actual)}")
+    if os.path.exists(dest_file):
+        return
+    verify_result = copy_file_verified(resolved_actual, dest_file)
+    record_manifest_entry(category, resolved_actual, dest_file, verify_result)
+    if verify_result["verified"]:
+        counters["copied"] += 1
+    else:
+        counters["failed"] += 1
+
+
+def extract_lnk_targets(target_drive):
+    """Follows every collected .lnk shortcut -- in any category, not just
+    Shortcuts (StartupFolders/Desktop entries are shortcuts too) -- to the
+    file it points at and collects that file too, the same "follow the
+    pointer" treatment extract_sysinternals_autoruns() gives autorun
+    entries: a Recent/Desktop/Startup shortcut to a dropped payload
+    otherwise yields only the 2KB .lnk, never the payload itself."""
+    print("\n[*] Resolving Shortcut (.lnk) targets across all collected categories...")
+    counters = {"copied": 0, "failed": 0, "skipped": 0}
+    found_any = False
+    for category_raw_dir in glob.glob(os.path.join(STAGING_ROOT, "*", "raw")):
+        category = os.path.basename(os.path.dirname(category_raw_dir))
+        for root, dirs, files in os.walk(category_raw_dir):
+            dirs[:] = [d for d in dirs if d != "resolved_targets"]
+            for fname in files:
+                if not fname.lower().endswith(".lnk"):
+                    continue
+                full_src = os.path.join(root, fname)
+                found_any = True
+                try:
+                    with open(full_src, "rb") as f:
+                        data = f.read()
+                    target = _lnk_target_path(data)
+                    if not target:
+                        continue
+                    dest_dir = os.path.join(category_raw_dir, "resolved_targets")
+                    _collect_resolved_pointer(category, full_src, dest_dir, target, target_drive, counters)
+                except Exception as e:
+                    log_error(f"Failed to resolve shortcut target for {full_src}", e)
+                    counters["failed"] += 1
+    if not found_any:
+        execution_report["Parsing"]["ShortcutTargets"] = {"status": "skipped", "detail": "no .lnk files collected"}
+        return
+    log_success(f"Shortcut target resolution finished: {counters['copied']} target file(s) collected, "
+                f"{counters['failed']} failed, {counters['skipped']} skipped.")
+    execution_report["Parsing"]["ShortcutTargets"] = {"status": "success", **counters}
+
+_TASK_COMMAND_RE = re.compile(r"<Command>(.*?)</Command>", re.IGNORECASE | re.DOTALL)
+
+
+def extract_scheduled_task_targets(target_drive):
+    """Parses each collected Scheduled Task definition's <Command> (the
+    executable Task Scheduler runs) and collects that executable too --
+    the same "follow the pointer" treatment as .lnk/autoruns, for Task
+    Scheduler's own persistence mechanism (Task XML is itself just another
+    file pointing at another file)."""
+    print("\n[*] Resolving Scheduled Task command targets...")
+    raw_dir = os.path.join(STAGING_ROOT, "ScheduledTasks", "raw")
+    if not os.path.isdir(raw_dir):
+        execution_report["Parsing"]["ScheduledTaskTargets"] = {"status": "skipped", "detail": "no Scheduled Tasks collected"}
+        return
+    sys_root = os.path.join(target_drive, "Windows")
+    dest_dir = os.path.join(raw_dir, "resolved_targets")
+    counters = {"copied": 0, "failed": 0, "skipped": 0}
+    found_any = False
+    for root, dirs, files in os.walk(raw_dir):
+        dirs[:] = [d for d in dirs if d != "resolved_targets"]
+        for fname in files:
+            full_src = os.path.join(root, fname)
+            try:
+                with open(full_src, "rb") as f:
+                    text = _decode_tool_output(f.read())
+            except Exception as e:
+                log_error(f"Failed to read scheduled task {full_src}", e)
+                continue
+            commands = _TASK_COMMAND_RE.findall(text)
+            if not commands:
+                continue
+            found_any = True
+            for raw_cmd in commands:
+                cmd = raw_cmd.strip().strip('"')
+                if not cmd:
+                    continue
+                expanded = re.sub(r"%SystemRoot%|%windir%", sys_root, cmd, flags=re.IGNORECASE)
+                if expanded.lower().startswith("\\systemroot\\"):
+                    expanded = os.path.join(sys_root, expanded[12:])
+                if len(expanded) < 3 or expanded[1:3] != ":\\":
+                    continue  # bare command name / PATH lookup / unexpanded env var -- not safely resolvable
+                try:
+                    _collect_resolved_pointer("ScheduledTasks", full_src, dest_dir, expanded, target_drive, counters)
+                except Exception as e:
+                    log_error(f"Failed to resolve scheduled task target for {full_src}", e)
+                    counters["failed"] += 1
+    if not found_any:
+        execution_report["Parsing"]["ScheduledTaskTargets"] = {"status": "skipped", "detail": "no <Command> entries found"}
+        return
+    log_success(f"Scheduled Task target resolution finished: {counters['copied']} target file(s) collected, "
+                f"{counters['failed']} failed, {counters['skipped']} skipped.")
+    execution_report["Parsing"]["ScheduledTaskTargets"] = {"status": "success", **counters}
 
 def extract_program_data_list(target_drive):
     print("\n[*] Enumerating ProgramData Directory Structure...")
@@ -1633,8 +1908,9 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
     if not target_drive.endswith("\\"):
         target_drive += "\\"
 
-    global STAGING_ROOT
+    global STAGING_ROOT, TARGET_DRIVE
     STAGING_ROOT = staging_root
+    TARGET_DRIVE = target_drive
     os.makedirs(STAGING_ROOT, exist_ok=True)
 
     # A resumed run (collection_progress.json already exists here from a
@@ -1700,6 +1976,11 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
                     stopped = True
             elif not stopped:
                 log_warning("No artifact targets loaded -- skipping standard artifact collection entirely.")
+
+            if not stopped and artifact_targets:
+                stopped = not _run_step_once(progress, "lnk_targets", extract_lnk_targets, target_drive)
+            if not stopped and artifact_targets:
+                stopped = not _run_step_once(progress, "scheduled_task_targets", extract_scheduled_task_targets, target_drive)
 
             if not stopped and not is_memory_or_file:
                 stopped = not _run_step_once(
