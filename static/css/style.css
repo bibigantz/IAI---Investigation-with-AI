@@ -3081,6 +3081,36 @@ html[data-theme="dark"] .drawer.open {
     margin-bottom: 0;
     min-height: 0;
 }
+/* .panel + .panel (meant for panels stacked vertically down a single
+   column elsewhere) also matches these two -- they're grid siblings
+   sitting side by side, not stacked, so that rule pushed the second one
+   down inside its own grid cell. Cancel it here specifically. */
+.log-copilot-grid > .panel + .panel { margin-top: 0; }
+/* These two panels sit in unequal-width grid columns (1.45fr vs 1fr) with
+   different-length subtitles and button groups -- relying on both header
+   rows happening to wrap the same way is fragile. Pin the title block to
+   one line (ellipsis instead of wrapping) and give both headers the same
+   explicit height so the content below always starts at the same Y
+   regardless of column width or text length. */
+.log-stream-panel > .panel-header,
+.log-copilot-panel > .panel-header {
+    align-items: center;
+    min-height: 52px;
+    margin-top: 0;
+}
+.log-stream-panel > .panel-header > div:first-child,
+.log-copilot-panel > .panel-header > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.log-stream-panel > .panel-header .panel-title,
+.log-copilot-panel > .panel-header .panel-title,
+.log-stream-panel > .panel-header .form-hint,
+.log-copilot-panel > .panel-header .form-hint {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .log-copilot-messages {
     flex: 1;
     overflow-y: auto;
