@@ -21,6 +21,7 @@ import os
 import re
 import socket
 import sys
+import time
 import zipfile
 from datetime import datetime
 
@@ -57,30 +58,103 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+_PROGRESS_CHUNK_SIZE = 8 * 1024 * 1024
+# Files at or above this size are streamed in chunks (instead of one blocking
+# zf.write call) purely so the progress bar keeps moving while a multi-GB
+# memory dump is being packaged -- otherwise the bar would sit frozen for the
+# minutes that single file takes and look identical to a hang.
+_CHUNKED_WRITE_THRESHOLD = 32 * 1024 * 1024
+
+
+def _format_eta(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def _render_progress_bar(bytes_done: int, total_bytes: int, start_time: float) -> None:
+    pct = (bytes_done / total_bytes * 100) if total_bytes else 100.0
+    elapsed = time.time() - start_time
+    speed = bytes_done / elapsed if elapsed > 0 else 0
+    eta = (total_bytes - bytes_done) / speed if speed > 0 else 0
+    bar_width = 30
+    filled = min(bar_width, int(bar_width * pct / 100))
+    bar = "#" * filled + "-" * (bar_width - filled)
+    sys.stdout.write(
+        f"\r  [*] Compressing [{bar}] {pct:5.1f}%  "
+        f"{bytes_done / (1024 ** 2):,.0f}/{total_bytes / (1024 ** 2):,.0f} MB  "
+        f"{speed / (1024 ** 2):5.1f} MB/s  ETA {_format_eta(eta)}   "
+    )
+    sys.stdout.flush()
+
+
 def package_collection_to_zip(staging_dir: str, zip_path: str) -> dict:
     """Compress the collected staging folder into a clean portable .zip archive
-    with POSIX forward-slash paths and symlink skipping."""
+    with POSIX forward-slash paths and symlink skipping. Prints a live
+    progress bar (by bytes written, not file count) since a multi-GB memory
+    dump can dominate the whole run time and would otherwise look stalled."""
     staging_abs = os.path.abspath(staging_dir)
     folder_name = os.path.basename(staging_abs)
     file_count = 0
 
+    # Walk once up front to learn the total size -- needed to render a
+    # meaningful percentage/ETA instead of just "working...".
+    entries = []
+    total_bytes = 0
+    for root, _dirs, files in os.walk(staging_abs, followlinks=False):
+        for fname in files:
+            full = os.path.join(root, fname)
+            if os.path.islink(full):
+                continue
+            try:
+                fsize = os.path.getsize(full)
+            except OSError:
+                continue
+            entries.append((full, fsize))
+            total_bytes += fsize
+
+    bytes_done = 0
+    start_time = time.time()
+    last_render = 0.0
+
+    def _tick(force=False):
+        nonlocal last_render
+        now = time.time()
+        if force or now - last_render >= 0.2:
+            last_render = now
+            _render_progress_bar(bytes_done, total_bytes, start_time)
+
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
-        for root, _dirs, files in os.walk(staging_abs, followlinks=False):
-            for fname in files:
-                full = os.path.join(root, fname)
-                if os.path.islink(full):
-                    continue
-                rel = os.path.relpath(full, staging_abs).replace("\\", "/")
-                arcname = f"{folder_name}/{rel}"
-                try:
-                    # Store large memory dumps uncompressed (ZIP_STORED) for 10x faster packaging
-                    ext = os.path.splitext(fname)[1].lower()
-                    fsize = os.path.getsize(full)
-                    ctype = zipfile.ZIP_STORED if (ext in (".raw", ".dmp", ".mem", ".vmem", ".lime") and fsize >= 256 * 1024 * 1024) else zipfile.ZIP_DEFLATED
+        _tick(force=True)
+        for full, fsize in entries:
+            rel = os.path.relpath(full, staging_abs).replace("\\", "/")
+            arcname = f"{folder_name}/{rel}"
+            ext = os.path.splitext(full)[1].lower()
+            # Store large memory dumps uncompressed (ZIP_STORED) for 10x faster packaging
+            ctype = zipfile.ZIP_STORED if (ext in (".raw", ".dmp", ".mem", ".vmem", ".lime") and fsize >= 256 * 1024 * 1024) else zipfile.ZIP_DEFLATED
+            try:
+                if fsize >= _CHUNKED_WRITE_THRESHOLD:
+                    zinfo = zipfile.ZipInfo.from_file(full, arcname)
+                    zinfo.compress_type = ctype
+                    with open(full, "rb") as src, zf.open(zinfo, "w") as dst:
+                        while True:
+                            chunk = src.read(_PROGRESS_CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            dst.write(chunk)
+                            bytes_done += len(chunk)
+                            _tick()
+                else:
                     zf.write(full, arcname, compress_type=ctype)
-                    file_count += 1
-                except OSError as e:
-                    print(f"[!] Skipping unreadable file during ZIP packaging ({rel}): {e}")
+                    bytes_done += fsize
+                    _tick()
+                file_count += 1
+            except OSError as e:
+                _render_progress_bar(bytes_done, total_bytes, start_time)
+                print(f"\n[!] Skipping unreadable file during ZIP packaging ({rel}): {e}")
+                last_render = 0.0
+
+    _render_progress_bar(total_bytes, total_bytes, start_time)
+    print()
 
     size_bytes = os.path.getsize(zip_path) if os.path.isfile(zip_path) else 0
     sha256 = _sha256_file(zip_path) if os.path.isfile(zip_path) else ""
