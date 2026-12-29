@@ -208,7 +208,10 @@ def main():
 
     if os.name == "nt" and not _is_admin():
         print("\n[!] WARNING: Not running as Administrator!")
-        print("    Live RAM dump and protected artifacts ($MFT, SAM/SECURITY hives, VSS, Autoruns) require Admin.")
+        print("    Live RAM dump, $MFT, VSS, Autoruns, Prefetch, and Amcache will be skipped or incomplete.")
+        print("    The SYSTEM/SOFTWARE/SAM/SECURITY registry hives, your own NTUSER.DAT/UsrClass.dat, and")
+        print("    Security.evtx are held open by Windows and can only be exported via the registry/event-log")
+        print("    APIs (reg.exe save / wevtutil epl), which also require Administrator.")
         print("    Right-click IAI_Collector.exe -> 'Run as administrator' for a complete capture.\n")
 
     if args.mode:

@@ -835,6 +835,193 @@ def extract_mft(target_drive):
     else:
         log_error(f"Failed to collect $MFT: {result['error']}")
 
+def _is_admin():
+    if os.name != "nt":
+        return False
+    try:
+        return ctypes.windll.shell32.IsUserAnAdmin() != 0
+    except Exception:
+        return False
+
+
+def _is_live_system_drive(target_drive):
+    """True only if target_drive is the volume this collector is actually
+    booted from right now. reg.exe/wevtutil always act on the CURRENTLY
+    RUNNING registry/event-log service -- there is no way to point them at
+    an arbitrary attached/offline drive. Collecting a dead disk mounted as,
+    say, D:\\ must never go through these live-export helpers, or it would
+    silently capture the investigator's own machine's hives/logs instead of
+    the target's."""
+    sysdrive = os.environ.get("SystemDrive", "C:")
+    return os.path.normcase(target_drive.rstrip("\\")) == os.path.normcase(sysdrive.rstrip("\\"))
+
+
+def _evtx_filename_to_channel(filename):
+    """Reverses the filesystem-safe encoding Windows uses for its own
+    exported/registered .evtx filenames: "%4" stands in for the "/" that
+    can't appear in a path segment (e.g. "Microsoft-Windows-Sysmon%4Operational.evtx"
+    -> channel "Microsoft-Windows-Sysmon/Operational"); legacy channels like
+    System/Security/Application have no provider prefix and pass through unchanged."""
+    name = filename[:-5] if filename.lower().endswith(".evtx") else filename
+    return name.replace("%4", "/")
+
+
+def _record_live_export(category, source_label, dest_file):
+    size = os.path.getsize(dest_file)
+    digest = compute_file_hash(dest_file)
+    record_manifest_entry(category, source_label, dest_file, {
+        "src_hash": digest, "dest_hash": digest, "size_bytes": size,
+        "verified": True, "error": None,
+    })
+    return size
+
+
+def _export_live_registry_hives():
+    """System32\\config\\{SYSTEM,SOFTWARE,SAM,SECURITY} and the currently
+    logged-on user's own NTUSER.DAT are held open by the OS with an
+    exclusive/deny-sharing lock for as long as the system is running -- a
+    plain file copy of these essentially never succeeds, admin or not. The
+    standard, lock-safe way to get a consistent snapshot of a LIVE system's
+    own registry is through the registry API itself (what 'reg.exe save'
+    calls), which every real forensic triage guide uses for exactly this
+    reason. Only ever called when the target drive is the live boot volume
+    -- see _is_live_system_drive()."""
+    category = "Registry"
+    raw_dest = os.path.join(STAGING_ROOT, category, "raw")
+    os.makedirs(raw_dest, exist_ok=True)
+    reg_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "reg.exe")
+    if not os.path.isfile(reg_exe):
+        log_warning("reg.exe not found -- cannot export live registry hives.")
+        return
+
+    targets = [("SYSTEM", "HKLM\\SYSTEM"), ("SOFTWARE", "HKLM\\SOFTWARE"),
+               ("SAM", "HKLM\\SAM"), ("SECURITY", "HKLM\\SECURITY")]
+    current_user = os.environ.get("USERNAME")
+    if current_user:
+        # HKCU in this (the collector's own) process maps to the account
+        # actually running it, which is exactly the account whose loaded
+        # NTUSER.DAT/UsrClass.dat a raw copy can never reach while logged in.
+        targets.append((f"{current_user}_NTUSER.DAT", "HKCU"))
+        targets.append((f"{current_user}_UsrClass.dat", "HKCU\\Software\\Classes"))
+
+    for out_name, hkey_path in targets:
+        dest_file = os.path.join(raw_dest, out_name)
+        if os.path.exists(dest_file):
+            continue  # a plain file copy already got this one (e.g. another user's unloaded hive)
+        tmp_dest = dest_file + ".tmp"
+        try:
+            try:
+                os.remove(tmp_dest)
+            except OSError:
+                pass
+            result = subprocess.run([reg_exe, "save", hkey_path, tmp_dest, "/y"],
+                                     capture_output=True, text=True, timeout=_env_timeout("IAI_REG_SAVE_TIMEOUT_SECONDS", 60))
+            if result.returncode == 0 and os.path.isfile(tmp_dest) and os.path.getsize(tmp_dest) > 0:
+                os.replace(tmp_dest, dest_file)
+                size = _record_live_export(category, f"{hkey_path} (live registry export)", dest_file)
+                log_success(f"Exported live registry hive -> {out_name} via 'reg.exe save {hkey_path}' ({size} bytes)")
+            else:
+                detail = (result.stderr or result.stdout or f"exit code {result.returncode}").strip()
+                log_warning(f"'reg.exe save {hkey_path}' failed (likely needs Administrator): {detail}")
+        except subprocess.TimeoutExpired:
+            log_error(f"'reg.exe save {hkey_path}' timed out")
+        except OSError as e:
+            # Spawning reg.exe itself can be denied (not just the save call
+            # failing cleanly) -- this command line is also the classic
+            # credential-dumping pattern for SAM/SECURITY/SYSTEM, so AV/EDR
+            # behavioral blocking is as likely a cause here as missing privilege.
+            log_warning(
+                f"'reg.exe save {hkey_path}' could not even start (likely needs Administrator, "
+                f"or blocked by endpoint security software): {e}"
+            )
+        except Exception as e:
+            log_error(f"Failed to export live registry hive via 'reg.exe save {hkey_path}'", e)
+        finally:
+            if os.path.exists(tmp_dest):
+                try:
+                    os.remove(tmp_dest)
+                except OSError:
+                    pass
+
+
+def _export_live_event_logs(log_filenames):
+    """.evtx files under System32\\winevt\\Logs are actively written to by
+    the Event Log service, which normally denies a plain file copy. wevtutil
+    epl ("export log") goes through the Event Log API instead, so it works
+    on a live log regardless of locking (Security.evtx still needs
+    elevation, same as reading it any other way). Only ever called when the
+    target drive is the live boot volume -- see _is_live_system_drive()."""
+    category = "Logs"
+    raw_dest = os.path.join(STAGING_ROOT, category, "raw")
+    os.makedirs(raw_dest, exist_ok=True)
+    wevtutil_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "wevtutil.exe")
+    if not os.path.isfile(wevtutil_exe):
+        log_warning("wevtutil.exe not found -- cannot export live event logs.")
+        return
+
+    for out_name in log_filenames:
+        dest_file = os.path.join(raw_dest, out_name)
+        if os.path.exists(dest_file):
+            continue  # a plain file copy already got this one
+        channel = _evtx_filename_to_channel(out_name)
+        tmp_dest = dest_file + ".tmp"
+        try:
+            try:
+                os.remove(tmp_dest)
+            except OSError:
+                pass
+            result = subprocess.run([wevtutil_exe, "epl", channel, tmp_dest],
+                                     capture_output=True, text=True, timeout=_env_timeout("IAI_WEVTUTIL_TIMEOUT_SECONDS", 120))
+            if result.returncode == 0 and os.path.isfile(tmp_dest) and os.path.getsize(tmp_dest) > 0:
+                os.replace(tmp_dest, dest_file)
+                size = _record_live_export(category, f"{channel} (live wevtutil export)", dest_file)
+                log_success(f"Exported live event log -> {out_name} via 'wevtutil epl {channel}' ({size} bytes)")
+            else:
+                detail = (result.stderr or result.stdout or f"exit code {result.returncode}").strip()
+                if "does not exist" in detail.lower() or "RPC_S_SERVER_UNAVAILABLE" in detail:
+                    log_warning(f"Event log channel '{channel}' not present on this host -- skipping.")
+                else:
+                    log_warning(f"'wevtutil epl {channel}' failed (likely needs Administrator): {detail}")
+        except subprocess.TimeoutExpired:
+            log_error(f"'wevtutil epl {channel}' timed out")
+        except OSError as e:
+            log_warning(f"'wevtutil epl {channel}' could not even start (likely needs Administrator): {e}")
+        except Exception as e:
+            log_error(f"Failed to export live event log via 'wevtutil epl {channel}'", e)
+        finally:
+            if os.path.exists(tmp_dest):
+                try:
+                    os.remove(tmp_dest)
+                except OSError:
+                    pass
+
+
+def extract_live_locked_registry_and_logs(target_drive, artifact_targets):
+    """Fills in the files collect_standard_artifacts() structurally cannot
+    get on a live system: the OS-locked registry hives and actively-written
+    event logs. Raw file copy stays the (correct) primary method for every
+    category -- it's the only thing that works at all when target_drive is
+    an attached/offline disk rather than the running system, and it already
+    succeeds for files that merely needed Administrator to be *listed*
+    (Prefetch, Amcache) rather than ones that are exclusively locked."""
+    if not _is_live_system_drive(target_drive):
+        log_warning(
+            f"{target_drive} is not the live boot volume -- skipping reg.exe/wevtutil live export "
+            "(those tools only ever read the currently running system's own registry/event logs)."
+        )
+        return
+    if not _is_admin():
+        log_warning(
+            "Not running as Administrator -- live registry hive (SYSTEM/SOFTWARE/SAM/SECURITY/NTUSER.DAT) "
+            "and Security.evtx export will likely fail. Re-run IAI_Collector.exe with 'Run as administrator'."
+        )
+    print("\n[*] Exporting OS-locked registry hives & event logs via reg.exe / wevtutil (live system only)...")
+    _export_live_registry_hives()
+    log_filenames = [os.path.basename(p) for p in artifact_targets.get("Logs", [])]
+    if log_filenames:
+        _export_live_event_logs(log_filenames)
+
+
 def check_volume_shadow_copies(target_drive):
     print("\n[*] Auditing Volume Shadow Copies (VSS)...")
     drive_letter = target_drive.strip("\\")
@@ -1513,6 +1700,12 @@ def run_collection(target_drive: str, staging_root: str, config_path: str = None
                     stopped = True
             elif not stopped:
                 log_warning("No artifact targets loaded -- skipping standard artifact collection entirely.")
+
+            if not stopped and not is_memory_or_file:
+                stopped = not _run_step_once(
+                    progress, "live_registry_and_logs_export",
+                    extract_live_locked_registry_and_logs, target_drive, artifact_targets
+                )
 
             if not stopped and not is_memory_or_file:
                 stopped = not _run_step_once(progress, "autoruns", extract_sysinternals_autoruns, target_drive)
