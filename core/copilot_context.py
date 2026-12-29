@@ -233,7 +233,7 @@ def _collect_server_runtime(app, project_root: str) -> Dict[str, Any]:
     uptime_s = max(0, int(time.time() - start_time))
     disk = shutil.disk_usage(project_root)
     return {
-        "app_version": app.config.get("APP_VERSION", "2.1.0-offline"),
+        "app_version": app.config.get("APP_VERSION", "2.4.0-offline"),
         "os": f"{platform.system()} {platform.release()}",
         "python": platform.python_version(),
         "frozen_exe_mode": bool(getattr(sys, "frozen", False)),
@@ -436,7 +436,7 @@ def build_full_system_copilot_prompt(
     doc_sections = _load_all_doc_sections(bundle_root, project_root)
     doc_excerpt = _select_relevant_doc_excerpts(doc_sections, q_tokens, max_chars=5000)
 
-    system_header = r"""You are the **All-in-One System & Investigation AI Copilot** built into **IAI (Investigate with AI) v2.1.0-offline**, an air-gapped Multi-Agent DFIR platform.
+    system_header = r"""You are the **All-in-One System & Investigation AI Copilot** built into **IAI (Investigate with AI) v2.4.0-offline**, an air-gapped Multi-Agent DFIR platform.
 You have COMPLETE, LIVE knowledge of the ENTIRE IAI system:
 - Live server runtime (OS, Python, frozen/source mode, uptime, disk, DB size, maintenance mode)
 - Every bundled offline forensic tool, YARA pack (7.8 MB YARA-Forge Core), 120+ auto-loaded SigmaHQ rules, Volatility 3 offline symbols, Built-in Offline PE Reverse Engineering (RWX/TLS/Exports/API clusters + FLOSS + CAPA + optional Ghidra MCP), LLM provider config, and Upload & Archive Limits

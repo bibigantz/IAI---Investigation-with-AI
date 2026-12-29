@@ -216,7 +216,7 @@ def register_management_routes(app):
 
         investigations = bridge.get_existing_investigations(search_root=PROJECT_ROOT)
         return jsonify({
-            "version": app.config.get("APP_VERSION", "2.1.0-offline"),
+            "version": app.config.get("APP_VERSION", "2.4.0-offline"),
             "uptime_seconds": uptime_seconds,
             "python_version": platform.python_version(),
             "platform": f"{platform.system()} {platform.release()}",
