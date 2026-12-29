@@ -607,6 +607,7 @@ async function fetchStatus() {
 
         if (setupHub && activeDashboard) {
             const isIdle = data.pipeline_status === "IDLE";
+            const justBecameVisible = !isIdle && setupHubVisible !== false;
             if (isIdle) {
                 setupHub.style.display = "block";
                 activeDashboard.style.display = "none";
@@ -623,7 +624,22 @@ async function fetchStatus() {
             // (vol-symbol/collection-status banners shift how much room is
             // actually left) -- it was 0-height / not-yet-visible at page load.
             if (typeof fitLogCopilotGridToViewport === "function") {
-                requestAnimationFrame(fitLogCopilotGridToViewport);
+                requestAnimationFrame(() => {
+                    fitLogCopilotGridToViewport();
+                    // fetchLogs() may have already run (and rendered a big
+                    // backlog) while this panel was still display:none -- its
+                    // "scroll to bottom" was a no-op against a 0-height box
+                    // then, so correct it now, after the grid above has set
+                    // the panel's real height, not before (setting scrollTop
+                    // first and resizing the box after would leave it stale
+                    // again). Only on the hidden->visible transition, not
+                    // every poll, so it never yanks the analyst's own scroll
+                    // position while already active.
+                    if (justBecameVisible) {
+                        const terminalStream = document.getElementById("terminal-stream");
+                        if (terminalStream) terminalStream.scrollTop = terminalStream.scrollHeight;
+                    }
+                });
             }
             setupHubVisible = isIdle;
         }
@@ -1510,7 +1526,16 @@ async function fetchLogs() {
             return;
         }
 
-        const wasNearBottom = (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 60;
+        // The "stick to bottom only if already near it" heuristic assumes
+        // there was prior content to be near the bottom OF -- on the very
+        // first render (e.g. loading the page into an already-running
+        // investigation with a big log backlog), scrollTop starts at 0
+        // while a large scrollHeight loads all at once, so the check reads
+        // as "not near the bottom" and the view stays stuck at the oldest
+        // entries. Always jump to the bottom on that first render.
+        const isFirstRender = renderedLogRowCount === 0;
+        const wasNearBottom = isFirstRender ||
+            (terminalStream.scrollHeight - terminalStream.scrollTop - terminalStream.clientHeight) < 60;
         if (terminalStream.dataset.emptyShown) {
             terminalStream.innerHTML = "";
             delete terminalStream.dataset.emptyShown;
