@@ -300,11 +300,33 @@ def _is_reparse_or_symlink(path):
     return False
 
 
+def _tool_search_dirs():
+    """Directories to look for a forensic parser tool in, in priority order.
+    When frozen into IAI_Collector.exe, tools/ next to the exe wins (lets an
+    analyst drop in an updated binary without rebuilding); the --add-binary
+    copy bundled into the PyInstaller onefile extraction dir is the fallback
+    that makes the single downloaded .exe work with no other files present."""
+    dirs = [TOOLS_DIR]
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            dirs.append(os.path.join(meipass, "tools"))
+    return dirs
+
+
+def _resolve_tool_path(filename):
+    for d in _tool_search_dirs():
+        candidate = os.path.join(d, filename)
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(TOOLS_DIR, filename)
+
+
 def _load_tools_manifest():
     global _TOOLS_MANIFEST_CACHE
     if _TOOLS_MANIFEST_CACHE is not None:
         return _TOOLS_MANIFEST_CACHE
-    manifest_path = os.path.join(TOOLS_DIR, "tools_manifest.json")
+    manifest_path = _resolve_tool_path("tools_manifest.json")
     if not os.path.isfile(manifest_path):
         _TOOLS_MANIFEST_CACHE = {}
         return _TOOLS_MANIFEST_CACHE
@@ -549,7 +571,7 @@ def _decode_tool_output(raw_bytes):
 
 def extract_sysinternals_autoruns(target_drive):
     print("\n[*] Starting Sysinternals Autoruns Deep Extraction...")
-    autorunsc_tool = os.path.join(TOOLS_DIR, "autorunsc.exe")
+    autorunsc_tool = _resolve_tool_path("autorunsc.exe")
     meta_dest = os.path.join(STAGING_ROOT, "SysinternalsAutoruns", "metadata")
     bin_dest = os.path.join(STAGING_ROOT, "SysinternalsAutoruns", "raw")
     os.makedirs(meta_dest, exist_ok=True)
@@ -905,7 +927,7 @@ def scan_for_alternate_data_streams(target_drive):
         log_error("Failed during ADS scan", e)
 
 def run_tool_parser(tool_name, tool_exe, raw_target, meta_dir, arg_tokens):
-    tool_path = os.path.join(TOOLS_DIR, tool_exe)
+    tool_path = _resolve_tool_path(tool_exe)
     if not os.path.exists(tool_path):
         detail = f"{tool_exe} not found in tools directory"
         log_warning(f"Skipping {tool_name}: {detail}")
@@ -994,7 +1016,7 @@ def run_parsing_automation(scope="ALL"):
             os.path.join(STAGING_ROOT, "Logs", "raw"),
             os.path.join(STAGING_ROOT, "Logs", "metadata"),
             ["-d", "{raw}", "--csv", "{meta}", "-q"])
-        rip_tool = os.path.join(TOOLS_DIR, "rip.exe")
+        rip_tool = _resolve_tool_path("rip.exe")
         registry_raw = os.path.join(STAGING_ROOT, "Registry", "raw")
         reg_meta = os.path.join(STAGING_ROOT, "Registry", "metadata")
         if not os.path.exists(rip_tool):

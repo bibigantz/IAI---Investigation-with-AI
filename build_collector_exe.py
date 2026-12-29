@@ -5,8 +5,9 @@ Output:
   downloads/IAI_Collector.exe   (served by the web app via GET /api/collector/download)
   dist/IAI_Collector.exe        (copy in dist/)
 
-The resulting .exe bundles collectors/collector.py + collector_paths.json and
-requires nothing installed on the target Windows host. When run as Administrator,
+The resulting .exe bundles collectors/collector.py + collector_paths.json +
+the forensic parser tools it shells out to (autorunsc, EZ Tools, RegRipper)
+and requires nothing installed on the target Windows host. When run as Administrator,
 it collects forensic/triage artifacts into IAI_Collection_<HOST>_<TIMESTAMP>/
 and automatically packages them into IAI_Collection_<HOST>_<TIMESTAMP>.zip.
 """
@@ -21,6 +22,19 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOADS_DIR = ROOT / "downloads"
 DIST_DIR = ROOT / "dist"
 WORK_DIR = ROOT / "build" / "collector_exe"
+
+# Forensic parser binaries that collectors/collector.py shells out to
+# (autorunsc deep extraction, EZ Tools CSV parsers, RegRipper). Bundled into
+# the single-file exe so it needs nothing else present on the target host.
+BUNDLED_TOOL_EXES = (
+    "autorunsc.exe",
+    "PECmd.exe",
+    "AmcacheParser.exe",
+    "AppCompatCacheParser.exe",
+    "MFTECmd.exe",
+    "EvtxECmd.exe",
+    "rip.exe",
+)
 
 
 def _sha256(path: Path) -> str:
@@ -51,6 +65,19 @@ def build_collector_exe() -> Path:
         "--paths", str(ROOT),
         "--add-data", f"{ROOT / 'collector_paths.json'}{sep}.",
     ]
+    # Bundle the forensic parser tools collector.py shells out to, so the
+    # single downloaded .exe works standalone with no tools/ folder alongside it.
+    for tool_exe in BUNDLED_TOOL_EXES:
+        candidate = ROOT / "tools" / tool_exe
+        if candidate.is_file():
+            cmd.extend(["--add-binary", f"{candidate}{sep}tools"])
+            print(f"[+] Bundling forensic tool into IAI_Collector.exe: {tool_exe}")
+        else:
+            print(f"[!] WARNING: {tool_exe} not found in tools/ -- IAI_Collector.exe will be missing this capability")
+    manifest_path = ROOT / "tools" / "tools_manifest.json"
+    if manifest_path.is_file():
+        cmd.extend(["--add-data", f"{manifest_path}{sep}tools"])
+        print("[+] Bundling tools_manifest.json (tool integrity verification)")
     # Auto-bundle any signed Windows RAM acquisition tool present in tools/
     for ram_tool in ("winpmem_mini_x64_rc2.exe", "winpmem_mini_x64.exe", "winpmem.exe", "DumpIt.exe", "MagnetRAMCapture.exe", "RamCapture64.exe"):
         candidate = ROOT / "tools" / ram_tool
