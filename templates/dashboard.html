@@ -360,8 +360,10 @@
         <div class="mission-control-actions-row">
             <div class="quick-context-group">
                 <label class="form-label" for="active-quick-context">Quick context injection</label>
-                <input type="text" id="active-quick-context" class="form-input" placeholder="Inject new keywords or threat context..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); injectQuickContext(); }">
-                <button class="btn btn-primary" onclick="injectQuickContext()">Update</button>
+                <div class="input-group">
+                    <input type="text" id="active-quick-context" class="form-input" placeholder="Inject new keywords or threat context..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); injectQuickContext(); }">
+                    <button class="btn btn-primary" onclick="injectQuickContext()">Update</button>
+                </div>
             </div>
 
             <input type="file" id="add-file-input" style="display:none;" multiple>
