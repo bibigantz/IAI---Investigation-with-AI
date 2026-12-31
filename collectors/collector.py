@@ -765,39 +765,48 @@ def extract_sysinternals_autoruns(target_drive):
             for row in reader:
                 try:
                     image_path = (row.get("Image Path", "") or "").strip().strip('"')
-                    if not image_path or image_path.lower() == "file not found":
+                    if not image_path or image_path.lower().startswith("file not found"):
                         continue
                     if image_path.startswith("\\\\"):
                         log_warning(f"[SysinternalsAutoruns] Skipping UNC image path: {image_path}")
                         continue
-                    actual_path = ""
                     if len(image_path) >= 3 and image_path[1:3] == ":\\":
-                        actual_path = os.path.join(target_drive, image_path[3:])
+                        candidates = [os.path.join(target_drive, image_path[3:])]
                     elif image_path.lower().startswith("\\systemroot\\"):
-                        actual_path = os.path.join(sys_root, image_path[12:])
+                        candidates = [os.path.join(sys_root, image_path[12:])]
+                    elif "\\" not in image_path and "/" not in image_path:
+                        # Bare module name, no path at all -- AppInit DLLs,
+                        # Credential Providers, Winsock LSPs, codecs, etc.
+                        # routinely report just the filename because Windows
+                        # resolves these via the standard DLL search order
+                        # rather than a literal path. Check both of the
+                        # locations that search actually uses.
+                        candidates = [os.path.join(sys_root, "System32", image_path),
+                                      os.path.join(sys_root, "SysWOW64", image_path)]
                     else:
-                        actual_path = image_path
-                    if actual_path.startswith("\\\\"):
-                        log_warning(f"[SysinternalsAutoruns] Skipping UNC resolved path: {actual_path}")
-                        continue
-                    resolved_actual = os.path.abspath(actual_path)
-                    try:
-                        if os.path.commonpath([resolved_actual, resolved_drive]) != resolved_drive:
-                            log_warning(f"[SysinternalsAutoruns] Skipping path outside target drive: {resolved_actual}")
+                        candidates = [image_path]
+                    for actual_path in candidates:
+                        if actual_path.startswith("\\\\"):
+                            log_warning(f"[SysinternalsAutoruns] Skipping UNC resolved path: {actual_path}")
                             continue
-                    except ValueError:
-                        log_warning(f"[SysinternalsAutoruns] Skipping cross-drive path: {resolved_actual}")
-                        continue
-                    if os.path.exists(resolved_actual) and os.path.isfile(resolved_actual):
-                        dest_file = os.path.join(
-                            bin_dest,
-                            f"{prof_name}_{_path_disambiguator(resolved_actual)}_{os.path.basename(resolved_actual)}",
-                        )
-                        if not os.path.exists(dest_file):
-                            verify_result = copy_file_verified(resolved_actual, dest_file)
-                            record_manifest_entry("SysinternalsAutoruns", resolved_actual, dest_file, verify_result)
-                            if verify_result["verified"]:
-                                binaries_extracted += 1
+                        resolved_actual = os.path.abspath(actual_path)
+                        try:
+                            if os.path.commonpath([resolved_actual, resolved_drive]) != resolved_drive:
+                                log_warning(f"[SysinternalsAutoruns] Skipping path outside target drive: {resolved_actual}")
+                                continue
+                        except ValueError:
+                            log_warning(f"[SysinternalsAutoruns] Skipping cross-drive path: {resolved_actual}")
+                            continue
+                        if os.path.exists(resolved_actual) and os.path.isfile(resolved_actual):
+                            dest_file = os.path.join(
+                                bin_dest,
+                                f"{prof_name}_{_path_disambiguator(resolved_actual)}_{os.path.basename(resolved_actual)}",
+                            )
+                            if not os.path.exists(dest_file):
+                                verify_result = copy_file_verified(resolved_actual, dest_file)
+                                record_manifest_entry("SysinternalsAutoruns", resolved_actual, dest_file, verify_result)
+                                if verify_result["verified"]:
+                                    binaries_extracted += 1
                 except Exception as loop_e:
                     log_error(f"Failed to process autorun row in {prof_name}", loop_e)
             log_success(f"Sysinternals extraction finished for {prof_name}")
